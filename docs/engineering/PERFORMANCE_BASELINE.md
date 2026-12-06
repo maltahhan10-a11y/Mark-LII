@@ -30,6 +30,7 @@
 | `import ui` (full UI module) | **155 ms** total (PyQt6.QtCore 57 ms, QtWidgets 37 ms, QtGui 28 ms) | `./venv/bin/python -X importtime -c "import ui"` |
 | Local Only Mode live check | text served locally; vision refused `LocalOnlyError`; config restored | `core.inference.route_for` + `models.call` |
 | Full suite (shared tree, incl. parallel Phase 4 tests) | **410 passed**, 34.7 s | `./venv/bin/python -m pytest tests/ -q` |
+| `import main` (startup import cost, no app start) | **560.8 ms** total — google.genai 266.9 ms (types 227.6), sounddevice 72.0, ui 68.6, numpy 45.9 | `./venv/bin/python -X importtime -c "import main"` |
 
 ## Known bottlenecks to profile in Phase 12
 1. `core/models.call` worst-case: candidates × keys sequential failures before success.
