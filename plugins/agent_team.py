@@ -77,6 +77,23 @@ def _plugin(name: str):
     return mod
 
 
+def _push_mission(ctx) -> None:
+    """Push the current mission to the Command Center view, if one exists.
+
+    Runs on the GUI thread via ctx.gui so the QWidget is touched safely.
+    """
+    try:
+        win = getattr(getattr(ctx, "win", None), "_command_view", None)
+        if win is not None and M.get("agents"):
+            win.set_mission({
+                "title": M.get("title", ""),
+                "theme": M.get("theme", "jarvis"),
+                "agents": M.get("agents", []),
+            })
+    except Exception:
+        pass
+
+
 # ── the boss plans ─────────────────────────────────────────────────────────
 def plan(goal: str, ask=None) -> dict:
     d = (ask or (lambda pr: S.llm_json(pr, "fast", 4000)))(
@@ -247,7 +264,7 @@ def write_files(root: Path, files: list) -> list[str]:
 
 
 # ── the run ────────────────────────────────────────────────────────────────
-def execute(folder: Path, work=_work) -> None:
+def execute(folder: Path, work=_work, ctx=None) -> None:
     agents, cancel = M["agents"], M["cancel"]
     done = lambda x: x["status"] in ("done", "failed")
     with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
@@ -263,10 +280,20 @@ def execute(folder: Path, work=_work) -> None:
             finished, _ = wait(list(running), timeout=0.5, return_when=FIRST_COMPLETED)
             for fu in finished:
                 running.pop(fu)
+                if ctx is not None:
+                    try:
+                        ctx.gui(lambda: _push_mission(ctx))
+                    except Exception:
+                        pass
             for fu, a in list(running.items()):                    # a stuck agent never holds the mission
                 if time.time() - a.get("t0", time.time()) > AGENT_TIMEOUT:
                     a["status"], a["step"], a["error"] = "failed", "timed out", "timed out"
                     running.pop(fu)
+                    if ctx is not None:
+                        try:
+                            ctx.gui(lambda: _push_mission(ctx))
+                        except Exception:
+                            pass
         for a in agents:
             if a["status"] in ("queued", "working") and cancel.is_set():
                 a["status"], a["step"] = "failed", "stopped"
@@ -308,11 +335,13 @@ def report(folder: Path) -> Path:
 def _mission(ctx, goal: str) -> None:
     try:
         M.update(plan(goal))
+        ctx.gui(lambda: _push_mission(ctx))
         folder = S.OUT / "Missions" / f"{datetime.now():%Y-%m-%d %H-%M} {S.safe_name(M['title'], 40)}"
         folder.mkdir(parents=True, exist_ok=True)
         M["folder"], M["phase"] = folder, "working"
-        execute(folder)
+        execute(folder, ctx=ctx)
         M["ended"], M["phase"] = time.time(), "done"
+        ctx.gui(lambda: _push_mission(ctx))
         try:                                                   # the boss's own word on what was delivered
             M["summary"] = S.llm_text("You led this mission. In 4-6 crisp bullets, say what was delivered and the key "
                                       f"findings/decisions -- no fluff.\nMission: {goal}\n\n" + "\n\n".join(
@@ -335,7 +364,24 @@ def _mission(ctx, goal: str) -> None:
 
 
 # ── mission control: the team, drawn ───────────────────────────────────────
+# Mission theme palettes. Each theme tints the boss centre, the agent dots,
+# the dependency links and the packet flow so a mission reads as one visual
+# identity rather than a default-colour diagram.
+_THEME_COL = {
+    "nebula":  ("#7c4dff", "#00d4ff"),   # purple -> cyan
+    "aurora":  ("#00ff88", "#00d4ff"),   # green -> cyan
+    "sunset":  ("#ff6b00", "#ff3355"),   # orange -> red
+    "carbon":  ("#5a6b7a", "#3a8a9a"),   # slate -> steel
+    "jarvis":  ("#00d4ff", "#007a99"),   # cyan -> dim cyan
+    "paper":   ("#ffcc00", "#e8fbff"),   # gold -> ice
+    "mono":    ("#ffffff", "#d8f8ff"),   # white -> pale
+}
 _COL = {"queued": QColor(120, 140, 160), "working": None, "done": QColor("#3dffa2"), "failed": QColor("#ff5577")}
+
+
+def _theme_pair(theme: str) -> tuple[QColor, QColor]:
+    a, b = _THEME_COL.get(theme, _THEME_COL["jarvis"])
+    return QColor(a), QColor(b)
 
 
 def paint_team(p: QPainter, r: QRectF, col: QColor, now: float) -> None:
@@ -346,30 +392,36 @@ def paint_team(p: QPainter, r: QRectF, col: QColor, now: float) -> None:
         return
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     agents = M["agents"]
+    theme = M.get("theme", "jarvis")
+    tcol, tcol2 = _theme_pair(theme)
+    # Mission-coloured boss centre overrides the passed-in hub accent.
+    boss = tcol
     c = QPointF(r.center().x(), r.center().y() + 8)
     R = min(r.width() * .38, r.height() * .36)
     pos = {a["id"]: QPointF(c.x() + R * math.cos(-math.pi / 2 + 2 * math.pi * i / len(agents)),
                             c.y() + R * .82 * math.sin(-math.pi / 2 + 2 * math.pi * i / len(agents))) for i, a in enumerate(agents)}
     for a in agents:                                            # dependency links
         for d in a["depends_on"]:
-            pen = QPen(QColor(col.red(), col.green(), col.blue(), 70), 1, Qt.PenStyle.DashLine); p.setPen(pen)
+            pen = QPen(QColor(tcol.red(), tcol.green(), tcol.blue(), 70), 1, Qt.PenStyle.DashLine); p.setPen(pen)
             p.drawLine(pos[d], pos[a["id"]])
     for a in agents:                                            # command lines from the boss, with packets
         q, live = pos[a["id"]], a["status"] == "working"
-        p.setPen(QPen(QColor(col.red(), col.green(), col.blue(), 160 if live else 55), 1.6 if live else 1)); p.drawLine(c, q)
+        acol = _COL.get(a["status"]) or tcol
+        p.setPen(QPen(QColor(acol.red(), acol.green(), acol.blue(), 160 if live else 55), 1.6 if live else 1)); p.drawLine(c, q)
         if live:
             for k in range(3):
                 f = (now * .7 + k / 3) % 1
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(col.lighter(150))
+                p.setPen(Qt.PenStyle.NoPen); p.setBrush(tcol.lighter(150))
                 p.drawEllipse(QPointF(c.x() + (q.x() - c.x()) * f, c.y() + (q.y() - c.y()) * f), 2.6, 2.6)
-    g = QRadialGradient(c, 34); g.setColorAt(0, col.lighter(170)); g.setColorAt(1, QColor(col.red(), col.green(), col.blue(), 0))
+    g = QRadialGradient(c, 34); g.setColorAt(0, boss.lighter(170)); g.setColorAt(1, QColor(boss.red(), boss.green(), boss.blue(), 0))
     p.setPen(Qt.PenStyle.NoPen); p.setBrush(g); p.drawEllipse(c, 34, 34)
-    p.setPen(QPen(col, 1.5)); p.setBrush(QColor(3, 14, 22)); p.drawEllipse(c, 17 + 1.5 * math.sin(now * 3), 17 + 1.5 * math.sin(now * 3))
+    p.setPen(QPen(boss, 1.5)); p.setBrush(QColor(3, 14, 22)); p.drawEllipse(c, 17 + 1.5 * math.sin(now * 3), 17 + 1.5 * math.sin(now * 3))
     p.setFont(F(7, mono=True)); p.setPen(QColor("#e8fbff"))
     p.drawText(QRectF(c.x() - 40, c.y() - 7, 80, 14), Qt.AlignmentFlag.AlignCenter, "JARVIS")
     for a in agents:
         q, st = pos[a["id"]], a["status"]
-        k = _COL.get(st) or col
+        k = _COL.get(st) or tcol
+        # status ring: pulses while working, steady when done/failed.
         if st == "working":
             ring = 13 + 3 * (.5 + .5 * math.sin(now * 5))
             p.setPen(QPen(QColor(k.red(), k.green(), k.blue(), 90), 5)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawEllipse(q, ring, ring)
@@ -384,7 +436,9 @@ def paint_team(p: QPainter, r: QRectF, col: QColor, now: float) -> None:
     p.setFont(F(7, mono=True)); p.setPen(QColor(col.red(), col.green(), col.blue(), 200))
     p.drawText(QRectF(r.left(), r.top(), r.width(), 14), Qt.AlignmentFlag.AlignLeft,
                p.fontMetrics().elidedText(M.get("title", "").upper(), Qt.TextElideMode.ElideRight, int(r.width() - 60)))
-    p.drawText(QRectF(r.left(), r.top(), r.width(), 14), Qt.AlignmentFlag.AlignRight, f"{done}/{len(agents)}")
+    p.setFont(F(7, mono=True)); p.setPen(QColor(tcol.red(), tcol.green(), tcol.blue(), 210))
+    p.drawText(QRectF(r.left(), r.top(), r.width(), 14), Qt.AlignmentFlag.AlignRight,
+               p.fontMetrics().elidedText(f"{done}/{len(agents)}  {theme.upper()}", Qt.TextElideMode.ElideRight, int(r.width() - 60)))
 
 
 class MissionHUD(QWidget):
@@ -467,6 +521,7 @@ def run(parameters, player=None):
     M.clear()
     M.update(goal=goal, phase="planning", started=time.time(), cancel=threading.Event(), agents=[], title="")
     ctx.gui(lambda: _hud(ctx, True))
+    ctx.gui(lambda: _push_mission(ctx))
     threading.Thread(target=_mission, args=(ctx, goal), daemon=True, name="agent-team").start()
     return ("The team is assembling: I'm planning the mission and briefing the agents now -- mission control is on screen. "
             "Tell the user that in one line; I'll announce when they're done.")

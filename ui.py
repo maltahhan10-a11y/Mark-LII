@@ -3448,9 +3448,10 @@ class MainWindow(QMainWindow):
         from hub_sketch import SketchView
         self._sketch_view = SketchView()
         self._hud_cam_stack.addWidget(self._sketch_view)
-        # 8 = PLANNER, 9 = SKILLS (both build their contents on first show)
+        # 8 = PLANNER, 9 = SKILLS, 10 = COMMAND (both build on first show)
         from hub_planner import PlannerView
         from hub_skills import SkillsView
+        from hub_command import CommandCenter
         self._planner_view = PlannerView(
             run_text=lambda t: self.on_text_command and threading.Thread(
                 target=self.on_text_command, args=(t,), daemon=True).start())
@@ -3459,6 +3460,8 @@ class MainWindow(QMainWindow):
             on_put=self._put_command, on_run=self._palette_ask,
             plugins=lambda: (self.get_plugins() if callable(self.get_plugins) else []))
         self._hud_cam_stack.addWidget(self._skills_view)
+        self._command_view = CommandCenter()
+        self._hud_cam_stack.addWidget(self._command_view)
         self._tasks_running = 0
         self._view_index = 0
         self._center_stack_wrap = self._build_view_strip(self._hud_cam_stack)
@@ -3713,6 +3716,7 @@ class MainWindow(QMainWindow):
         ("camera",    "HOLO DESK", "You as a hologram: hands, faces, and displays you summon with gestures"),
         ("globe",     "GLOBE",     "Live Earth: aircraft, earthquakes, the ISS"),
         ("skills",    "SKILLS",    "Everything JARVIS can do, with phrases to try"),
+        ("command",   "COMMAND",   "The agentic team: roster, mission and activity feed"),
         ("planner",   "PLANNER",   "Timers, alarms, focus, stopwatch and routines"),
         ("telemetry", "SYSTEMS",   "CPU, memory, network, the live system matrix"),
         ("logs",      "LOGS",      "Activity log"),
@@ -3757,7 +3761,7 @@ class MainWindow(QMainWindow):
         # first — otherwise it sits over the panel we are about to point at.
         self._close_section_overlays()
 
-        if name in ("screen", "camera", "tasks", "telemetry", "globe", "sketch", "planner", "skills"):
+        if name in ("screen", "camera", "tasks", "telemetry", "globe", "sketch", "planner", "skills", "command"):
             self.show_view(name)
             self._spotlight.point_at(self._center_stack_wrap, label)
             return
@@ -4766,11 +4770,12 @@ class MainWindow(QMainWindow):
              ("camera", "◎  HOLO DESK", 3), ("tasks", "≡  TASKS", 4),
              ("telemetry", "◈  SYSTEMS", 5), ("globe", "◍  GLOBE", 6),
              ("sketch", "✎  SKETCHLAB", 7), ("planner", "⏱  PLANNER", 8),
-             ("skills", "✦  SKILLS", 9))
+             ("skills", "✦  SKILLS", 9), ("command", "⌘  COMMAND", 10))
     # Old or spoken names that land on a current tab.
     SECTION_ALIASES = {"holodesk": "camera", "holo": "camera", "desk": "camera", "holo desk": "camera",
                        "monitor": "telemetry", "systems": "telemetry", "timers": "planner", "alarms": "planner",
-                       "routines": "planner", "schedule": "planner", "help": "skills", "abilities": "skills"}
+                       "routines": "planner", "schedule": "planner", "help": "skills", "abilities": "skills",
+                       "team": "command", "command": "command"}
 
     def _build_view_strip(self, stack: QWidget) -> QWidget:
         wrap = QWidget()

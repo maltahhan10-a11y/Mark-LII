@@ -45,6 +45,17 @@ AGENT_PAD = 12
 GLOW_BAND = 110.0       # thickness of the screen-edge aurora, in px (widened for depth)
 GLOW_LAYERS = 5         # independent depth bands — each sweeps at a different rate
 
+# Per-agent accent colours for the launcher cards. Each agent reads in its own
+# theme so the rack reads as a crew of specialists, not a menu of clones.
+_AGENT_THEMES = {
+    "plan":    "#00d4ff",   # Planner  — cyan
+    "blender": "#00ff88",   # Builder  — green
+    "scan":    "#ffcc00",   # Face scan — gold
+    "monitor": "#5ab8cc",   # Watch    — steel blue
+    "dev":     "#ff6b00",   # Dev      — orange
+    "status":  "#007a99",   # System   — dim cyan
+}
+
 # The orb is painted at ORB_SIZE and then scaled, so every dimension in this
 # file stays a design coordinate and only two places know about the zoom: the
 # transform in paintEvent and the inverse in _zone_at.
@@ -510,6 +521,7 @@ class FloatingOrb(QWidget):
         self._agent_busy: set = set()   # keys currently working
         self._scale = 1.0               # live zoom, driven by the two-hand pinch
         self._panel_w = 0.0             # animated 0 -> PANEL_W
+        self._agent_accents: dict[str, str] = {}   # key -> accent hex
         self._apply_size()
         self._log: list[str] = []       # last few activity lines, newest last
 
@@ -695,6 +707,16 @@ class FloatingOrb(QWidget):
             # The two panels occupy the same space, so opening the launcher
             # closes the status readout rather than fighting it for width.
             self.expanded = False
+        # Give each agent its theme colour so the rack reads as a crew.
+        try:
+            from ui import C as _C
+            _fallback = _C.PRI
+        except Exception:
+            _fallback = "#00d4ff"
+        self._agent_accents = {
+            key: _AGENT_THEMES.get(key, _fallback)
+            for key, _name, _desc in self._agents
+        }
         self._agent_zone = -1
         self.update()
 
@@ -1213,12 +1235,14 @@ class FloatingOrb(QWidget):
 
 
     def _paint_agents(self, p: QPainter, C, accent) -> None:
-        """One sub-panel per agent, built from the same parts as the main one.
+        """One sub-panel per agent, themed by role with a status ring that
+        pulses while working and glows steady when idle.
 
-        A row of text with a button beside it reads as a menu. Giving each
-        agent its own bordered card, header rule and status line makes the
-        launcher read as a rack of instruments instead -- which is what it is,
-        and matches the panel next to it rather than competing with it.
+        Each card wears its own accent colour (_AGENT_THEMES) so the rack reads
+        as a crew of specialists rather than a menu of clones. A lit bar down
+        the left edge brightens when the agent is working; a dot beside the
+        status word pulses at the same rate. The RUN button takes the agent's
+        theme colour when hovered.
         """
         w = self._agents_w
         x0 = ORB_SIZE - 6
@@ -1254,19 +1278,22 @@ class FloatingOrb(QWidget):
         for i, (key, name, desc) in enumerate(self._agents):
             hot = (i == self._agent_zone)
             busy = key in self._agent_busy
+            acol = QColor(self._agent_accents.get(key, accent.name()))
             card = QRectF(tx - 3, y, tw + 6, AGENT_ROW - 8)
 
             sub = QPainterPath()
             sub.addRoundedRect(card, 6, 6)
-            p.fillPath(sub, _col(accent.name(), 30 if hot else 14))
+            p.fillPath(sub, _col(acol.name(), 30 if hot else 14))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(_col(accent.name(), 150 if hot else 70), 1.0))
+            p.setPen(QPen(_col(acol.name(), 150 if hot else 70), 1.0))
             p.drawPath(sub)
 
-            # A lit bar down the left edge: the cheapest way to make a card
-            # look instrumented rather than boxed.
+            # Lit bar down the left edge: bright when working, dim when idle.
+            bar_a = 235 if busy else 120
+            if hot:
+                bar_a = min(255, bar_a + 20)
             p.fillRect(QRectF(card.x() + 1.5, card.y() + 6, 2.0, card.height() - 12),
-                       _col(accent.name(), 235 if (hot or busy) else 120))
+                       _col(acol.name(), bar_a))
 
             ix = card.x() + 10
             iw = card.width() - 20
@@ -1284,7 +1311,13 @@ class FloatingOrb(QWidget):
             p.drawText(QRectF(ix, card.y() + 22, iw - 54, 11),
                        Qt.AlignmentFlag.AlignLeft, desc[:32])
 
-            p.setPen(_col(accent.name() if busy else C.TEXT_DIM, 230 if busy else 150))
+            # Status dot: pulsing while working, steady when idle.
+            dot_a = int(200 + 55 * math.sin(self._tick * 0.2)) if busy else 120
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(_col(acol.name(), dot_a))
+            p.drawEllipse(QPointF(ix + iw - 40, card.y() + 11), 3, 3)
+
+            p.setPen(_col(acol.name() if busy else C.TEXT_DIM, 230 if busy else 150))
             p.drawText(QRectF(ix, card.y() + 33, iw - 54, 11),
                        Qt.AlignmentFlag.AlignLeft,
                        ("\u25cf WORKING" if busy else "\u25cb IDLE"))
@@ -1293,7 +1326,7 @@ class FloatingOrb(QWidget):
             if run is not None:
                 rp = QPainterPath()
                 rp.addRoundedRect(run, 4, 4)
-                p.fillPath(rp, _col(accent.name(), 215 if hot else 110))
+                p.fillPath(rp, _col(acol.name(), 215 if hot else 110))
                 p.setFont(_F(7, QFont.Weight.Bold))
                 p.setPen(_col("#05070c" if hot else C.TEXT, 250))
                 p.drawText(run, Qt.AlignmentFlag.AlignCenter,

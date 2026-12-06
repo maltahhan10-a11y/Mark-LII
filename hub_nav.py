@@ -30,7 +30,8 @@ def _q(hexs: str, a: int = 255) -> QColor:
 
 GROUPS = (
     ("COMMAND", (("overview", "◉", "Overview"), ("tasks", "☰", "Tasks"), ("screen", "▣", "Screen"),
-                 ("camera", "◎", "Holo Desk"), ("globe", "◍", "Globe"))),
+                 ("camera", "◎", "Holo Desk"), ("globe", "◍", "Globe"),
+                 ("command", "⌘", "Command"))),
     ("ASSIST", (("skills", "✦", "Skills"), ("planner", "⏱", "Planner"), ("sketch", "✎", "Sketchlab"),
                 ("memory", "◆", "Memory"))),
     ("SYSTEMS", (("telemetry", "◈", "Systems"), ("logs", "≡", "Logs"), ("files", "⇪", "Files"),
