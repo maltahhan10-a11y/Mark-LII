@@ -355,6 +355,26 @@ class TaskEngine:
                 out.append(t)
         return out
 
+    def recent_events(self, limit: int = 100, after_seq: int = 0) -> list[dict]:
+        """Global activity feed source (Phase 4), oldest→newest by seq.
+
+        `after_seq` is a cursor: pass the last seen seq to fetch only new
+        rows on poll. Each row gains a `seq` field (per-task events() does
+        not expose it; the global feed is append-only so seq is stable).
+        In-memory mode synthesises seq from insertion order.
+        """
+        if self._conn is None:
+            rows = [e for evs in self._events.values() for e in evs]
+            rows.sort(key=lambda e: e["at"])
+            for i, r in enumerate(rows, 1):
+                r.setdefault("seq", i)
+            return [r for r in rows if r["seq"] > after_seq][-limit:]
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT seq,task_id,kind,detail,at FROM events WHERE seq>? "
+                "ORDER BY seq DESC LIMIT ?", (after_seq, limit)).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
     def events(self, task_id: str, limit: int = 200) -> list[dict]:
         if self._conn is None:
             return list(self._events.get(task_id, []))[-limit:]

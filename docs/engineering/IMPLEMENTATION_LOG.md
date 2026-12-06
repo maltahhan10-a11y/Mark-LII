@@ -40,3 +40,8 @@
 - Verdict: **Qwen3-14B Q4_K_M confirmed as heavy specialist** — only candidate fitting sole-loaded (~9.4 GiB est. @8K q8 KV) with native tool-calling + think/no-think + Apache-2.0. Exact file matches download in progress (9,001,753,376 B).
 - DeepSeek R1 distills: MIT, stronger pure reasoning (sourced AIME/MATH tables), but always-on CoT + "avoid system prompts" official guidance + weak tool fit disqualify as agent heavy. R1-7B noted as only co-residency candidate. V3/R1-full (641 GiB) and R1-32B (18.49 GiB) quantitatively rejected. Gemma-3-12B/Phi-4 = backups.
 - 14B benchmark pending download completion: unload 8B → load 14B @8K → bench_lmstudio.py → fill measured row.
+
+## 2026-12-06 — Phase 4 design spec received; recent_events added
+- Design-research subagent delivered full command-center spec (inspected ui.py/hub_*/paint_team; PersonalJarvis studied — Apache-2.0, patterns-only policy, Jarvis Verse/terminals explicitly avoided). Recorded as `docs/ui/AGENTIC_COMMAND_CENTER.md`: layout, local design tokens + per-agent accents, hard perf rules (no 40ms repaint loops; show/hide-tied throttled polls; virtualised feed ≤500 rows), Phase 3 `core/agent_registry.py` contract (envelope JSON, risk enum SAFE/MONITORED/APPROVAL/BLOCKED), file placement (hub_command*.py + ~5 additive ui.py touch points), no-mock acceptance table.
+- Backend gap it found is now closed: `TaskEngine.recent_events(limit, after_seq)` global feed with seq cursor (+test). Handoff doc updated.
+- Qwen3-14B download in progress (~2.2/9.0 GB at record time); benchmark on completion.

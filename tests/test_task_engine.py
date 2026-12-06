@@ -125,6 +125,23 @@ def test_pause_resume_and_clear_completed(eng):
     assert eng.get(t.id) is None
 
 
+def test_recent_events_global_feed_with_cursor(eng):
+    a = eng.create("alpha")
+    b = eng.create("beta")
+    eng.transition(a.id, te.PLANNING)
+    eng.log_tool_call(b.id, "web_search", "q=1")
+    feed = eng.recent_events(limit=50)
+    kinds = [e["kind"] for e in feed]
+    assert kinds[0] == "created" and "tool:web_search" in kinds
+    assert all(e["seq"] for e in feed)
+    # cursor: only newer rows
+    tail = eng.recent_events(after_seq=feed[-1]["seq"])
+    assert tail == []
+    eng.transition(b.id, te.PLANNING)
+    newer = eng.recent_events(after_seq=feed[-1]["seq"])
+    assert [e["kind"] for e in newer] == ["status:PLANNING"]
+
+
 def test_in_memory_engine_without_path():
     e = te.TaskEngine(None)
     t = e.create("ephemeral")
