@@ -45,3 +45,9 @@
 - Design-research subagent delivered full command-center spec (inspected ui.py/hub_*/paint_team; PersonalJarvis studied — Apache-2.0, patterns-only policy, Jarvis Verse/terminals explicitly avoided). Recorded as `docs/ui/AGENTIC_COMMAND_CENTER.md`: layout, local design tokens + per-agent accents, hard perf rules (no 40ms repaint loops; show/hide-tied throttled polls; virtualised feed ≤500 rows), Phase 3 `core/agent_registry.py` contract (envelope JSON, risk enum SAFE/MONITORED/APPROVAL/BLOCKED), file placement (hub_command*.py + ~5 additive ui.py touch points), no-mock acceptance table.
 - Backend gap it found is now closed: `TaskEngine.recent_events(limit, after_seq)` global feed with seq cursor (+test). Handoff doc updated.
 - Qwen3-14B download in progress (~2.2/9.0 GB at record time); benchmark on completion.
+
+## 2026-12-06 — Research handoff ready (Phases 3, 7–11 + security)
+- `docs/research/RESEARCH_LEDGER.md` indexes all cited notes, ownership, and open questions; read it before starting a phase. Design references remain owned by the Phase 4 session.
+- Ready notes: `ORCHESTRATION_RESEARCH.md` (TaskEngine mapping, verifier, eval suite), `BROWSER_DESKTOP_RESEARCH.md` (ARIA/AX first, risk tiers, confirmation, OSWorld-style evals), `MEMORY_RESEARCH.md` (five layers, bi-temporal SQLite schema, consolidation write path, eval gate), `SKILLS_CATALOGUE.md` (SKILL.md spec, MCP registry/threats, candidate skills), `INTEGRATION_RESEARCH.md` (capability permissions, OAuth, first release set), `VOICE_RESEARCH.md` (Gemini Live limits, provider seam, barge-in, bounded automations), `SECURITY_RESEARCH.md` (OWASP LLM/Agentic 2026 invariants).
+- Licences re-verified via GitHub API; register corrected (playwright-mcp Apache-2.0, PersonalJarvis Apache-2.0, `anthropics/skills` no detected licence, Basic Memory AGPL-3.0).
+- No production code touched; research only. Test baseline unchanged.

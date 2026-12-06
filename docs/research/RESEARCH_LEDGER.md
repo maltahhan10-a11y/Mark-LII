@@ -2,7 +2,7 @@
 
 **Purpose.** Single place to see what research exists, which roadmap phase consumes it, and what is still open. Other sessions should read this before starting a phase, then read the linked note.
 
-**State of tree when written:** `34c1edd` (Phase 4 handoff committed; 400 tests green). Research is file-based because sessions cannot message each other directly.
+**State of tree when written:** `ffee5dc` — includes `fe1e063` (Phase 4 spec + `TaskEngine.recent_events`) and `40f24f4` (DeepSeek/14B evaluation); 400+ tests green. Research is file-based because sessions cannot message each other directly.
 
 **Status legend:** `READY` = cited note written, implementers can act · `PARTIAL` = useful but gaps · `OPEN` = not started · `OWNED:<session>` = another session is producing it — do not duplicate.
 
@@ -13,7 +13,7 @@
 | Topic | Phase | Status | Deliverable | Notes |
 |---|---|---|---|---|
 | Orchestration, delegation, verification | 3 | READY | [`ORCHESTRATION_RESEARCH.md`](ORCHESTRATION_RESEARCH.md) | Maps Anthropic patterns + OpenAI Agents SDK primitives onto the existing TaskEngine. |
-| Command center / UI references | 4 | `OWNED:phase4-session` | `DESIGN_REFERENCES.md` | Phase 4 session has a design subagent studying PersonalJarvis. Not duplicated here. Consume `docs/ui/PHASE4_HANDOFF.md` for the binding contract. |
+| Command center / UI references | 4 | `OWNED:phase4-session` | `docs/ui/AGENTIC_COMMAND_CENTER.md` | Spec delivered in `fe1e063`; `DESIGN_REFERENCES.md` remains a stub owned by that session. Consume `PHASE4_HANDOFF.md` + `AGENTIC_COMMAND_CENTER.md`; do not duplicate. |
 | Browser + desktop control | 7 | READY | [`BROWSER_DESKTOP_RESEARCH.md`](BROWSER_DESKTOP_RESEARCH.md) | Aligns with existing `actions/browser_control.py` (Playwright) and `core/ax_tree.py` (macOS AX + set-of-marks). |
 | Layered memory, provenance, correction | 8 | READY | [`MEMORY_RESEARCH.md`](MEMORY_RESEARCH.md) | Compares Mem0 / Zep-Graphiti / Cognee / Basic Memory against the current JSON store. Recommends evolve-in-place. |
 | Skills (SKILL.md) + MCP + extensions | 9 | READY | [`SKILLS_CATALOGUE.md`](SKILLS_CATALOGUE.md) | Agent Skills format, MCP 2025-06-18, registry preview, security controls, candidate catalogue. |
@@ -21,7 +21,7 @@
 | Voice providers + automations | 11 | READY | [`VOICE_RESEARCH.md`](VOICE_RESEARCH.md) | Gemini Live limits, OpenAI Realtime, Pipecat/LiveKit patterns, latency budget, barge-in, reconnect. |
 | Security across phases | cross-cutting | READY | [`SECURITY_RESEARCH.md`](SECURITY_RESEARCH.md) | OWASP LLM 2026 + Agentic 2026 lists, MCP threat model, memory poisoning, controls mapped to this repo. |
 | Repository adoption register | cross-cutting | READY | [`REPOSITORY_RESEARCH.md`](REPOSITORY_RESEARCH.md) | Licences verified via GitHub API on 2026-12-06. |
-| Model measurements | 5–6, 12 | PARTIAL | [`MODEL_COMPARISON.md`](MODEL_COMPARISON.md) | Only measured data. Do not infer numbers. 14B install was in progress in `34c1edd`; re-benchmark before quoting. |
+| Model measurements | 5–6, 12 | PARTIAL | [`MODEL_COMPARISON.md`](MODEL_COMPARISON.md) | Only measured data. 14B validated as heavy specialist (`40f24f4`), benchmark still pending download; re-measure before quoting. |
 
 ---
 

@@ -108,7 +108,7 @@ objective
 - Delegation is a **DAG**: `dependencies[]` + a hard depth limit (2). Reject cycles at plan time.
 - A specialist cannot create tasks. Only the orchestrator can. This prevents runaway fan-out.
 - Max 8 agents, max 6 concurrent tasks, one inference request at a time (the queue enforces it). Budgets are per task and per objective.
-- Every handoff emits `assigned`; every tool emits `tool:<name>`; every verification emits `verification_passed|failed`. The Phase 4 UI is a pure projection of these events.
+- Every handoff emits `assigned`; every tool emits `tool:<name>`; every verification emits `verification_passed|failed`. The Phase 4 UI is a pure projection of these events, using `TaskEngine.recent_events(limit, after_seq)` as a seq-cursor global feed (added in `fe1e063`); keep per-task `events(task_id)` for the inspector.
 
 ### 3.4 Guardrails
 
@@ -178,7 +178,7 @@ Metrics: task success, verification pass rate, steps, wall time, retries, human 
 
 ## 6. Migration plan from `plugins/agent_team.py`
 
-1. Keep the existing radial visualisation (`paint_team`) as the seed, but drive it from `TaskEngine.events()` and `list_tasks()`, not a 40 ms timer.
+1. Keep the existing radial visualisation (`paint_team`) as the seed, but drive it from `TaskEngine.recent_events()` / `events(task_id)` and `list_tasks()`, not a 40 ms timer.
 2. Wrap existing workers as specialist executors: same prompts/tools initially, but each run creates a TaskEngine task and records verification.
 3. Move the boss loop to `core/orchestrator.py`: plan → create → assign → monitor → verify → synthesise.
 4. Add the agent registry (JSON or SQLite) using the Phase 4 interim shape; code defensively with `getattr`/`.get`.
