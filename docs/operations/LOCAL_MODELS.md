@@ -27,3 +27,7 @@ Pinned load (8K ctx, parallel 1, full GPU offload):
 ## Checks
 - `python3 -c "from core.inference import SERVICE; print(SERVICE.status())"` — health, models, queue state.
 - Local Only Mode: set `"local_only": true` (or `core.inference.set_local_only(True)`); cloud calls then fail loudly instead of falling back.
+
+## Heavy specialist — Qwen3-14B Q4_K_M (installed 2026-12-06)
+File `Qwen3-14B-Q4_K_M.gguf` (9,001,753,376 B, SHA-256 `712c0791…c58555`) in `~/.lmstudio/models/lmstudio-community/Qwen3-14B-GGUF/`, served id `qwen3-14b`. Measured: load 12.9 s / 8.38 GiB, 5.4 tok/s, TTFT 1.6–1.9 s warm, tool + structured probes pass (`qwen3-14b-bench-2026-12-06.json`).
+**One model resident at a time.** Manual swap: `lms unload qwen3-8b && lms load qwen3-14b -c 8192 --parallel 1 --gpu max` (and reverse). Programmatically: `InferenceService.complete("heavy", ...)` auto-swaps via `ensure_heavy_loaded()`. Do not load both simultaneously (13+ GiB weights + OS/app > 16 GB).

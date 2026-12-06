@@ -61,3 +61,8 @@
 - New `docs/research/EVALUATION_RESEARCH.md` (Phase 12): TTFT/ITL/p95 definitions, measurement protocol, judge biases + pass^k, perf budgets, profiling tools, ordered plan from the recorded bottlenecks.
 - Filled the 14B measured row in `MODEL_COMPARISON.md` from the completed bench (`qwen3-14b-bench-2026-12-06.json`): 5.4 tok/s, TTFT 1.56–1.86 s, tool call + structured output pass. Memory stays labelled as an estimate; the JSON's RSS fields are the bench client, not the model.
 - Research only; no production code or tests changed.
+
+## 2026-12-06 — Qwen3-14B benchmarked; heavy routing (commit 553a5c1)
+- 14B downloaded (8,584 MB), loaded sole-resident @8K: **12.9 s load, 5.4 tok/s, TTFT 1.6–1.9 s**, structured + tool probes pass. 8B then reloaded as primary (verified via models.call). Bench RSS field is the client process — see MODEL_COMPARISON footnote.
+- `core/inference.py`: `lmstudio-heavy` provider + `route_for` heavy tasks + `ensure_heavy_loaded()` auto-swap (unload 8B → load 14B). Suite 402 passed.
+- Coordination note: parallel Phase 4 session is building `hub_command.py` in this same tree (uncommitted at record time: hub_command.py, ui.py, hub_nav.py, overlay.py, agent_team.py). Commits here use explicit paths only; their work left unstaged.
