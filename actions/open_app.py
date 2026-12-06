@@ -51,7 +51,7 @@ _APP_ALIASES: dict[str, dict[str, str]] = {
     "file explorer":      {"Windows": "explorer.exe",            "Darwin": "Finder",               "Linux": "nautilus"},
     "finder":             {"Windows": "explorer.exe",            "Darwin": "Finder",               "Linux": "nautilus"},
     "task manager":       {"Windows": "taskmgr.exe",             "Darwin": "Activity Monitor",     "Linux": "gnome-system-monitor"},
-    "settings":           {"Windows": "ms-settings:",            "Darwin": "System Preferences",   "Linux": "gnome-control-center"},
+    "settings":           {"Windows": "ms-settings:",            "Darwin": "System Settings",      "Linux": "gnome-control-center"},
     "calculator":         {"Windows": "calc.exe",                "Darwin": "Calculator",           "Linux": "gnome-calculator"},
     "paint":              {"Windows": "mspaint.exe",             "Darwin": "Preview",              "Linux": "gimp"},
     "instagram":          {"Windows": "Instagram",               "Darwin": "Instagram",            "Linux": "firefox"},
@@ -124,7 +124,6 @@ def _launch_macos(app_name: str) -> bool:
             capture_output=True, timeout=8
         )
         if result.returncode == 0:
-            time.sleep(1.0)
             return True
     except Exception:
         pass
@@ -135,7 +134,6 @@ def _launch_macos(app_name: str) -> bool:
             capture_output=True, timeout=8
         )
         if result.returncode == 0:
-            time.sleep(1.0)
             return True
     except Exception:
         pass
@@ -148,7 +146,6 @@ def _launch_macos(app_name: str) -> bool:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL
             )
-            time.sleep(1.0)
             return True
         except Exception:
             pass

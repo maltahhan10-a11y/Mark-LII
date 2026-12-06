@@ -31,7 +31,7 @@ STEP_TIMEOUT = 120.0
 # mid-plan, or placing a phone call because a plan decided one was implied, is
 # never what the person meant when they described a goal.
 BLOCKED = {
-    "shutdown_jarvis", "sleep_mode", "make_call", "hermes",
+    "shutdown_jarvis", "sleep_mode", "make_call",
     "reconfigure", "undo",
 }
 

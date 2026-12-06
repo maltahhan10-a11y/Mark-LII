@@ -1,0 +1,118 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="katex/katex.min.css">
+<style>
+@font-face{font-family:Caveat;src:url(Caveat.ttf)}
+@font-face{font-family:Rajdhani;font-weight:600;src:url(../fonts/Rajdhani-SemiBold.ttf)}
+@font-face{font-family:Rajdhani;font-weight:700;src:url(../fonts/Rajdhani-Bold.ttf)}
+@font-face{font-family:JBM;src:url(../fonts/JetBrainsMono.ttf)}
+:root{--pri:#00d4ff;--bg:#03080d;--panel:#07121b;--line:rgba(0,212,255,.18)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:#cfefff;font-family:Rajdhani,sans-serif;overflow:hidden;user-select:none}
+#app{display:flex;height:100%}
+/* ── sidebar ───────────────────────────────────────────────── */
+#side{width:210px;flex:none;background:linear-gradient(180deg,#061019,#03080d);border-right:1px solid var(--line);display:flex;flex-direction:column}
+#side.hide{display:none}
+#side h1{margin:0;padding:14px 14px 6px;font-size:13px;letter-spacing:.35em;color:var(--pri);text-shadow:0 0 10px var(--pri)}
+#side .acts{display:flex;gap:6px;padding:4px 12px 10px}
+#tree{flex:1;overflow:auto;padding:0 6px 12px}
+.fold{margin:6px 0}
+.fold>.fh{display:flex;align-items:center;gap:6px;padding:4px 8px;font-weight:700;font-size:11px;letter-spacing:.18em;opacity:.7;cursor:pointer;border-radius:6px}
+.fold>.fh:hover{opacity:1;background:rgba(0,212,255,.07)}
+.fold.closed .pg{display:none}
+.pg{display:flex;align-items:center;gap:6px;padding:5px 8px 5px 22px;font-size:13px;border-radius:7px;cursor:pointer;opacity:.78}
+.pg:hover{background:rgba(0,212,255,.08);opacity:1}
+.pg.on{background:linear-gradient(90deg,color-mix(in srgb,var(--pri) 28%,transparent),transparent);opacity:1;box-shadow:inset 3px 0 0 var(--pri)}
+.pg span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pg i{font-style:normal;opacity:0;font-size:12px}.pg:hover i{opacity:.7}.pg i:hover{opacity:1}
+/* ── toolbar ───────────────────────────────────────────────── */
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+#bar{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);background:rgba(4,14,22,.9);backdrop-filter:blur(8px);flex-wrap:wrap}
+.grp{display:flex;gap:3px;align-items:center;padding:0 6px;border-right:1px solid var(--line)}
+.grp:last-child{border-right:0}
+button{font-family:Rajdhani;font-weight:700;font-size:12px;letter-spacing:.06em;color:#bfe9ff;background:rgba(255,255,255,.03);border:1px solid rgba(0,212,255,.22);border-radius:8px;padding:5px 9px;cursor:pointer;transition:all .15s}
+button:hover{border-color:var(--pri);color:#fff;background:color-mix(in srgb,var(--pri) 14%,transparent)}
+button.on{background:color-mix(in srgb,var(--pri) 26%,transparent);border-color:var(--pri);color:#fff;box-shadow:0 0 12px color-mix(in srgb,var(--pri) 35%,transparent)}
+button.ask{border-color:#ffd23f88;color:#ffe89a}button.ask:hover{background:#ffd23f22}
+.sw{width:20px;height:20px;border-radius:50%;border:2px solid transparent;cursor:pointer;box-shadow:0 0 0 1px rgba(255,255,255,.12)}
+.sw.on{border-color:#fff;box-shadow:0 0 10px currentColor}
+.sz{width:24px;height:24px;display:grid;place-items:center;border-radius:7px;cursor:pointer}
+.sz b{display:block;border-radius:50%;background:#cfefff}
+.sz.on{background:color-mix(in srgb,var(--pri) 24%,transparent)}
+#title{min-width:120px;max-width:260px;padding:4px 8px;border-radius:6px;font-weight:700;font-size:14px;outline:none;white-space:nowrap;overflow:hidden}
+#title:focus{background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px var(--line)}
+#pnum{font:11px JBM;opacity:.7;min-width:44px;text-align:center}
+/* ── page ──────────────────────────────────────────────────── */
+#scroller{flex:1;overflow:auto;position:relative;background:radial-gradient(ellipse at top,#071722,#02060a)}
+#sizer{position:relative;margin:18px auto}
+#page{position:absolute;left:0;top:0;width:1600px;transform-origin:0 0;border-radius:14px;
+  background-color:#060d14;box-shadow:0 0 0 1px rgba(0,212,255,.15),0 20px 60px rgba(0,0,0,.6);
+  background-image:linear-gradient(rgba(0,212,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(0,212,255,.05) 1px,transparent 1px);
+  background-size:40px 40px}
+#ink{position:absolute;left:0;top:0;width:1600px;border-radius:14px;touch-action:none}
+#items{position:absolute;inset:0;pointer-events:none}
+.it{position:absolute;pointer-events:auto}
+.it.txt{font-family:Caveat,cursive;font-size:34px;line-height:1.25;white-space:pre-wrap;outline:none;min-width:40px;max-width:1400px;padding:2px 6px;border-radius:6px}
+.it.txt.jarvis{text-shadow:0 0 12px color-mix(in srgb,currentColor 35%,transparent)}
+.it.txt:focus{box-shadow:inset 0 0 0 1px var(--line);background:rgba(255,255,255,.03)}
+.it.img{border-radius:8px;box-shadow:0 0 0 1px rgba(0,212,255,.3),0 10px 30px rgba(0,0,0,.5)}
+.it.img img{display:block;width:100%;height:100%;border-radius:8px}
+.it.sel{box-shadow:0 0 0 2px var(--pri),0 0 18px color-mix(in srgb,var(--pri) 40%,transparent)!important}
+.it .grip{position:absolute;right:-7px;bottom:-7px;width:14px;height:14px;border-radius:50%;background:var(--pri);display:none;cursor:nwse-resize}
+.it.sel .grip{display:block}
+.math{display:block;margin:4px 0 2px 8px;font-size:26px}
+.answer{border:2px solid #ffd23f;border-radius:12px;padding:6px 14px;background:rgba(255,210,63,.08)}
+.tag{font:12px JBM;letter-spacing:.2em;opacity:.7}
+.caret::after{content:"▍";opacity:.7;animation:bl 1s steps(2) infinite}@keyframes bl{50%{opacity:0}}
+body.pen #ink,body.hl #ink,body.erase #ink{cursor:crosshair}
+body.text #ink{cursor:text}
+body.select .it{cursor:move}
+body.pen .it,body.hl .it,body.erase .it{pointer-events:none}
+/* ── status + snip ─────────────────────────────────────────── */
+#status{position:fixed;right:18px;bottom:16px;padding:8px 14px;border-radius:999px;background:rgba(4,14,22,.9);border:1px solid var(--line);font:12px JBM;display:none;align-items:center;gap:10px}
+#status.busy::before{content:"";width:10px;height:10px;border-radius:50%;border:2px solid var(--pri);border-top-color:transparent;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+#snip{position:fixed;inset:0;background:rgba(0,0,0,.75);display:none;z-index:50;cursor:crosshair}
+#snip img{position:absolute;max-width:92vw;max-height:84vh;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:6px;box-shadow:0 0 0 1px var(--pri)}
+#snip .sel{position:absolute;border:2px solid var(--pri);background:color-mix(in srgb,var(--pri) 12%,transparent);box-shadow:0 0 0 9999px rgba(0,0,0,.35)}
+#snip .hint{position:absolute;left:50%;bottom:3vh;transform:translateX(-50%);font:12px JBM;opacity:.8}
+</style></head><body class="pen">
+<div id="app">
+  <aside id="side">
+    <h1>✎ SKETCHLAB</h1>
+    <div class="acts"><button id="bFolder">+ FOLDER</button><button id="bPage">+ PAGE</button></div>
+    <div id="tree"></div>
+  </aside>
+  <main>
+    <div id="bar">
+      <div class="grp"><button id="bSide" title="Folders">☰</button></div>
+      <div class="grp" id="tools">
+        <button data-t="pen" class="on" title="Pen (P)">✎ PEN</button>
+        <button data-t="hl" title="Highlighter (H)">▮ HIGHLIGHT</button>
+        <button data-t="erase" title="Eraser (E)">⌫ ERASE</button>
+        <button data-t="text" title="Text (T)">T TEXT</button>
+        <button data-t="select" title="Move / resize (V)">✥ MOVE</button>
+      </div>
+      <div class="grp" id="colors"></div>
+      <div class="grp" id="sizes"></div>
+      <div class="grp"><button id="bUndo" title="Undo (⌘Z)">↶</button><button id="bRedo" title="Redo (⌘⇧Z)">↷</button></div>
+      <div class="grp">
+        <button id="bPaste" title="Paste (⌘V)">⎘ PASTE</button>
+        <button id="bCopy" title="Copy the page as an image">⧉ COPY</button>
+        <button id="bImport" title="Import part of the screen">⤓ SCREEN</button>
+        <button id="bAsk" class="ask" title="JARVIS explains the problem on your screen">✦ EXPLAIN</button>
+      </div>
+      <div class="grp">
+        <button id="bPrev" title="Previous page">‹</button><span id="pnum">–</span><button id="bNext" title="Next page">›</button>
+        <button id="bArchive" title="Archive this page">🗄</button>
+      </div>
+      <div id="title" contenteditable="true" spellcheck="false">Untitled</div>
+    </div>
+    <div id="scroller"><div id="sizer"><div id="page"><canvas id="ink"></canvas><div id="items"></div></div></div></div>
+  </main>
+</div>
+<div id="status"></div>
+<div id="snip"><img><div class="sel"></div><div class="hint">Drag to select · Enter = whole screen · Esc = cancel</div></div>
+<script src="katex/katex.min.js"></script><script src="katex/auto-render.min.js"></script>
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+<script src="sketch.js"></script>
+</body></html>

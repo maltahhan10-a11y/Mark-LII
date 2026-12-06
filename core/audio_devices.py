@@ -419,3 +419,49 @@ def resolve(name: str, kind: str):
     except Exception as e:
         print(f"[Audio] resolve({kind}) failed: {e} — using system default")
         return None
+
+
+# ── what kind of device is this? (names are all PortAudio gives us) ─────────
+_BT_HINTS = ("airpods", "beats", "buds", "bluetooth", "headset", "bose", "jabra",
+             "sony wh", "sony wf", "powerbeats", "soundcore", "jbl")
+_PHONES_HINTS = _BT_HINTS + ("headphone", "earpods", "earphone")
+
+
+def is_bluetooth(name: str) -> bool:
+    """A Bluetooth headset. Using its microphone switches the whole headset into
+    hands-free (call) mode: narrowband mic audio and degraded playback."""
+    n = (name or "").lower()
+    return any(h in n for h in _BT_HINTS)
+
+
+def is_headphones(name: str) -> bool:
+    """Sound goes into the ears, not the room: the mic cannot hear JARVIS."""
+    n = (name or "").lower()
+    return any(h in n for h in _PHONES_HINTS)
+
+
+def default_name(kind: str) -> str:
+    try:
+        import sounddevice as sd
+        return str(sd.query_devices(kind=kind)["name"])
+    except Exception:
+        return ""
+
+
+def builtin_mic():
+    """(index, name) of the Mac's own microphone array, or None.
+
+    Not "any microphone that isn't Bluetooth": an iPhone's Continuity mic also
+    shows up as "<Name>'s Microphone", with ~130 ms of extra latency.
+    """
+    try:
+        import sounddevice as sd
+        for i, d in enumerate(sd.query_devices()):
+            n = str(d.get("name", "")).lower()
+            if d.get("max_input_channels", 0) > 0 and (
+                    ("macbook" in n and "microphone" in n) or "built-in microphone" in n
+                    or ("imac" in n and "microphone" in n)):
+                return i, str(d["name"])
+    except Exception:
+        pass
+    return None

@@ -14,22 +14,29 @@ def get_base_dir():
 BASE_DIR           = get_base_dir()
 API_CONFIG_PATH    = BASE_DIR / "config" / "api_keys.json"
 DESKTOP            = Path.home() / "Desktop"
+CODE_DIR           = Path.home() / "Documents" / "JARVIS" / "code"
+_current_description = ""     # set per request so the default file name says what it is
+
+
+def _slug(text: str) -> str:
+    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    stop = {"a", "an", "the", "me", "for", "that", "please", "code", "write", "make", "build",
+            "create", "program", "script", "simple", "in", "python", "with", "using"}
+    keep = [w for w in words if w not in stop][:4]
+    return "_".join(keep)
 MAX_BUILD_ATTEMPTS = 3
 GEMINI_MODEL       = "gemini-flash-latest"
 
 
-def _get_api_key() -> str:
-    with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
-
-
 def _get_gemini(model: str = GEMINI_MODEL):
-    from google import genai
-    _c = genai.Client(api_key=_get_api_key())
+    """The registry's "code" route: key rotation, quota hand-off and model
+    fallbacks for free. This used to open api_keys.json itself and pin one
+    model on the primary key, so a single exhausted quota failed every build."""
+    from core import models
 
     class _W:
         def generate_content(self, contents):
-            return _c.models.generate_content(model=model, contents=contents)
+            return models.call("code", contents)
 
     return _W()
 
@@ -52,10 +59,19 @@ def _resolve_save_path(output_path: str, language: str) -> Path:
         "sql": ".sql", "json": ".json", "rust": ".rs", "go": ".go",
     }
     if output_path:
-        p = Path(output_path)
-        return p if p.is_absolute() else DESKTOP / p
+        p = Path(output_path).expanduser()
+        if p.is_absolute():
+            return p
+        # "calculator.py" or "documents/calc.py": resolve the way the file
+        # tool does, so "desktop/x.py" lands on the Desktop and a bare
+        # name lands in the code folder.
+        from actions.file_controller import _resolve_path
+        head = p.parts[0].lower() if p.parts else ""
+        if head in ("desktop", "downloads", "documents", "home") and len(p.parts) > 1:
+            return _resolve_path(str(p))
+        return CODE_DIR / p
     ext = ext_map.get((language or "python").lower(), ".py")
-    return DESKTOP / f"jarvis_code{ext}"
+    return CODE_DIR / f"{_slug(_current_description) or 'program'}{ext}"
 
 
 def _read_file(file_path: str) -> tuple[str, str]:
@@ -68,6 +84,13 @@ def _read_file(file_path: str) -> tuple[str, str]:
         return p.read_text(encoding="utf-8"), ""
     except Exception as e:
         return "", f"Could not read file: {e}"
+
+
+def _pretty(path: Path) -> str:
+    try:
+        return "~/" + str(path.resolve().relative_to(Path.home()))
+    except Exception:
+        return str(path)
 
 
 def _save_file(path: Path, content: str) -> str:
@@ -268,7 +291,7 @@ def _build(description, language, output_path, args, timeout, speak=None, player
             msg = (
                 f"Build complete, sir. "
                 f"The code is working after {attempt} attempt{'s' if attempt > 1 else ''}. "
-                f"Saved to {path}."
+                f"Saved at {_pretty(path)}."
             )
             if speak: speak(msg)
             return f"{msg}\n\nOutput:\n{last_output}"
@@ -544,6 +567,8 @@ def code_helper(
     p           = parameters or {}
     action      = p.get("action", "auto").lower().strip()
     description = p.get("description", "").strip()
+    global _current_description
+    _current_description = description
     language    = p.get("language", "python").strip()
     output_path = p.get("output_path", "").strip()
     file_path   = p.get("file_path", "").strip()

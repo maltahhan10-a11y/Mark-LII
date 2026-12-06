@@ -78,8 +78,21 @@ def save_assistant_config(assistant_name: str, user_name: str) -> None:
 # ── Assistant voice ──────────────────────────────────────────────────────────
 # Gemini Live prebuilt voices. Names are proper nouns — identical in every
 # language, so this list is safe to show verbatim in any locale.
-AVAILABLE_VOICES = ["Charon", "Puck", "Kore", "Fenrir", "Aoede"]
-DEFAULT_VOICE    = "Charon"
+#
+# The first row is the set that suits the JARVIS delivery: calm, male,
+# unhurried, and willing to hold a Received Pronunciation accent when the
+# system instruction asks for one (see JARVIS_DELIVERY in main.py — the
+# accent comes from the direction, the timbre comes from the voice). The
+# second row is the original general-purpose set, kept so nothing that was
+# selectable before stops being selectable.
+JARVIS_VOICES    = ["Algieba", "Iapetus", "Umbriel", "Schedar",
+                    "Rasalgethi", "Sadaltager", "Charon"]
+OTHER_VOICES     = ["Puck", "Kore", "Fenrir", "Aoede"]
+AVAILABLE_VOICES = JARVIS_VOICES + OTHER_VOICES
+
+# Smooth and even — the closest prebuilt timbre to the unhurried, level
+# delivery the character is written for. Change it in Customise Assistant.
+DEFAULT_VOICE    = "Algieba"
 
 
 def get_voice() -> str:
@@ -180,4 +193,31 @@ def save_plugin_enabled(plugin_name: str, enabled: bool) -> None:
         plugins_cfg = {}
     plugins_cfg[plugin_name] = enabled
     data["plugins_enabled"] = plugins_cfg
+    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+
+# The reactor's parts, each its own colour. The glow follows the UI accent;
+# these are the metal and the acrylic. Missing keys mean the defaults.
+REACTOR_PARTS = ("copper", "brass", "steel", "drum")
+REACTOR_DEFAULTS = {"copper": "#c46a30", "brass": "#4a3614", "steel": "#1c2229", "drum": "#3a4a55"}
+
+
+def get_reactor_colors() -> dict:
+    raw = load_api_keys().get("reactor_colors") or {}
+    out = dict(REACTOR_DEFAULTS)
+    for k in REACTOR_PARTS:
+        v = str(raw.get(k, "") or "").strip().lower()
+        if len(v) == 7 and v[0] == "#":
+            out[k] = v
+    return out
+
+
+def save_reactor_colors(colors: dict) -> None:
+    ensure_config_dir()
+    data: dict = {}
+    if CONFIG_FILE.exists():
+        try:
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    data["reactor_colors"] = {k: colors[k] for k in REACTOR_PARTS if k in colors}
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")

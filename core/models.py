@@ -37,7 +37,7 @@ CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 # before reaching one that works costs seconds on every single request.
 _REGISTRY: dict[str, tuple[str, ...]] = {
     # Conversation, summaries, rewriting — the default for anything textual.
-    "text":   ("gemini-flash-latest", "gemini-2.5-flash"),
+    "text":   ("gemini-3.6-flash", "gemini-flash-latest"),
 
     # Writing and repairing code: Blender build scripts, dev_agent, code_helper.
     # Given the largest, most capable candidate first — a truncated or wrong
@@ -48,9 +48,8 @@ _REGISTRY: dict[str, tuple[str, ...]] = {
     # all -- and flash models return "high demand" often enough that three
     # candidates were observed exhausting themselves inside a minute. Every
     # name here was checked against models.list() on this account.
-    "code":   ("gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash",
-               "gemini-flash-latest", "gemini-3-flash-preview",
-               "gemini-2.5-flash", "gemini-2.5-pro"),
+    "code":   ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.7-flash",
+               "gemini-flash-latest"),
 
     # Text -> picture. Imagen is deliberately absent: it was deprecated and
     # shut down on 2026-08-17, so listing it as a fallback would just burn a
@@ -61,15 +60,19 @@ _REGISTRY: dict[str, tuple[str, ...]] = {
                "gemini-2.5-flash-image"),
 
     # Looking at pixels: screenshots, renders, camera frames, PDFs.
-    "vision": ("gemini-flash-latest", "gemini-2.5-flash"),
+    # Order is measured, not assumed (2026-09-14, this account): 3.6-flash
+    # answers a screenshot in ~2s; gemini-flash-latest was returning 503
+    # *after 26-47 seconds*, which is worse than useless as a first choice
+    # because every caller pays that wait before falling through.
+    "vision": ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-latest"),
 
     # Short, high-volume, low-stakes classification — "is this a click or a
     # scroll?". The lite model answers these correctly and answers them fast,
     # and this is where most of the latency win lives.
-    "fast":   ("gemini-flash-lite-latest", "gemini-flash-latest"),
+    "fast":   ("gemini-flash-lite-latest", "gemini-3.6-flash", "gemini-flash-latest"),
 
     # Grounded web answers.
-    "search": ("gemini-flash-latest", "gemini-2.5-flash"),
+    "search": ("gemini-3.6-flash", "gemini-flash-latest"),
 
     # The realtime voice session. Not used through call() — main.py hands this
     # straight to client.aio.live.connect().
@@ -234,6 +237,19 @@ def call(task: str, contents, config_overrides: dict | None = None,
                     )
                 except Exception as exc:
                     text = str(exc)
+                    # Not every model accepts every knob. `thinking_config`
+                    # in particular is rejected outright by the lite and 3.6
+                    # models with a bare 400, which used to look exactly like
+                    # a broken model and sent the whole call down the fallback
+                    # chain -- turning a 2-second screen read into forty. If
+                    # an option is refused, drop the options and ask again
+                    # before giving up on the model.
+                    if ("400" in text or "INVALID_ARGUMENT" in text) and config_overrides:
+                        try:
+                            return cl.models.generate_content(
+                                model=model, contents=contents, config=None)
+                        except Exception as exc2:
+                            text = str(exc2)
                     # An exhausted quota is a property of the key, so move to
                     # the next key rather than sleeping and retrying this one.
                     if _QUOTA in text or "RESOURCE_EXHAUSTED" in text:

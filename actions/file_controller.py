@@ -1,14 +1,15 @@
 import os
+import subprocess
+import re
 import shutil
 import platform
 from pathlib import Path
 from datetime import datetime
 
-try:
-    import send2trash
-    _SEND2TRASH = True
-except ImportError:
-    _SEND2TRASH = False
+# send2trash pulls in Foundation (~250 ms of objc start-up); it is only
+# needed to delete something, so it is found here and imported on first use.
+import importlib.util as _ilu
+_SEND2TRASH = _ilu.find_spec("send2trash") is not None
 
 from core.undo import push_undo
 
@@ -148,20 +149,53 @@ def _get_videos() -> Path:
     return Path.home() / "Videos"
 
 
-def _resolve_path(raw: str) -> Path:
-    shortcuts: dict[str, Path] = {
+def _shortcuts() -> dict[str, Path]:
+    return {
         "desktop":   _get_desktop(),
         "downloads": _get_downloads(),
+        "download":  _get_downloads(),
         "documents": _get_documents(),
+        "document":  _get_documents(),
+        "docs":      _get_documents(),
         "pictures":  _get_pictures(),
+        "photos":    _get_pictures(),
+        "images":    _get_pictures(),
         "music":     _get_music(),
         "videos":    _get_videos(),
+        "movies":    _get_videos(),
         "home":      Path.home(),
+        "~":         Path.home(),
     }
-    raw   = raw.strip().strip('"').strip("'")
+
+
+# What people say around a folder name that is not part of it. "my downloads
+# folder", "the Documents directory", "downloads/" all mean one thing, and
+# the model repeats the user's words back, so the resolver has to hear them.
+_FILLER = re.compile(r"^(?:my|the|in|into|inside|on|at|from|to)\s+|\s+(?:folder|directory|dir)$", re.I)
+
+
+def _clean(raw: str) -> str:
+    raw = (raw or "").strip().strip('"').strip("'").rstrip("/\\").strip()
+    for _ in range(3):
+        raw = _FILLER.sub("", raw).strip()
+    return raw
+
+
+def _resolve_path(raw: str) -> Path:
+    shortcuts = _shortcuts()
+    raw   = _clean(raw)
     lower = raw.lower()
+    if not raw:
+        return _get_desktop()
     if lower in shortcuts:
         return shortcuts[lower]
+    # "~/Downloads/x" and "/Users/me/x" are already paths.
+    if raw.startswith(("~", "/")):
+        return Path(raw).expanduser()
+    # A real folder directly under home, in any case: "projects", "Mark-LII".
+    for child in _home_children():
+        if child.name.lower() == lower:
+            return child
 
     # "desktop/notes/a.md" and "desktop\notes\a.md" — a shortcut followed by a
     # sub-path.  Without this branch the whole string falls through to the
@@ -175,6 +209,162 @@ def _resolve_path(raw: str) -> Path:
         return shortcuts[head.lower()] / rest if rest else shortcuts[head.lower()]
 
     return Path(raw).expanduser()
+
+
+def _home_children() -> list[Path]:
+    try:
+        return [c for c in Path.home().iterdir() if c.is_dir() and not c.name.startswith(".")]
+    except Exception:
+        return []
+
+
+# ── finding things by the name a person uses ───────────────────────────────
+# The model gets "the physics report" or "that screenshot from earlier", not
+# a path. So when an exact path does not exist, look for it the way the
+# user would: by name, ignoring case and extension, in the places files
+# actually live, newest first.
+
+_SEARCH_ROOTS = ("desktop", "downloads", "documents", "pictures", "home")
+_LOCATE_DEPTH = 3
+_LOCATE_LIMIT = 4000        # entries scanned before giving up; keeps it under ~100 ms
+
+
+def _walk(root: Path, depth: int):
+    """Directories first at each level, bounded depth, skipping hidden things."""
+    budget = _LOCATE_LIMIT
+    stack = [(root, 0)]
+    while stack and budget > 0:
+        folder, d = stack.pop()
+        try:
+            entries = list(folder.iterdir())
+        except Exception:
+            continue
+        for e in entries:
+            budget -= 1
+            if e.name.startswith(".") or e.name in ("node_modules", "venv", "Library"):
+                continue
+            yield e
+            if e.is_dir() and d + 1 < depth:
+                stack.append((e, d + 1))
+
+
+def _score(query: str, candidate: Path) -> int:
+    """Higher is better; 0 means no match."""
+    q = query.lower().strip()
+    name = candidate.name.lower()
+    stem = candidate.stem.lower()
+    if name == q or stem == q:
+        return 100
+    if stem.startswith(q) or name.startswith(q):
+        return 70
+    # every word of the query present, in any order: "physics report" ->
+    # "IB_Physics_Report_final.docx"
+    words = [w for w in re.split(r"[\s_\-.]+", q) if w]
+    if words and all(w in name for w in words):
+        return 55
+    if q in name:
+        return 40
+    return 0
+
+
+def _locate(query: str, want: str = "any", root: str = "") -> Path | None:
+    """The best match for `query` -- a file, a folder, or either.
+
+    Search the user's folders (or `root` when given); rank exact > prefix >
+    all-words > substring, and break ties on modification time so "the
+    report" is the one they were just working on.
+    """
+    query = _clean(query)
+    if not query:
+        return None
+    # The query itself may already be a real path.
+    direct = _resolve_path(query)
+    if direct.exists() and (want == "any" or (want == "dir") == direct.is_dir()):
+        return direct
+    roots = [_resolve_path(root)] if root else [_shortcuts()[r] for r in _SEARCH_ROOTS]
+    best: tuple[int, float, Path] | None = None
+    seen: set[Path] = set()
+    for r in roots:
+        if not r.exists():
+            continue
+        depth = 1 if r == Path.home() else _LOCATE_DEPTH
+        for e in _walk(r, depth):
+            if e in seen:
+                continue
+            seen.add(e)
+            if want == "dir" and not e.is_dir():
+                continue
+            if want == "file" and not e.is_file():
+                continue
+            sc = _score(query, e)
+            if not sc:
+                continue
+            try:
+                mt = e.stat().st_mtime
+            except Exception:
+                mt = 0.0
+            key = (sc, mt, e)
+            if best is None or key[:2] > best[:2]:
+                best = key
+    return best[2] if best else None
+
+
+def _find_target(path: str, name: str = "", want: str = "any") -> Path | None:
+    """`path` (+ optional `name` inside it) as a real location, or a best
+    guess by name. This is what every action uses, so "open the physics
+    report" and "read Downloads/report.pdf" both land."""
+    base = _resolve_path(path) if path else _get_desktop()
+    candidate = base / name if name else base
+    if candidate.exists():
+        return candidate
+    if name:
+        hit = _locate(name, want, root=path if base.exists() and base.is_dir() else "")
+        if hit:
+            return hit
+    return _locate(path, want) if path else None
+
+
+def _open_with_system(target: Path, reveal: bool = False) -> bool:
+    try:
+        if _OS == "Darwin":
+            args = ["open", "-R", str(target)] if reveal else ["open", str(target)]
+            subprocess.run(args, check=True, capture_output=True, timeout=10)
+        elif _OS == "Windows":
+            if reveal:
+                subprocess.run(["explorer", "/select,", str(target)], timeout=10)
+            else:
+                os.startfile(str(target))  # type: ignore[attr-defined]
+        else:
+            subprocess.run(["xdg-open", str(target.parent if reveal else target)], timeout=10)
+        return True
+    except Exception:
+        return False
+
+
+def open_item(path: str, name: str = "", reveal: bool = False) -> str:
+    """Open a file in its app, or a folder in the file manager. With
+    `reveal`, show the item selected in its folder instead."""
+    target = _find_target(path, name)
+    if target is None:
+        what = name or path or "that"
+        return (f"I couldn't find anything called '{what}' on the Desktop, in "
+                "Downloads, Documents or Pictures. Give me the folder or the exact name.")
+    if not _is_safe_path(target):
+        return f"Access denied: {target}"
+    if not _open_with_system(target, reveal=reveal):
+        return f"I found it at {target} but couldn't open it."
+    kind = "folder" if target.is_dir() else "file"
+    verb = "Showing" if reveal else "Opened"
+    return f"{verb} the {kind} {target.name} — {target}"
+
+def _pretty(target: Path) -> str:
+    """~/Documents/x rather than /Users/name/Documents/x -- easier to say
+    back, and the model reads these to the user."""
+    try:
+        return "~/" + str(target.resolve().relative_to(Path.home()))
+    except Exception:
+        return str(target)
+
 
 def _format_size(b: int) -> str:
     for unit in ["B", "KB", "MB", "GB", "TB"]:
@@ -191,6 +381,7 @@ def _safe_trash(target: Path) -> str:
             "Run: pip install send2trash — "
             "Permanent deletion is disabled for safety."
         )
+    import send2trash
     send2trash.send2trash(str(target))
     return f"Moved to Trash: {target.name}"
 
@@ -243,7 +434,7 @@ def create_file(path: str, name: str = "", content: str = "") -> str:
         target.write_text(content, encoding="utf-8")
         push_undo(f"created {target.name}",
                   _undo_write(target, previous) if existed else _undo_create(target))
-        return f"File created: {target.name}"
+        return f"Created {target.name} — saved at {_pretty(target)}"
     except Exception as e:
         return f"Could not create file: {e}"
 
@@ -261,7 +452,7 @@ def create_folder(path: str, name: str = "") -> str:
         # directory the user has had for years.
         if not already:
             push_undo(f"created folder {target.name}", _undo_create(target))
-        return f"Folder created: {target.name}"
+        return f"Folder {'already existed' if already else 'created'}: {_pretty(target)}"
     except Exception as e:
         return f"Could not create folder: {e}"
 
@@ -395,22 +586,67 @@ def rename_file(path: str, name: str = "", new_name: str = "") -> str:
 
 def read_file(path: str, name: str = "", max_chars: int = 4000) -> str:
     try:
-        base   = _resolve_path(path)
-        target = (base / name) if name else base
+        target = _find_target(path, name, want="file")
+        if target is None:
+            return f"I couldn't find a file called '{name or path}'."
         if not _is_safe_path(target):
             return f"Access denied: {target}"
-        if not target.exists():
-            return f"File not found: {target.name}"
         if not target.is_file():
             return f"Not a file: {target.name}"
 
-        content = target.read_text(encoding="utf-8", errors="ignore")
+        content = _read_text_any(target)
         if len(content) > max_chars:
             content = content[:max_chars] + f"\n\n[Truncated — {len(content)} total chars]"
         return content
 
     except Exception as e:
         return f"Could not read file: {e}"
+
+
+def _read_text_any(target: Path) -> str:
+    """Plain text from the formats people actually keep: text, Word, Excel."""
+    suffix = target.suffix.lower()
+    if suffix == ".docx":
+        import docx
+        d = docx.Document(str(target))
+        # Headings come back as Markdown '#' lines, so an edit that rewrites
+        # the file keeps its structure instead of flattening it to prose.
+        parts = []
+        for para in d.paragraphs:
+            style = (para.style.name if para.style is not None else "") or ""
+            m = re.match(r"(?:Heading|Title)\s*(\d)?", style)
+            if m and para.text.strip():
+                level = 1 if style == "Title" else min(int(m.group(1) or 1), 6)
+                parts.append("#" * level + " " + para.text)
+            elif "List" in style and para.text.strip():
+                parts.append("- " + para.text)
+            else:
+                parts.append(para.text)
+        for t in d.tables:
+            for row in t.rows:
+                parts.append(" | ".join(c.text for c in row.cells))
+        return "\n".join(parts)
+    if suffix in (".xlsx", ".xlsm"):
+        import openpyxl
+        wb = openpyxl.load_workbook(str(target), read_only=True, data_only=True)
+        out = []
+        for ws in wb.worksheets:
+            out.append(f"## {ws.title}")
+            for row in ws.iter_rows(values_only=True):
+                if any(v is not None for v in row):
+                    out.append(", ".join("" if v is None else str(v) for v in row))
+        return "\n".join(out)
+    if suffix == ".pptx":
+        from pptx import Presentation
+        prs = Presentation(str(target))
+        out = []
+        for i, slide in enumerate(prs.slides, 1):
+            out.append(f"## Slide {i}")
+            for shape in slide.shapes:
+                if shape.has_text_frame and shape.text_frame.text.strip():
+                    out.append(shape.text_frame.text)
+        return "\n".join(out)
+    return target.read_text(encoding="utf-8", errors="ignore")
 
 
 def write_file(path: str, name: str = "", content: str = "",
@@ -630,7 +866,11 @@ def organize(folder: str = "desktop", by: str = "type") -> str:
                 return f"{restored} file(s) put back."
             push_undo(f"organised {label} ({len(journal)} files)", _undo_organize)
 
-        result = f"{label} organised: {len(moved)} files moved."
+        made = sorted({m.split(" → ")[1].rstrip("/") for m in moved})
+        result = f"{label} organised: {len(moved)} files moved"
+        result += f" into {', '.join(made)}." if made else "."
+        if not moved and not skipped:
+            result = f"{label} is already tidy — nothing loose to move."
         if moved:
             preview = moved[:8]
             result += "\n" + "\n".join(preview)
@@ -651,12 +891,11 @@ def organize_desktop() -> str:
 
 def get_file_info(path: str, name: str = "") -> str:
     try:
-        base   = _resolve_path(path)
-        target = (base / name) if name else base
+        target = _find_target(path, name)
+        if target is None:
+            return f"I couldn't find '{name or path}'."
         if not _is_safe_path(target):
             return f"Access denied: {target}"
-        if not target.exists():
-            return f"Not found: {target.name}"
 
         stat = target.stat()
         info = {
@@ -739,11 +978,20 @@ def file_controller(
         elif action in ("organize", "organize_desktop", "organise", "tidy", "sort"):
             # "organize_desktop" stays valid; the folder now comes from the
             # same 'path' argument every other action already uses.
-            where = path or ("desktop" if action == "organize_desktop" else "downloads")
+            # `path` defaults to "desktop" for every other action; for a
+            # tidy-up with no folder named, Downloads is what people mean.
+            raw = (params.get("path") or params.get("folder") or "").strip()
+            where = raw or ("desktop" if action == "organize_desktop" else "downloads")
             return organize(where, params.get("by", "type"))
 
         elif action == "info":
             return get_file_info(path, name=name)
+
+        elif action in ("open", "launch", "show"):
+            return open_item(path, name=name)
+
+        elif action in ("reveal", "show_in_finder", "locate", "where"):
+            return open_item(path, name=name, reveal=True)
 
         else:
             return f"Unknown action: '{action}'"

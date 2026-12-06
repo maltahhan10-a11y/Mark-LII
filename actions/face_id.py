@@ -1,24 +1,22 @@
-"""Face scanning for MARK LII — a party trick, done properly.
+"""Faces for MARK LII: who is in front of the camera, and who am I.
 
-Detects the faces in front of the camera, guesses an age and a gender for
-each, and recognises people who have been introduced by name.
+Detects faces, recognises people who have been introduced by name, and
+answers "who am I" from what is saved about them. Everything about faces
+stays on this machine.
 
-On DeepFace: it cannot run here. DeepFace requires TensorFlow, and TensorFlow
-publishes no wheel for Python 3.14, so `pip install deepface` is unresolvable
-on this machine. Everything below uses models OpenCV can run directly through
-its own DNN backend, which needs no extra packages at all:
+The one thing that reaches the web is `lookup_me`: a normal web search by
+the OWNER's saved name (and school/city if known), and only after the
+camera has confirmed the owner is the one asking. It never searches from a
+face, and never looks up anyone else -- a stranger in view stays "someone I
+don't know". Findings are offered, not saved, until the owner says so.
 
-    YuNet    face detection      (OpenCV Zoo)
+Models run through OpenCV's own DNN backend (no TensorFlow here):
+    YuNet    face detection                       (OpenCV Zoo)
     SFace    128-d face embeddings for matching   (OpenCV Zoo)
-    GoogLeNet age + gender       (ONNX model zoo, Levi & Hassner)
 
-Age here is a guess and is presented as one. The age network sorts a face into
-eight coarse buckets and its output is close to flat, so the *bucket* is the
-only real signal — averaging the distribution returns about 29 for everybody,
-which is why this reports a range rather than a number.
-
-Deliberately absent: the ethnicity classifier DeepFace ships. It has no sound
-scientific basis and no place in a family demo.
+The age/gender estimator that used to live here is gone: it guessed from
+pixels, it was wrong often enough to be useless, and a stored fact always
+beats a guess.
 """
 from __future__ import annotations
 
@@ -46,36 +44,11 @@ MODELS = {
         "models/face_recognition_sface/face_recognition_sface_2021dec.onnx",
         1_000_000,
     ),
-    "age.onnx": (
-        "https://media.githubusercontent.com/media/onnx/models/main/validated/"
-        "vision/body_analysis/age_gender/models/age_googlenet.onnx",
-        1_000_000,
-    ),
-    "gender.onnx": (
-        "https://media.githubusercontent.com/media/onnx/models/main/validated/"
-        "vision/body_analysis/age_gender/models/gender_googlenet.onnx",
-        1_000_000,
-    ),
 }
-
-AGE_BUCKETS = [(0, 2), (4, 6), (8, 12), (15, 20), (25, 32), (38, 43),
-               (48, 53), (60, 100)]
-# Two phrasings per bucket: the age is spoken back either to the person in
-# front of the camera or about them, and one list cannot serve both without
-# producing "you look in their late twenties".
-AGE_WORDS_YOU = ["like a toddler", "about five", "around ten",
-                 "like a teenager", "to be in your late twenties",
-                 "around forty", "around fifty", "over sixty"]
-AGE_WORDS_THEY = ["like a toddler", "about five", "around ten",
-                  "like a teenager", "to be in their late twenties",
-                  "around forty", "around fifty", "over sixty"]
 
 # OpenCV's published SFace threshold: cosine similarity at or above this means
 # the same person.
 MATCH_THRESHOLD = 0.363
-# The face crop is squared up and padded before the age net sees it. Tested
-# against a tight crop, which pushed an adult into the 8-12 bucket.
-CROP_MARGIN = 0.5
 DETECT_CONFIDENCE = 0.80
 
 _engine: dict | None = None
@@ -93,7 +66,7 @@ def _check_ready() -> str | None:
 
 
 def ensure_models(log=None) -> str | None:
-    """Download the four model files once. Returns an error string or None."""
+    """Download the model files once. Returns an error string or None."""
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     for name, (url, min_size) in MODELS.items():
         path = MODEL_DIR / name
@@ -115,7 +88,7 @@ def ensure_models(log=None) -> str | None:
 
 
 def _load(log=None):
-    """Build the detector, recogniser and attribute nets once."""
+    """Build the detector and recogniser once."""
     global _engine
     if _engine is not None:
         return _engine, None
@@ -136,8 +109,6 @@ def _load(log=None):
             "recognizer": cv2.FaceRecognizerSF.create(
                 str(MODEL_DIR / "sface.onnx"), ""
             ),
-            "age": cv2.dnn.readNetFromONNX(str(MODEL_DIR / "age.onnx")),
-            "gender": cv2.dnn.readNetFromONNX(str(MODEL_DIR / "gender.onnx")),
         }
     except Exception as exc:
         return None, f"Could not load the face models: {exc}"
@@ -193,90 +164,39 @@ def _detect(engine, frame):
     return sorted(faces, key=lambda f: float(f[2]) * float(f[3]), reverse=True)
 
 
-def _square_crop(frame, face, margin: float = CROP_MARGIN):
-    """A padded, square crop. The age net was trained on faces with context;
-    a tight box reads an adult as a child."""
-    height, width = frame.shape[:2]
-    x, y, w, h = (float(v) for v in face[:4])
-    cx, cy = x + w / 2, y + h / 2
-    side = max(w, h) * (1.0 + margin)
-    x0 = max(int(cx - side / 2), 0)
-    y0 = max(int(cy - side / 2), 0)
-    x1 = min(int(cx + side / 2), width)
-    y1 = min(int(cy + side / 2), height)
-    return frame[y0:y1, x0:x1]
+def _borrow_frames(count: int, gap: float) -> list:
+    """Frames straight from the gesture engine's grabber, if it is running.
 
-
-def _distributions(engine, frame, face):
-    """Raw age and gender probabilities for one face in one frame."""
-    import numpy as np
-
-    cv2 = engine["cv2"]
-    crop = _square_crop(frame, face)
-    if crop.size == 0:
-        return None, None
-    blob = cv2.dnn.blobFromImage(crop, 1.0, (224, 224), (104, 117, 123),
-                                 swapRB=False)
-
-    def softmax(vec):
-        shifted = np.exp(vec - vec.max())
-        return shifted / shifted.sum()
-
-    engine["age"].setInput(blob)
-    ages = softmax(engine["age"].forward()[0])
-    engine["gender"].setInput(blob)
-    genders = softmax(engine["gender"].forward()[0])
-    return ages, genders
-
-
-def _attributes(engine, frame, face) -> dict:
-    ages, genders = _distributions(engine, frame, face)
-    if ages is None:
-        return {}
-    return _label(ages, genders)
-
-
-def _attributes_over(engine, samples) -> dict:
-    """Average the estimates across several frames of the same face.
-
-    A single frame is not stable enough for this to be fun: the same person
-    read as "a teenager" on one call and "late twenties" on the next, because
-    the age network is barely confident and a blink or a shadow tips which
-    bucket wins. Averaging a handful of frames settles it.
+    The engine already holds the camera at 30 fps; reopening it for a scan
+    cost ~1 s of exposure warm-up. Its grabber keeps raw (unmirrored)
+    frames, which is what the enrolled embeddings were taken from.
     """
-    import numpy as np
-
-    age_sum, gender_sum, used = None, None, 0
-    for frame, face in samples:
-        ages, genders = _distributions(engine, frame, face)
-        if ages is None:
-            continue
-        age_sum = ages if age_sum is None else age_sum + ages
-        gender_sum = genders if gender_sum is None else gender_sum + genders
-        used += 1
-    if not used:
-        return {}
-    return _label(age_sum / used, gender_sum / used, frames=used)
-
-
-def _label(ages, genders, frames: int = 1) -> dict:
-    import numpy as np
-
-    top = int(np.argmax(ages))
-    low, high = AGE_BUCKETS[top]
-    return {
-        "age_range": (low, high),
-        "age_words": AGE_WORDS_THEY[top],
-        "age_words_you": AGE_WORDS_YOU[top],
-        "age_confidence": float(ages[top]),
-        "gender": "male" if genders[0] > genders[1] else "female",
-        "gender_confidence": float(max(genders)),
-        "frames": frames,
-    }
+    try:
+        from core.gestures import get_engine
+        eng = get_engine()
+    except Exception:
+        return []
+    if eng is None or not getattr(eng, "running", False) or getattr(eng, "paused", False) \
+            or not hasattr(eng, "_next_frame"):
+        return []
+    frames, seq = [], -1
+    deadline = time.monotonic() + 1.5
+    while len(frames) < max(count, 1) and time.monotonic() < deadline:
+        frame, seq2 = eng._next_frame(seq, timeout=0.5)
+        if frame is not None and seq2 != seq:
+            frames.append(frame.copy())
+            seq = seq2
+            if len(frames) < count:
+                time.sleep(gap)
+    return frames
 
 
 def _capture_many(count: int = 3, gap: float = 0.12) -> list:
-    """A few frames in one camera session, so the lease is taken once."""
+    """A few frames: borrowed from the live gesture feed when there is one,
+    otherwise one camera session, so the lease is taken once."""
+    frames = _borrow_frames(count, gap)
+    if frames:
+        return frames
     import cv2
 
     try:
@@ -378,30 +298,6 @@ def _identify(engine, embedding) -> tuple[str | None, float]:
 
 # ── actions ─────────────────────────────────────────────────────────────────
 
-def _describe(index: int, face, attrs: dict, who: str | None) -> str:
-    """One line about one face.
-
-    A recognised face reports what is *known* about the person -- name, age,
-    what they do -- because a stored fact beats a guess from pixels every
-    time. The estimator only speaks for strangers, and for anyone recognised
-    whose profile has no age saved.
-    """
-    if who:
-        spoken, _follow, _rest = _profile(who)
-        if spoken and spoken != who:
-            return spoken
-        # Known face, nothing saved about them: fall through to the estimate
-        # rather than saying a bare name.
-
-    low, high = attrs.get("age_range", (0, 0))
-    name = who or f"Person {index + 1}"
-    bits = [f"{name}: looks {attrs.get('age_words', 'hard to place')} "
-            f"({low}\u2013{high})"]
-    if attrs.get("gender"):
-        bits.append(attrs["gender"])
-    return ", ".join(bits)
-
-
 def _profile(name: str) -> tuple[str, str, list]:
     """(spoken, follow_up, remaining) for a known person. Never raises."""
     try:
@@ -413,34 +309,27 @@ def _profile(name: str) -> tuple[str, str, list]:
 
 
 def _annotate(engine, frame, rows) -> bytes | None:
-    """Draw the boxes and labels, and hand the picture back as PNG bytes."""
+    """Boxes and names on the frame, as JPEG bytes. rows: (face, _unused, who)."""
     cv2 = engine["cv2"]
-    # OpenCV works in BGR, so the assistant's amber is (0, 212, 255) here —
-    # written the other way round it comes out cyan.
-    ACCENT = (0, 212, 255)
+    ACCENT, DIM = (0, 212, 255), (140, 140, 140)       # BGR
     canvas = frame.copy()
     thickness = max(2, canvas.shape[1] // 480)
     font_scale = canvas.shape[1] / 1100.0
-    for face, attrs, who in rows:
+    for face, _attrs, who in rows:
         x, y, w, h = (int(v) for v in face[:4])
-        cv2.rectangle(canvas, (x, y), (x + w, y + h), ACCENT, thickness)
-        low, high = attrs.get("age_range", (0, 0))
-        label = f"{who or 'unknown'}  {low}-{high}"
-        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX,
-                                      font_scale, thickness)
+        col = ACCENT if who else DIM
+        cv2.rectangle(canvas, (x, y), (x + w, y + h), col, thickness)
+        label = who or "unknown"
+        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thickness)
         top = max(y - th - 12, 0)
-        cv2.rectangle(canvas, (x, top), (x + tw + 12, y), ACCENT, -1)
+        cv2.rectangle(canvas, (x, top), (x + tw + 12, y), col, -1)
         cv2.putText(canvas, label, (x + 6, y - 8), cv2.FONT_HERSHEY_SIMPLEX,
                     font_scale, (0, 0, 0), thickness)
-    # Downscale before encoding: a full 1920x1080 PNG is nearly 3 MB, and the
-    # overlay it lands in is a few hundred pixels wide.
     height, width = canvas.shape[:2]
     if width > 960:
         scale = 960.0 / width
-        canvas = cv2.resize(canvas, (960, int(height * scale)),
-                            interpolation=cv2.INTER_AREA)
-    ok, buffer = cv2.imencode(".jpg", canvas,
-                              [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+        canvas = cv2.resize(canvas, (960, int(height * scale)), interpolation=cv2.INTER_AREA)
+    ok, buffer = cv2.imencode(".jpg", canvas, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
     return buffer.tobytes() if ok else None
 
 
@@ -452,57 +341,20 @@ def _show(player, image: bytes | None) -> None:
             pass
 
 
-def scan(player=None) -> str:
-    """Look at everyone in front of the camera and report on each."""
-    def log(msg):
-        if player is not None:
-            try:
-                player.write_log(f"SYS: {msg}")
-            except Exception:
-                pass
-
-    engine, err = _load(log)
+def _look(count: int = 3):
+    """(engine, frames, groups) or an error string."""
+    engine, err = _load()
     if err:
         return err
-
-    frames = _capture_many(3)
+    frames = _capture_many(count)
     if not frames:
-        return ("I couldn't open the camera. Check that nothing else is using "
-                "it and that camera access is allowed.")
-
-    groups = _group_faces(engine, frames)
-    if not groups:
-        return "I can't see anyone in front of the camera."
-
-    rows, lines = [], []
-    for index, group in enumerate(groups[:6]):
-        attrs = _attributes_over(engine, group["samples"])
-        who, _score = _identify(
-            engine, _embed(engine, group["frame"], group["face"])
-        )
-        rows.append((group["face"], attrs, who))
-        lines.append(_describe(index, group["face"], attrs, who))
-
-    _show(player, _annotate(engine, frames[0], rows))
-    count = len(rows)
-    head = "One face" if count == 1 else f"{count} faces"
-    # The age estimate is a guess and should be flagged as one -- but only
-    # when it was actually used. Saying "ages are a rough guess" after
-    # reciting a stored date of birth is wrong.
-    hedge = " (Ages are a rough guess.)" if any(
-        who is None or not _profile(who)[0].strip() or _profile(who)[0] == who
-        for _face, _attrs, who in rows
-    ) else ""
-    return f"{head}. " + ". ".join(lines) + "." + hedge + _follow_ups(rows)
+        return ("I couldn't get a camera frame. Check that camera access is allowed "
+                "and nothing else is using it.")
+    return engine, frames, _group_faces(engine, frames)
 
 
 def _follow_ups(rows) -> str:
-    """The offer of everything that did not make the spoken summary.
-
-    Kept to two questions. Everything stored about a person cannot be recited
-    at them -- that is the whole point of the tiering -- but a wall of
-    questions is no better, so the rest is acknowledged rather than listed.
-    """
+    """Offer what did not make the spoken summary -- two questions at most."""
     asks: list[str] = []
     extra = 0
     for _face, _attrs, who in rows:
@@ -523,30 +375,179 @@ def _follow_ups(rows) -> str:
     return out
 
 
-def guess_age(player=None) -> str:
-    """The nearest face only — the 'guess my age' party trick."""
-    engine, err = _load()
-    if err:
-        return err
+# ── actions ─────────────────────────────────────────────────────────────────
 
-    frames = _capture_many(4)
-    if not frames:
-        return "I couldn't open the camera."
-
-    groups = _group_faces(engine, frames)
+def scan(player=None) -> str:
+    """Everyone in view: enrolled people by name, everyone else unnamed."""
+    got = _look(3)
+    if isinstance(got, str):
+        return got
+    engine, frames, groups = got
     if not groups:
-        return "I can't see a face to look at."
+        return "I can't see anyone in front of the camera."
+    rows, known, strangers = [], [], 0
+    for group in groups[:6]:
+        who, _score = _identify(engine, _embed(engine, group["frame"], group["face"]))
+        rows.append((group["face"], {}, who))
+        if who:
+            spoken, _f, _r = _profile(who)
+            known.append(spoken if spoken and spoken != who else who)
+        else:
+            strangers += 1
+    _show(player, _annotate(engine, frames[0], rows))
+    n = len(rows)
+    head = "One face" if n == 1 else f"{n} faces"
+    parts = list(known)
+    if strangers:
+        parts.append("someone I don't know" if strangers == 1 else f"{strangers} people I don't know")
+    return f"{head}: " + "; ".join(parts) + "." + _follow_ups(rows)
 
-    group = groups[0]
-    face = group["face"]
-    attrs = _attributes_over(engine, group["samples"])
-    who, _score = _identify(engine, _embed(engine, group["frame"], face))
-    _show(player, _annotate(engine, frames[0], [(face, attrs, who)]))
 
-    low, high = attrs["age_range"]
-    lead = f"{who}, you look" if who else "You look"
-    return (f"{lead} {attrs['age_words_you']} — somewhere between {low} and "
-            f"{high}. Don't hold me to it.")
+def _nearest(engine, groups):
+    group = groups[0]                                 # biggest box = nearest face
+    emb = _embed(engine, group["frame"], group["face"])
+    who, score = _identify(engine, emb)
+    return group, emb, who, score
+
+
+def _is_owner(engine, emb, who: str | None) -> bool:
+    try:
+        from core import guardian
+        if who and who in guardian.owner_faces():
+            return True
+        return guardian._owner_score(engine, emb) >= MATCH_THRESHOLD
+    except Exception:
+        return False
+
+
+def _owner_label() -> str:
+    try:
+        from core import guardian
+        return guardian.owner_name() or (guardian.owner_faces() or [""])[0]
+    except Exception:
+        return ""
+
+
+def whoami(player=None) -> str:
+    """'Who am I' / 'what do you know about me' -- from saved data only."""
+    got = _look(2)
+    if isinstance(got, str):
+        return got
+    engine, frames, groups = got
+    if not groups:
+        return "I can't see a face. Look at the camera and ask again."
+    group, emb, who, score = _nearest(engine, groups)
+    _show(player, _annotate(engine, frames[0], [(group["face"], {}, who)]))
+    if _is_owner(engine, emb, who):
+        name = _owner_label() or who or "you"
+        spoken, _follow, rest = _profile(who or name)
+        known = spoken if spoken and spoken not in (who, name) else f"You're {name}"
+        more = f" I also have: {', '.join(rest)}." if rest else ""
+        return (f"{known}.{more} I can also search the web for anything public about you "
+                "by name -- just say so.")
+    if who:
+        spoken, _follow, rest = _profile(who)
+        base = spoken if spoken and spoken != who else f"You're {who}"
+        return base + "." + (f" I also have: {', '.join(rest)}." if rest else "")
+    return ("I don't recognise you. If you'd like me to, say 'remember this face as' "
+            "and your name.")
+
+
+# ── the owner's own web lookup ──────────────────────────────────────────────
+
+_pending: dict | None = None          # {"name": ..., "facts": {...}} awaiting "save it"
+_LOOKUP_FIELDS = ("age", "school", "city", "country", "occupation", "birthday")
+
+
+def _web_profile(name: str, known: dict[str, str]) -> dict:
+    """One grounded web search about `name`; facts only if clearly them."""
+    from actions.screen_agent import _json
+    from core import models
+    hints = ", ".join(f"{k}: {v}" for k, v in known.items() if k in _LOOKUP_FIELDS + ("gender",))
+    prompt = (
+        f"Search the web for public information about the person named \"{name}\""
+        + (f" (known details: {hints})" if hints else "")
+        + ". This is the user looking themselves up. Report only facts that clearly refer to "
+        "this specific person -- if results could be someone else with the same name, say so "
+        "and leave those facts out. Reply with JSON only: {\"found\": true/false, "
+        "\"summary\": \"1-3 spoken sentences\", \"facts\": {\"age\": .., \"school\": .., "
+        "\"city\": .., \"country\": .., \"occupation\": .., \"other\": ..} (omit unknown "
+        "keys), \"sources\": [\"site names\"], \"confidence\": 0-1}")
+    resp = models.call("search", prompt, config_overrides={
+        "tools": [{"google_search": {}}], "automatic_function_calling": {"disable": True}})
+    text = ""
+    for cand in (getattr(resp, "candidates", None) or [])[:1]:
+        for part in getattr(getattr(cand, "content", None), "parts", None) or []:
+            if getattr(part, "text", None):
+                text += part.text
+    return _json(text or getattr(resp, "text", "") or "")
+
+
+def lookup_me(player=None) -> str:
+    """Web search about the owner, by name -- after the camera confirms it is them."""
+    global _pending
+    got = _look(2)
+    if isinstance(got, str):
+        return got
+    engine, frames, groups = got
+    if not groups:
+        return "I need to see you to confirm it's you before I look you up. Look at the camera."
+    group, emb, who, _score = _nearest(engine, groups)
+    if not _is_owner(engine, emb, who):
+        return ("I only run web lookups for the owner, and that isn't who I'm seeing. "
+                "I won't search for anyone from their face.")
+    name = _owner_label()
+    if not name:
+        return "I don't have your name saved yet. Tell me your full name first."
+    try:
+        from actions import people
+        known = people.facts_for(name)
+    except Exception:
+        known = {}
+    if player is not None:
+        try:
+            player.write_log(f"[Face] owner verified -- searching the web for {name}")
+        except Exception:
+            pass
+    try:
+        out = _web_profile(name, known)
+    except Exception as exc:
+        return f"The web search didn't go through: {str(exc).splitlines()[0][:120]}"
+    if not out or not out.get("found"):
+        return (f"I searched for {name} and found nothing public that's clearly you. "
+                "That's usually a good sign.")
+    facts = {k: str(v).strip() for k, v in (out.get("facts") or {}).items()
+             if v not in (None, "", [], {}) and str(v).strip()}
+    new = {k: v for k, v in facts.items() if known.get(k, "").lower() != v.lower()}
+    summary = str(out.get("summary") or "").strip()
+    conf = float(out.get("confidence") or 0)
+    srcs = ", ".join(map(str, (out.get("sources") or [])[:3]))
+    msg = summary or f"Here's what I found about {name}."
+    if conf and conf < 0.5:
+        msg += " I'm not sure all of it is you."
+    if srcs:
+        msg += f" (From {srcs}.)"
+    if new:
+        _pending = {"name": name, "facts": new}
+        msg += (f" New details: {', '.join(f'{k} {v}' for k, v in new.items())}. "
+                "[ASK_USER] Ask whether to save these to their profile; if yes call "
+                "face_id(action='save_lookup').")
+    else:
+        _pending = None
+    return msg
+
+
+def save_lookup() -> str:
+    """Save the last lookup's new facts, after the owner said yes."""
+    global _pending
+    if not _pending:
+        return "There's nothing waiting to be saved."
+    from memory.memory_manager import update_memory
+    first = _pending["name"].split()[0].lower()
+    update_memory({"people": {f"{first}_{k}": {"value": v} for k, v in _pending["facts"].items()}})
+    n = len(_pending["facts"])
+    _pending = None
+    return f"Saved {n} detail{'s' if n != 1 else ''} to your profile."
 
 
 def enroll(name: str, player=None) -> str:
@@ -554,57 +555,44 @@ def enroll(name: str, player=None) -> str:
     if not name or not name.strip():
         return "Whose face am I learning?"
     name = name.strip()
-
     engine, err = _load()
     if err:
         return err
-
     frames = _capture_many(4, gap=0.3)
     if not frames:
         return "I couldn't open the camera."
-
     samples = []
     for frame in frames:
         faces = _detect(engine, frame)
         if faces:
             samples.append(_embed(engine, frame, faces[0]).flatten().tolist())
-
     if not samples:
         return f"I couldn't get a clear look at a face to save as {name}."
-
     people = _load_faces()
     people.setdefault(name, [])
     people[name].extend(samples)
-    people[name] = people[name][-9:]       # a few angles is plenty
+    people[name] = people[name][-9:]
     _save_faces(people)
     return (f"Got it — I'll recognise {name} now. "
             f"({len(samples)} view{'s' if len(samples) != 1 else ''} saved.)")
 
 
 def identify(player=None) -> str:
-    """Name whoever is in front of the camera."""
-    engine, err = _load()
-    if err:
-        return err
+    """Name whoever is in front of the camera (enrolled people only)."""
     if not _load_faces():
         return ("I don't know anyone's face yet. Introduce someone first — "
                 "say something like 'remember this face as Alex'.")
-
-    frames = _capture_many(3)
-    if not frames:
-        return "I couldn't open the camera."
-    groups = _group_faces(engine, frames)
+    got = _look(3)
+    if isinstance(got, str):
+        return got
+    engine, frames, groups = got
     if not groups:
         return "I can't see anyone."
-
     rows, names = [], []
     for group in groups[:6]:
-        face = group["face"]
-        who, score = _identify(engine, _embed(engine, group["frame"], face))
-        attrs = _attributes_over(engine, group["samples"])
-        rows.append((face, attrs, who))
+        who, score = _identify(engine, _embed(engine, group["frame"], group["face"]))
+        rows.append((group["face"], {}, who))
         names.append(f"{who} ({score:.0%} sure)" if who else "someone I don't know")
-
     _show(player, _annotate(engine, frames[0], rows))
     return "I can see " + ", ".join(names) + "." + _follow_ups(rows)
 
@@ -632,20 +620,21 @@ def list_people() -> str:
 def face_id(parameters: dict, player=None) -> str:
     """Entry point — routes on parameters["action"]."""
     params = parameters or {}
-    action = (params.get("action") or "").strip().lower()
-    action = action.replace("-", "_").replace(" ", "_")
+    action = (params.get("action") or "").strip().lower().replace("-", "_").replace(" ", "_")
     name = params.get("name") or params.get("person") or ""
-
     if player is not None:
         try:
             player.write_log(f"[Face] {action}")
         except Exception:
             pass
-
     if action in ("scan", "scan_faces", "look", "detect"):
         return scan(player)
-    if action in ("guess_age", "age", "how_old", "guess"):
-        return guess_age(player)
+    if action in ("whoami", "who_am_i", "about_me", "what_do_you_know_about_me", "me"):
+        return whoami(player)
+    if action in ("lookup_me", "search_me", "web_me", "look_me_up"):
+        return lookup_me(player)
+    if action in ("save_lookup", "save_findings"):
+        return save_lookup()
     if action in ("enroll", "remember", "learn", "add"):
         return enroll(name, player)
     if action in ("identify", "who", "recognise", "recognize", "who_is_this"):
@@ -654,7 +643,6 @@ def face_id(parameters: dict, player=None) -> str:
         return forget(name)
     if action in ("list", "list_people", "known"):
         return list_people()
-    # Answers the follow-up a scan offered: "yes, tell me his courses".
     if action in ("details", "detail", "about", "more", "tell_me_more", "info"):
         attr = (params.get("attribute") or params.get("about")
                 or params.get("topic") or params.get("detail") or "")
@@ -663,14 +651,12 @@ def face_id(parameters: dict, player=None) -> str:
             if not name:
                 return "Who do you want to know about?"
             if not attr:
-                spoken, follow, rest = people.summary(name)
+                spoken, _follow, rest = people.summary(name)
                 if not rest:
                     return f"{spoken}. That's everything I have saved."
                 return f"{spoken}. I also have: {', '.join(rest)}."
             return people.details(name, attr)
         except Exception as exc:
             return f"I couldn't look that up: {exc}"
-
-    return (f"Unknown face action: '{action}'. "
-            "Valid actions: scan | guess_age | enroll | identify | forget | "
-            "list | details.")
+    return (f"Unknown face action: '{action}'. Valid actions: scan | whoami | lookup_me | "
+            "save_lookup | enroll | identify | forget | list | details.")

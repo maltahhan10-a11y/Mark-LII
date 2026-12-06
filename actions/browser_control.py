@@ -10,15 +10,18 @@ import subprocess
 import threading
 import webbrowser
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
-from playwright.async_api import (
-    async_playwright,
-    BrowserContext,
-    Page,
-    Playwright,
-    TimeoutError as PlaywrightTimeout,
-)
+# Playwright costs ~50 ms to import and most sessions never drive a browser,
+# so it loads with the first browser session (_async_init). Until then
+# PlaywrightTimeout is a class nothing raises; the except clauses that name it
+# only run once a page exists, by which point the real one is in place.
+if TYPE_CHECKING:
+    from playwright.async_api import BrowserContext, Page, Playwright
+
+
+class PlaywrightTimeout(Exception):
+    pass
 _OS = platform.system()   # "Windows" | "Darwin" | "Linux"
 
 def _normalize_url(url: str) -> str:
@@ -478,6 +481,9 @@ class _BrowserSession:
         self._loop.run_forever()
 
     async def _async_init(self):
+        global PlaywrightTimeout
+        from playwright.async_api import TimeoutError as _PWTimeout, async_playwright
+        PlaywrightTimeout = _PWTimeout
         self._pw = await async_playwright().start()
 
     def run(self, coro, timeout: int = 60) -> str:

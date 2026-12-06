@@ -1,0 +1,213 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>@font-face{font-family:Orbitron;src:url(fonts/Orbitron.ttf)}
+#asm{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font-family:Orbitron,Rajdhani,sans-serif;font-weight:700;white-space:nowrap;color:#fff;opacity:0;pointer-events:none;z-index:9;text-shadow:0 0 6px var(--asm,#00d4ff),0 0 18px var(--asm,#00d4ff),0 0 42px var(--asm,#00d4ff);transition:opacity .12s}
+html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden}canvas{display:block;position:fixed;left:0;top:0;width:100%!important;height:100%!important}</style>
+</head><body><script src="three.min.js"></script><script src="fx.js"></script><script src="reactor.js"></script><script src="plugins.js"></script><script>
+// The floating orb: the reactor (reactor.js) on a transparent, click-through
+// window, bloomed in alpha mode so its light falls on whatever is behind it.
+// idle and listening follow the accent the user picks; the rest are state
+// colours and stay put (orange is "talking" whatever the theme).
+const L = hex => FX.lin(THREE, hex);
+const PAL = {idle:null, speaking:0xff6b00, muted:0xff3366, thinking:0x7c4dff, processing:0xffcc00, listening:null, sleeping:0x1f3f57};
+let accent = L(0x00d4ff), muted = false;
+let color = accent.clone(), target = color.clone();
+const colourFor = s => muted ? L(PAL.muted) : (PAL[s] ? L(PAL[s]) : accent.clone());
+let level = 0, levelDisp = 0, energy = 0.45, energyT = 0.45, mode = 'idle', waveT = 9;
+
+const renderer = new THREE.WebGLRenderer({alpha:true, antialias:false, premultipliedAlpha:true, powerPreference:"high-performance"});
+renderer.setClearColor(0x000000, 0); renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.physicallyCorrectLights = false;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.environment = FX.studioEnv(THREE, renderer);
+const cam = new THREE.PerspectiveCamera(28, 1, 0.1, 50); cam.position.set(0, 0, 11.9);
+const rig = new THREE.Group(); scene.add(rig);
+
+scene.add(new THREE.HemisphereLight(0x9fb4c8, 0x0a0d12, 0.35));
+const key = new THREE.DirectionalLight(0xfff4e6, 1.3); key.position.set(3.5, 4.5, 4); scene.add(key);
+const fill = new THREE.DirectionalLight(0x88aaff, 0.4); fill.position.set(-4, -2, 3); scene.add(fill);
+const R = buildReactor(THREE, rig, {color, hudSize: 5.6, hudParent: scene});
+const bloom = FX.Bloom(THREE, renderer, {alpha:true, strength:0.85, threshold:0.9, levels:4, streak:0.55, rays:0.9});
+
+// ── countdown ring: the running timer / focus phase, on the HUD plane ──────
+// Sits between the HUD's dashed ring and its outer arcs. The arc is the time
+// LEFT, shrinking clockwise from 12 o'clock; its head is an HDR spark the
+// bloom (and the lens streak) pick up. Last ten seconds: it pulses and warms.
+// Finishing fires a shockwave. One quad, fragments far from the ring discard.
+const TR = 2.49;
+const timerU = {uTime:{value:0}, uFrac:{value:0}, uOn:{value:0}, uBurst:{value:-1}, uUrgent:{value:0},
+  uPaused:{value:0}, uColor:{value:accent.clone()}};
+const timerRing = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 6.4), new THREE.ShaderMaterial(FX.additive(THREE, {
+  uniforms: timerU, depthTest: false,
+  vertexShader: `varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+  fragmentShader: `uniform float uTime, uFrac, uOn, uBurst, uUrgent, uPaused; uniform vec3 uColor; varying vec2 vP;
+    const float R = ${TR.toFixed(3)}, TAU = 6.2831853;
+    float ln(float d, float w){ return exp(-d*d/(w*w)); }
+    void main(){
+      float r = length(vP), dr = r - R;
+      if (dr < -.12 || dr > .62) discard;
+      float u = fract(atan(vP.x, vP.y) / TAU + 1.);              // 0 at 12 o'clock, clockwise
+      float rem = clamp(1. - uFrac, 0., 1.);
+      vec3 warm = mix(uColor, vec3(1., .42, .12), uUrgent);
+      float pulse = 1. + uUrgent*.6*(.5 + .5*sin(uTime*12.)) - uPaused*.45*(.5 + .5*sin(uTime*3.));
+      vec3 c = vec3(0.);
+      // track: hairline + 60 fine ticks, majors every 5
+      float tk = fract(u*60.), m12 = fract(u*12.);
+      float isMajor = clamp(step(m12, .02) + step(.98, m12), 0., 1.);
+      float tick = ln(min(tk, 1. - tk), .035) * ln(dr - .07, .03 + .02*isMajor) * mix(.55, 1.8, isMajor);
+      c += uColor * (ln(dr, .005)*.14 + tick*.22) * uOn;
+      // the time left: brighter toward the head
+      float inArc = step(u, rem) * step(.0005, rem);
+      float tail = smoothstep(0., max(rem, .001), u);
+      c += warm * ln(dr, .011) * inArc * (.25 + .85*tail) * pulse * uOn;
+      c += warm * ln(dr, .035) * inArc * (.012 + .05*tail) * pulse * uOn;         // a faint bed for the bloom
+      // head spark + a short comet trail glinting along the ring
+      float du = abs(u - rem); du = min(du, 1. - du);
+      float head = ln(du*TAU*R, .045) * ln(dr, .04);
+      c += (warm*1.8 + vec3(1.2)) * head * step(.0005, rem) * pulse * uOn;
+      // shockwave when it lands
+      if (uBurst >= 0.) {
+        float b = uBurst, rr = .02 + b*.55;
+        c += warm * ln(dr - rr, .03 + .05*b) * (1. - b) * (1. - b) * 3.;
+        c += vec3(1.) * ln(dr, .02) * (1. - b) * (1. - b) * 1.6;
+      }
+      gl_FragColor = vec4(c, 0.);
+    }`})));
+timerRing.renderOrder = 20; scene.add(timerRing);              // on the HUD plane: true radius
+let timer = null, burstT = -1, timerOn = 0;
+
+// ── hand reticle: the camera sees a hand -> brackets close on the core;
+// a pose held -> they lock into a bright ring. Feedback, so a gesture never
+// has to be guessed at. One quad; nothing drawn when no hand is in view.
+const retU = {uTime:{value:0}, uSeen:{value:0}, uHeld:{value:0}, uColor:{value:accent.clone()}};
+const reticle = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), new THREE.ShaderMaterial(FX.additive(THREE, {
+  uniforms: retU, depthTest: false,
+  vertexShader: `varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+  fragmentShader: `uniform float uTime, uSeen, uHeld; uniform vec3 uColor; varying vec2 vP;
+    float ln(float d, float w){ return exp(-d*d/(w*w)); }
+    void main(){
+      float r = length(vP), a = atan(vP.y, vP.x) + uTime*.7*(1. - uHeld);
+      float R = mix(1.42, 1.04, uSeen);
+      float seg = fract(a/1.5707963 + .5);                               // four brackets
+      float bracket = smoothstep(.2, .16, abs(seg - .5)) * mix(1., 0., uHeld) + uHeld;
+      float ring = ln(r - R, mix(.024, .014, uHeld)) * bracket;
+      float inner = ln(r - R + .05, .008) * bracket * (1. - uHeld);           // a second, finer bracket line
+      float ticks = ln(r - R - .09, .025) * step(.82, fract(a*24./6.2831853 + .5)) * uSeen;
+      float lock = ln(r - R, .06) * uHeld * (.6 + .4*sin(uTime*6.));
+      vec3 c = uColor*(ring*2.6 + inner*1.4 + ticks*1.1 + lock*.9) + vec3(1.)*ring*(.35 + .8*uHeld);
+      gl_FragColor = vec4(c*uSeen, 0.);
+    }`})));
+reticle.position.z = .9; reticle.renderOrder = 25; reticle.visible = false; scene.add(reticle);
+let handsSeen = 0, poseHeld = false;
+
+window.orb = {
+  setState(s){ s = (s||'idle').toLowerCase(); const was = mode; mode = s; target = colourFor(s);
+    energyT = (s==='speaking'||s==='listening')?1:(s==='thinking'||s==='processing'?0.75:(s==='sleeping'?0.15:0.45));
+    if(s==='listening'||s==='speaking') waveT=0;
+    if(was==='sleeping' && s!=='sleeping') assembleWith('ONLINE'); },
+  setLevel(v){ level = Math.max(0, Math.min(1, v)); },
+  setMuted(m){ muted = !!m; target = colourFor(mode); },
+  setAccent(hex){ accent = L(hex); target = colourFor(mode); },
+  pulse(){ waveT = 0; energy = 1.6; },
+  boot(){ R.boot(); },
+  // the reactor comes apart, says `text` in the middle, and snaps back together
+  assemble(text){ assembleWith(text); },
+  setParts(parts){ R.setParts(parts); },
+  // {start, end} in epoch ms, or {paused: frac}; null hides the ring.
+  setTimer(t){ timer = t || null; },
+  setHands(n, pose){ handsSeen = n|0; poseHeld = !!pose; },
+  timerDone(){ burstT = 0; waveT = 0; energy = 1.6; timer = null; },
+  // eco: battery / Low Power / meeting -- fewer frames, 1x pixels.
+  // paused: screen locked or display asleep -- nothing renders at all.
+  setPower(p){ p = p || {}; const e = !!p.eco, pz = !!p.paused;
+    if (e !== eco){ eco = e; renderer.setPixelRatio(eco ? 1 : Math.min(devicePixelRatio, 1.5)); resize();
+      bloom.uniforms.rays.value = eco ? 0 : .9; R.shield.visible = !eco; }   // eco drops the extras first
+    const was = paused; paused = pz; if (was && !paused) { last = performance.now(); requestAnimationFrame(frame); } },
+};
+let eco = false, paused = false, lastBusy = performance.now();
+const MAXPX = 30;
+// ── assembly word: decodes in the middle while the reactor is apart ───────
+const asmEl = document.createElement('div'); asmEl.id = 'asm'; document.body.appendChild(asmEl);
+let asmWord = '', asmShown = '';
+const GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&*+<>/\\=';
+function asmTick(){
+  const ph = R.asmPhase();
+  if (ph < 0) { if (asmEl.style.opacity !== '0') asmEl.style.opacity = '0'; return; }
+  const vis = ph > .18 && ph < .7, settle = Math.min(1, Math.max(0, (ph - .2) / .25));
+  asmEl.style.opacity = vis ? String(Math.min(1, (ph - .18) * 12, (.7 - ph) * 12)) : '0';
+  asmEl.style.letterSpacing = (.55 - .3 * settle) + 'em';
+  const n = Math.floor(settle * asmWord.length * 1.05);           // decode left to right
+  let s = ''; for (let i = 0; i < asmWord.length; i++) s += (i < n || asmWord[i] === ' ') ? asmWord[i] : GLYPHS[(Math.random() * GLYPHS.length) | 0];
+  if (s !== asmShown) { asmShown = s; asmEl.textContent = s; }
+}
+function assembleWith(text){
+  asmWord = String(text || 'ONLINE').toUpperCase().slice(0, 28);
+  const fit = Math.min(MAXPX, (innerWidth * .82) / Math.max(4, asmWord.length * .95));
+  asmEl.style.fontSize = Math.max(9, fit) + 'px';
+  R.assemble(); asmDone = false;
+}
+let asmDone = true;
+
+JP.init({page: 'orb', THREE, scene, rig, R, cam, renderer, bloom, accent: () => accent, mode: () => mode});
+function resize(){ const w=innerWidth||1,h=innerHeight||1; renderer.setSize(w,h,false); cam.aspect=w/h; cam.updateProjectionMatrix(); bloom.setSize(); }
+addEventListener('resize', resize); resize(); setTimeout(resize,100); setTimeout(resize,600);
+R.boot();
+
+let last = performance.now();
+let interval = 33.3, lastDraw = 0;
+function frame(now){
+  if (paused) return;
+  // One steady loop locked to the display: skip refreshes to hit the
+  // target cadence. A setTimeout-then-rAF chain landed on alternating 2- and
+  // 3-refresh gaps -- judder -- however low the average cost was.
+  requestAnimationFrame(frame);
+  if (now - lastDraw < interval - 3) return;
+  lastDraw = now;
+  const dt = Math.min(0.05,(now-last)/1000); last = now; const t = now/1000;
+  color.lerp(target, 1-Math.pow(0.001, dt));
+  levelDisp += (level-levelDisp)*(1-Math.pow(0.0005, dt));
+  energy += (energyT-energy)*(1-Math.pow(0.01, dt));
+  const amp = 0.3*energy + 0.9*levelDisp;
+  if(waveT < 1) waveT += dt*1.4;
+  R.update(t, dt, {color, energy, level: levelDisp, amp, waveT});
+  timerOn += ((timer ? 1 : 0) - timerOn) * (1 - Math.pow(0.02, dt));
+  retU.uSeen.value += ((handsSeen ? 1 : 0) - retU.uSeen.value) * (1 - Math.pow(0.002, dt));
+  retU.uHeld.value += ((poseHeld ? 1 : 0) - retU.uHeld.value) * (1 - Math.pow(0.0005, dt));
+  reticle.visible = retU.uSeen.value > .01;
+  if (reticle.visible) { retU.uTime.value = t; retU.uColor.value.copy(color); }
+  if (timer || timerOn > .01 || burstT >= 0) {
+    const nowMs = Date.now();
+    if (timer) {
+      const span = Math.max(1, timer.end - timer.start);
+      const frac = timer.paused != null ? timer.paused : Math.min(1, Math.max(0, (nowMs - timer.start) / span));
+      timerU.uFrac.value = frac; timerU.uPaused.value = timer.paused != null ? 1 : 0;
+      const left = timer.paused != null ? 1e9 : timer.end - nowMs;
+      timerU.uUrgent.value += ((left < 10500 ? 1 : 0) - timerU.uUrgent.value) * (1 - Math.pow(0.05, dt));
+    }
+    if (burstT >= 0) { burstT += dt / 1.3; if (burstT >= 1) burstT = -1; }
+    timerU.uBurst.value = burstT; timerU.uOn.value = timerOn; timerU.uTime.value = t;
+    timerU.uColor.value.copy(accent);
+    timerRing.visible = true;
+  } else timerRing.visible = false;
+  // tipped toward you and swinging slowly, so the coils' sides and the
+  // drum's depth stay in view
+  const ak = R.asmK();                                   // turn side-on while it's apart: the layers read
+  rig.rotation.x = 0.40 + 0.12*Math.sin(t*0.45) + 0.25*ak; rig.rotation.y = 0.60*Math.sin(t*0.27)*(1 - ak) + 0.95*ak;
+  asmTick(); if (!asmDone && R.asmPhase() < 0) { asmDone = true; waveT = 0; energy = 1.6; }
+  if (ak > 0 || R.asmPhase() >= 0) document.documentElement.style.setProperty('--asm', '#' + accent.clone().convertLinearToSRGB().getHexString());
+  const plugBusy = JP.frame(t, dt, {color, energy, level: levelDisp, amp, mode, waveT});
+  bloom.render(scene, cam);
+  // Every web frame makes Qt recomposite a translucent window, so the
+  // frame rate IS the cost: 30 while active, 20 at rest, 6 asleep.
+  // Standby LISTENING is the resting state, not activity: only speech,
+  // thought, sound or a wave in flight earn full frame rate.
+  const busy = mode==='speaking'||mode==='thinking'||mode==='processing'||levelDisp>0.05||waveT<1||burstT>=0||handsSeen>0
+    ||(timer && timerU.uUrgent.value > .05)||plugBusy||R.asmPhase() >= 0;
+  if (busy) lastBusy = now;
+  const deep = now - lastBusy > 45000;
+  // Smooth first: a rotating object below ~20 fps reads as lag, so eco and
+  // idle save by frame cost (1x pixels) long before they save by frame rate.
+  interval = busy ? 33.3 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
+}
+requestAnimationFrame(frame);
+</script></body></html>

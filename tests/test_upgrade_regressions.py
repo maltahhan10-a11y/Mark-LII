@@ -63,9 +63,16 @@ class DashboardBackpressureTests(unittest.TestCase):
         server = DashboardServer()
         client = TestClient(server.app)
         key = server.new_key()
+        # A key opens a pairing request; the owner approves it at the Mac.
+        import tempfile
+        from dashboard.phone import DeviceRegistry
+        server.devices = DeviceRegistry(Path(tempfile.mkdtemp()) / "devices.json")   # never the real file
+        server.set_approve_callback(lambda pid, name, addr: None)
         login = client.post("/login", json={"pin": key})
         self.assertEqual(login.status_code, 200)
-        token = login.json()["token"]
+        pid = login.json()["pending"]
+        server.approve(pid)
+        token = client.get(f"/api/pair-status?id={pid}").json()["token"]
         command = client.post(
             "/api/command",
             headers={"Authorization": f"Bearer {token}"},

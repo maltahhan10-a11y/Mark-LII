@@ -16,6 +16,8 @@ opencv-python
 # ("graph_service.h: Service is unavailable") even with the CPU delegate.
 mediapipe<1.0
 numpy
+# Voice lock: Silero VAD + speaker embedding on the microphone (core/voice_gate.py).
+sherpa-onnx
 mss
 psutil
 send2trash
@@ -31,8 +33,6 @@ win10toast; sys_platform == "win32"
 pywinauto; sys_platform == "win32"
 pywin32; sys_platform == "win32"
 qrcode[pil]
-spotipy
 httpx
-google-api-python-client
-google-auth-httplib2
-google-auth-oauthlib
+pyobjc-framework-LocalAuthentication; sys_platform == 'darwin'
+pyobjc-framework-ApplicationServices; sys_platform == 'darwin'

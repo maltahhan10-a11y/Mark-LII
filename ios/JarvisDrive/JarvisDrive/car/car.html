@@ -1,0 +1,65 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<style>
+@font-face{font-family:Orbitron;src:url(vendor/Orbitron.ttf)}
+@font-face{font-family:Rajdhani;src:url(vendor/Rajdhani-SemiBold.ttf)}
+:root{--pri:#00d4ff;--dim:rgba(160,220,255,.55);--glass:rgba(6,16,28,.62);--edge:rgba(0,212,255,.28)}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#02060b;color:#e8fbff;font-family:Rajdhani,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+body::before{content:"";position:fixed;inset:0;background:radial-gradient(60% 80% at 26% 50%,rgba(0,140,200,.18),transparent 70%),
+  repeating-linear-gradient(0deg,rgba(0,212,255,.035) 0 1px,transparent 1px 46px),repeating-linear-gradient(90deg,rgba(0,212,255,.035) 0 1px,transparent 1px 46px);pointer-events:none}
+#map{position:fixed;inset:0;opacity:0;transition:opacity .5s}
+body.map #map{opacity:1}
+#rx{position:fixed;left:0;top:0;width:52%;height:100%;z-index:3;transition:all .6s cubic-bezier(.3,.9,.3,1)}
+body.map #rx{left:calc(env(safe-area-inset-left) + 8px);top:calc(100% - 23vh - 10px);width:23vh;height:23vh;border-radius:50%;
+  background:radial-gradient(circle,rgba(2,8,16,.82) 55%,transparent 71%)}
+#rx canvas{width:100%;height:100%;display:block}
+#hud{position:fixed;left:50%;top:0;bottom:0;right:calc(env(safe-area-inset-right) + 8px);display:flex;flex-direction:column;justify-content:center;gap:2.4vh;z-index:4;transition:opacity .4s}
+body.map #hud{opacity:0;pointer-events:none}
+#clock{font-family:Orbitron;font-weight:700;font-size:17vh;line-height:1;letter-spacing:.04em;text-shadow:0 0 18px rgba(0,212,255,.55)}
+#clock small{font-size:.32em;color:var(--dim);margin-left:.3em}
+#date{font-size:4.6vh;letter-spacing:.32em;color:var(--dim);text-transform:uppercase;margin-top:-1vh}
+.row{display:flex;align-items:center;gap:1.6vh}
+#wx svg{width:7.5vh;height:7.5vh;filter:drop-shadow(0 0 6px var(--pri))}
+#wxT{font-family:Orbitron;font-size:7vh}
+#wxD{font-size:3.8vh;color:var(--dim);line-height:1.15}
+.card{background:var(--glass);border:1px solid var(--edge);clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,14px 100%,0 calc(100% - 14px));padding:1.6vh 2.2vh}
+.card b{display:block;font-size:2.8vh;letter-spacing:.3em;color:var(--pri);font-weight:600}
+#next{font-size:4.6vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#chips{display:flex;gap:1vh;flex-wrap:wrap}
+.chip{font-size:3vh;letter-spacing:.18em;padding:.5vh 1.4vh;border:1px solid var(--edge);border-radius:99px;background:var(--glass);text-transform:uppercase}
+.chip i{display:inline-block;width:1.4vh;height:1.4vh;border-radius:50%;background:var(--pri);margin-right:1vh;box-shadow:0 0 8px var(--pri);vertical-align:middle}
+#cap{position:fixed;left:4vh;right:calc(env(safe-area-inset-right) + 8vh);bottom:3vh;font-size:4vh;color:#cfefff;z-index:5;opacity:0;transition:opacity .4s;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 6px #000}
+#cap.on{opacity:1}
+body.map #cap{left:calc(23vh + 24px)}
+#turn{position:fixed;left:calc(env(safe-area-inset-left) + 10px);top:calc(env(safe-area-inset-top) + 10px);max-width:46%;z-index:5;display:none;align-items:center;gap:2vh}
+body.map.route #turn{display:flex}
+#turn svg{width:10vh;height:10vh;flex:none;filter:drop-shadow(0 0 6px var(--pri))}
+#tDist{font-family:Orbitron;font-size:6vh}
+#tText{font-size:3.8vh;color:#cfefff;line-height:1.1}
+#eta{position:fixed;right:calc(env(safe-area-inset-right) + 10px);bottom:12px;z-index:5;display:none;font-size:3.6vh;text-align:right}
+body.map.route #eta{display:block}
+#eta b{font-family:Orbitron;font-size:5vh;color:var(--pri);display:block}
+.puck{width:5vh;height:5vh}
+#asm{position:fixed;left:26%;top:50%;transform:translate(-50%,-50%);font-family:Orbitron;font-weight:700;white-space:nowrap;color:#fff;opacity:0;pointer-events:none;z-index:9;
+  text-shadow:0 0 6px var(--asm,#00d4ff),0 0 18px var(--asm,#00d4ff),0 0 42px var(--asm,#00d4ff);transition:opacity .12s}
+body.map #asm{left:50%}
+.maplibregl-ctrl-attrib{display:none}
+</style></head><body>
+<div id="map"></div>
+<div id="rx"></div>
+<div id="hud">
+  <div id="clock">--:--</div>
+  <div id="date"></div>
+  <div class="row" id="wx"><span id="wxI"></span><span id="wxT">--°</span><span id="wxD"></span></div>
+  <div class="card"><b>NEXT</b><div id="next">Nothing else today</div></div>
+  <div id="chips"><span class="chip" id="st"><i></i>OFFLINE</span></div>
+</div>
+<div id="turn" class="card"><span id="tIcon"></span><div><div id="tDist"></div><div id="tText"></div></div></div>
+<div id="eta" class="card"><b id="etaT">--:--</b><span id="etaD"></span></div>
+<div id="cap"></div>
+<script src="vendor/three.min.js"></script><script src="vendor/fx.js"></script><script src="vendor/reactor.js"></script>
+<script src="vendor/plugins.js"></script><script src="vendor/orb_skins.js"></script><script src="vendor/maplibre-gl.js"></script>
+<script src="car.js"></script>
+</body></html>

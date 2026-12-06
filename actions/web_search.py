@@ -80,27 +80,47 @@ def _get_api_key() -> str:
         return json.load(f)["gemini_api_key"]
 
 
+_CACHE: dict[str, tuple[float, str]] = {}
+_CACHE_TTL = 600.0          # the same question within 10 minutes is answered instantly
+
+
+def _cached(kind: str, query: str, fn):
+    """Recent answers by (kind, normalised query); quota and seconds saved on repeats."""
+    key = f"{kind}:{' '.join(str(query).lower().split())}"
+    hit = _CACHE.get(key)
+    if hit and time.time() - hit[0] < _CACHE_TTL:
+        return hit[1]
+    out = fn()
+    if out and not str(out).startswith(("No news found", "No results")):
+        _CACHE[key] = (time.time(), out)
+        if len(_CACHE) > 200:
+            for k in sorted(_CACHE, key=lambda k: _CACHE[k][0])[:50]:
+                _CACHE.pop(k, None)
+    return out
+
+
 def _gemini_search(query: str) -> str:
     if not _gemini_available():
         raise _QuotaCooldown("Gemini grounding is in quota cooldown")
 
-    from google import genai
-
-    client = genai.Client(api_key=_get_api_key())
+    # Through the registry: its clients are cached per key (a fresh Client
+    # per search cost a connection setup every time) and it rotates keys and
+    # falls back models when one hits quota.
     try:
-        response = client.models.generate_content(
-            model=models.for_task("search"),
-            contents=query,
-            config={"tools": [{"google_search": {}}]},
-        )
+        response = models.call("search", query,
+                               config_overrides={"tools": [{"google_search": {}}],
+                                                 "automatic_function_calling": {"disable": True},
+                                                 # look it up and answer -- no silent thinking first
+                                                 "thinking_config": {"thinking_budget": 0}})
     except Exception as e:
         _note_gemini_error(e)
         raise
 
     text = ""
-    for part in response.candidates[0].content.parts:
-        if hasattr(part, "text") and part.text:
-            text += part.text
+    for cand in (getattr(response, "candidates", None) or [])[:1]:
+        for part in getattr(getattr(cand, "content", None), "parts", None) or []:
+            if getattr(part, "text", None):
+                text += part.text
 
     text = text.strip()
     if not text:
@@ -240,6 +260,10 @@ def _gemini_headlines(n: int = 5) -> tuple[list[str], str]:
 
 def _search(query: str) -> str:
     """Default search — Gemini grounded, DDG fallback."""
+    return _cached("search", query, lambda: _search_uncached(query))
+
+
+def _search_uncached(query: str) -> str:
     try:
         return _gemini_search(query)
     except Exception as e:
@@ -249,6 +273,10 @@ def _search(query: str) -> str:
 
 
 def _news(query: str) -> str:
+    return _cached("news", query, lambda: _news_uncached(query))
+
+
+def _news_uncached(query: str) -> str:
     """
     DDG first, Gemini as backup.
 
@@ -269,7 +297,7 @@ def _news(query: str) -> str:
     def _ddg_attempt() -> str:
         return _format_news(ddg_query, _ddg_news(ddg_query, max_results=8))
 
-    text = _run_bounded(_ddg_attempt, timeout=5.0, label="DDG news")
+    text = _run_bounded(_ddg_attempt, timeout=3.0, label="DDG news")
     if text and len(text) > 60 and not text.startswith("No news found"):
         return text
 

@@ -16,13 +16,20 @@ import random
 from pathlib import Path
 from core import models
 
-try:
-    import pyautogui
-    pyautogui.FAILSAFE = True
-    pyautogui.PAUSE    = 0.05
-    _PYAUTOGUI = True
-except ImportError:
-    _PYAUTOGUI = False
+def _configure_pyautogui_defaults(mod) -> None:
+    # The failsafe stops a runaway script: slamming the pointer into a
+    # corner aborts it. Worth keeping on a machine driven by voice.
+    mod.FAILSAFE = True
+    mod.PAUSE = 0.05
+
+# Deferred: pyautogui pulls pyobjc/Quartz/AppKit behind it -- 94 MB and
+# ~370 ms at import -- and a session that never asks for a click or a
+# keystroke should not pay either. The proxy imports it on first use, so
+# every `pyautogui.*` call site below is unchanged.
+from core.lazy_import import LazyModule, available
+
+pyautogui = LazyModule("pyautogui", _configure_pyautogui_defaults)
+_PYAUTOGUI = available("pyautogui")
 
 try:
     import pyperclip
@@ -312,50 +319,30 @@ def _focus_window(title: str) -> str:
     return f"focus_window: unknown OS '{os_name}'"
 
 def _screen_find(description: str) -> tuple[int, int] | None:
-    api_key = _get_api_key()
-    if not api_key:
-        print("[ComputerControl] ⚠️ No API key for screen_find")
-        return None
+    """Locate a UI element by description -> logical screen (x, y).
 
+    The model is shown a downscaled screenshot and answers on a 0-1000 grid
+    of that image, which `screen_agent.to_screen` maps onto the screen
+    pyautogui drives. Asking for pixel coordinates was the old bug: on a
+    Retina display the screenshot is twice the logical size, so every click
+    landed at double the distance from the corner.
+    """
     try:
-        from google import genai
-        from google.genai import types as gtypes
+        from actions.screen_agent import GRID, _ask, _capture, point_from, to_screen
 
-        _require_pyautogui()
-        w, h  = pyautogui.size()
-        img   = pyautogui.screenshot()
-        buf   = io.BytesIO()
-        img.save(buf, format="PNG")
-        image_bytes = buf.getvalue()
-
-        client = genai.Client(api_key=api_key)
+        data, mime, _ = _capture()
         prompt = (
-            f"This is a screenshot of a {w}×{h} pixel screen. "
-            f"Locate the UI element described as: '{description}'. "
-            f"Reply with ONLY the center coordinates as: x,y "
-            f"If the element is not visible, reply: NOT_FOUND"
+            f"Locate the UI element described as: '{description}'. Answer with ONLY "
+            f"its centre as x,y on a 0-{GRID} grid of this image (x left to right, "
+            f"y top to bottom). If it is not visible, reply NOT_FOUND."
         )
-
-        response = client.models.generate_content(
-            model=models.for_task("fast"),
-            contents=[
-                gtypes.Part.from_bytes(data=image_bytes, mime_type="image/png"),
-                prompt,
-            ],
-        )
-
-        text = (response.text or "").strip()
-        if "NOT_FOUND" in text.upper():
-            return None
-
-        match = re.search(r"(\d+)\s*,\s*(\d+)", text)
-        if match:
-            return int(match.group(1)), int(match.group(2))
-
+        pt = point_from(_ask("vision", data, mime, prompt))
+        if pt is not None:
+            return to_screen(*pt)
     except Exception as e:
         print(f"[ComputerControl] ⚠️ screen_find failed: {e}")
-
     return None
+
 
 def computer_control(
     parameters: dict,

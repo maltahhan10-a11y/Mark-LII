@@ -7,13 +7,20 @@ import subprocess
 import platform
 from pathlib import Path
 
-try:
-    import pyautogui
-    pyautogui.FAILSAFE = True
-    pyautogui.PAUSE    = 0.05
-    _PYAUTOGUI = True
-except ImportError:
-    _PYAUTOGUI = False
+def _configure_pyautogui_defaults(mod) -> None:
+    # The failsafe stops a runaway script: slamming the pointer into a
+    # corner aborts it. Worth keeping on a machine driven by voice.
+    mod.FAILSAFE = True
+    mod.PAUSE = 0.05
+
+# Deferred: pyautogui pulls pyobjc/Quartz/AppKit behind it -- 94 MB and
+# ~370 ms at import -- and a session that never asks for a click or a
+# keystroke should not pay either. The proxy imports it on first use, so
+# every `pyautogui.*` call site below is unchanged.
+from core.lazy_import import LazyModule, available
+
+pyautogui = LazyModule("pyautogui", _configure_pyautogui_defaults)
+_PYAUTOGUI = available("pyautogui")
 
 try:
     import pyperclip

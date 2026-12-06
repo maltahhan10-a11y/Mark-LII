@@ -37,6 +37,27 @@ are turning a knob, thumb tucked and you are sliding a slider. It also keeps
 them clear of the pinch -- both require the thumb to be well away from the
 index tip (DIAL_MIN_GAP), which is the one thing a pinch cannot be.
 
+Geometry alone is not enough, and three layers sit on top of it. Each one can
+only ever *veto* or *correct* a reading, never invent one, so a machine with
+none of them trained still behaves exactly as it did before:
+
+* A canned prior. MediaPipe ships a gesture recogniser trained by Google on a
+  very large hand corpus; when it is confident a hand is a closed fist, an
+  open palm or a peace sign, that outranks the fitted pinch ceiling. This is
+  what stops a fist seen side-on from reading as a pinch, and it needs no
+  data from you.
+* Your own reference set. `core.gesture_model` matches the landmarks against
+  frames you recorded yourself (`tools/gesture_trainer.py`), including the
+  idle poses that must never fire anything -- a hand on a chin, a hand on the
+  mouse, a hand holding a mug. A hand the model calls idle, or does not
+  recognise at all, drives nothing.
+* A face zone, OFF by default. It held back any hand sitting inside the
+  detected face box, on the grounds that such a hand is usually resting or
+  scratching. With a trained pose model that reasoning no longer holds --
+  the model already knows a chin-rest from a pinch, and the zone only
+  stopped deliberate gestures made in front of the face. Set
+  `gesture_face_guard` true in the config to bring it back.
+
 Two coordinate spaces are in play, and mixing them silently breaks the fitted
 thresholds:
 
@@ -71,6 +92,27 @@ MODEL_URL = (
     "hand_landmarker/float16/1/hand_landmarker.task"
 )
 
+# Google's canned recogniser. It returns the same 21 landmarks as the plain
+# landmarker plus a label from its own training set, so running it costs one
+# small classifier head on top of tracking we were doing anyway.
+CANNED_MODEL_PATH = CONFIG_DIR / "models" / "gesture_recognizer.task"
+CANNED_MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/"
+    "gesture_recognizer/float16/1/gesture_recognizer.task"
+)
+
+# The learned layers are optional: no numpy, no reference set, no problem --
+# the engine falls back to pure geometry, which is what it always was.
+try:
+    from core import gesture_poses
+    from core.gesture_model import PoseClassifier, PoseVoter
+    _POSE_LAYER = True
+except Exception:  # numpy missing, or a broken checkout
+    gesture_poses = None
+    PoseClassifier = None
+    PoseVoter = None
+    _POSE_LAYER = False
+
 # Barehands was tuned against a ~1440px-wide window; its pixel/second and pixel
 # thresholds are converted to width units by this divisor.
 _BH_WIDTH = 1440.0
@@ -80,6 +122,20 @@ _BH_WIDTH = 1440.0
 # below is usually a no-op.
 _BH_FRAME_ASPECT = 9.0 / 16.0
 CAPTURE_SIZE = (1280, 720)
+# The camera's real ceiling at 720p. Detection costs the same at any input
+# size (MediaPipe rescales internally), so the frame rate is where the
+# responsiveness lives, not the resolution.
+CAPTURE_FPS = 30
+_CAMERA_PERIOD = 1.0 / CAPTURE_FPS
+# Tracking at 30 fps costs ~80% of a core, and for most of the day the
+# camera is looking at an empty chair. So the engine only runs flat out
+# while there is a hand to follow: it idles at IDLE_FPS, and the frame a
+# hand first appears in pulls it straight back up to full rate. Detection
+# still happens every idle frame, so nothing is missed -- it is just
+# noticed up to one idle period later, and every frame of the gesture
+# itself is then seen at full speed.
+IDLE_FPS = 10
+HOT_AFTER_S = 2.0        # keep full rate this long after the last hand
 
 GHOST_BIRTH_SPEED = 900.0 / _BH_WIDTH   # v19.2 birth-speed gate
 FAST_HAND_SPEED = 800.0 / _BH_WIDTH     # v3.9.8 speed-aware release
@@ -124,6 +180,47 @@ DIAL_MIN_ARM = 0.35
 
 COOLDOWNS = {"summon": 2.5, "dismiss": 1.2, "wake": 0.8, "halt": 2.0}
 
+# Said once per process, not once per engine.
+_WARNED_NO_MODEL = False
+
+# ── the learned layers ----------------------------------------------------
+# A pose has to win a majority of a short window before it is believed. One
+# frame is never enough: the tracker drops landmarks, and a hand passes
+# through half the vocabulary on its way from the desk to the camera.
+POSE_WINDOW = 5
+POSE_NEED = 3
+POSE_MIN_CONF = 0.55
+
+# How sure the canned recogniser has to be before it overrules the fitted
+# geometry. High, because it is only ever used to *contradict* a reading the
+# thresholds already made.
+CANNED_MIN_CONF = 0.70
+
+# Poses the canned model knows that are definitely not a pinch, and -- for
+# the first two -- definitely are, or are not, a fist. Everything else it
+# reports is left alone.
+CANNED_NOT_PINCH = frozenset({
+    "Closed_Fist", "Open_Palm", "Victory", "Thumb_Up", "Thumb_Down",
+    "Pointing_Up", "ILoveYou",
+})
+CANNED_FIST = "Closed_Fist"
+CANNED_OPEN = "Open_Palm"
+
+# A hand whose palm measures less than this in signature space is far away or
+# half out of frame. Both are cases where the landmarks are too coarse for
+# the pinch signature to mean anything, and both are where stray fires come
+# from. At 0.045 a hand has to be roughly within arm's reach of the camera.
+MIN_HAND_SPAN = 0.045
+
+# The face zone, off unless `gesture_face_guard` is set. A hand whose grip
+# point lands inside the detected face box, grown by this margin, was taken
+# to be resting against a face rather than signalling at a camera -- which
+# also refused gestures deliberately made there. The pose model makes that
+# call better. Leaving it off also skips the YuNet pass entirely.
+FACE_GUARD_MARGIN = 0.10
+FACE_CHECK_EVERY = 6
+FACE_MODEL = CONFIG_DIR / "models" / "face" / "yunet.onnx"
+
 # ── held mute -------------------------------------------------------------
 # A closed fist mutes the microphone for as long as it is held, and opening
 # the hand releases it. Unlike every other gesture here this is a *state*, not
@@ -139,12 +236,15 @@ FIST_ON_FRAMES = 4
 FIST_OFF_FRAMES = 8
 
 # ── two-handed resize ------------------------------------------------------
-# Pinch with both hands and move them apart to grow the orb, together to
-# shrink it. The pinch is what separates this from the clap: the clap law
-# disqualifies any hand that pinched recently, so the two cannot collide.
+# THE orb-size gesture: pinch with both hands and move them apart to grow the
+# orb, together to shrink it -- only while BOTH hands pinch. The pinch is what
+# separates this from the clap (the clap law disqualifies any hand that
+# pinched recently), and a hand that is half of a resize is locked out of the
+# one-hand pinch gestures (drag, tap) until it lets go.
 RESIZE_ARM_FRAMES = 3        # both hands pinched this long before it engages
 RESIZE_MIN_SPAN = 0.06       # ignore hands practically on top of each other
 RESIZE_DEADZONE = 0.012      # ignore ratio noise smaller than this
+RESIZE_DROPOUT_FRAMES = 3    # a pinch lost for this many frames does not end a resize
 GLOBAL_LOCKOUT = 0.4
 
 
@@ -182,6 +282,16 @@ class _Hand:
     dragging: bool = False
     drag_last: tuple[float, float] = (0.0, 0.0)
 
+    # One-Euro filtered pointer and knob angle, for the continuous controls
+    # (drag, dials). Detection keeps the raw/EMA values: smoothing a swipe
+    # would slow it down, but smoothing a dial is what stops it creeping.
+    fx: object = None
+    fy: object = None
+    fknob: object = None
+    sx: float = 0.0
+    sy: float = 0.0
+    sknob: float = 0.0
+
     ext: tuple[bool, ...] = (False, False, False, False)
     thumb_out: bool = False         # abducted, not folded across the palm
     pinch_ratio: float = 1.0        # thumb-to-index gap over hand span
@@ -195,6 +305,18 @@ class _Hand:
     knob_accum: float = 0.0         # rotation banked but not yet a step
 
     fist: bool = False              # every finger folded, thumb not abducted
+    span: float = 0.0               # palm length in width units (distance proxy)
+
+    # What the learned layers made of this hand, this frame.
+    pose_label: str | None = None   # the voted label, once it has settled
+    pose_conf: float = 0.0
+    pose_dist: float = 0.0          # distance to the nearest reference frame
+    pose_raw: str = ""              # the frame's own read, before voting
+    canned: str = ""                # Google's recogniser label
+    canned_conf: float = 0.0
+    suppressed: bool = False        # this hand drives nothing this frame
+    reason: str = ""                # ...and why, for the log
+    voter: object = None            # PoseVoter, created on first use
 
     palm_open: bool = False
     soft_open: bool = False
@@ -205,6 +327,7 @@ class _Hand:
 
     span_hist: list[tuple[float, float]] = field(default_factory=list)
     open_hist: list[tuple[float, float]] = field(default_factory=list)
+    resized: bool = False           # this pinch is half of a two-hand resize
 
 
 class _P:
@@ -222,6 +345,34 @@ def _dist(a, b) -> float:
     return math.hypot(a.x - b.x, a.y - b.y)
 
 
+def _handedness(result) -> list[str]:
+    """"Left"/"Right" per detected hand, as MediaPipe called it.
+
+    Only used to mirror a hand into the pose model's canonical space, and the
+    trainer sees frames flipped exactly the same way this loop flips them, so
+    what matters is that the two agree -- not which one is anatomically right.
+    """
+    out: list[str] = []
+    for group in getattr(result, "handedness", None) or []:
+        try:
+            out.append(group[0].category_name)
+        except Exception:
+            out.append("Right")
+    return out
+
+
+def _canned(result) -> list[tuple[str, float]]:
+    """Google's recogniser verdict per hand, ("", 0.0) when it has none."""
+    out: list[tuple[str, float]] = []
+    for group in getattr(result, "gestures", None) or []:
+        try:
+            top = group[0]
+            out.append((top.category_name, float(top.score)))
+        except Exception:
+            out.append(("", 0.0))
+    return out
+
+
 def ensure_model(path: Path | None = None) -> Path:
     """Return the hand_landmarker model path, downloading it once if needed."""
     path = path or MODEL_PATH
@@ -234,6 +385,29 @@ def ensure_model(path: Path | None = None) -> Path:
     tmp.replace(path)
     print("[Gestures] Hand landmark model ready.")
     return path
+
+
+def ensure_canned_model(path: Path | None = None) -> Path | None:
+    """Fetch Google's gesture recogniser, or return None if it cannot be had.
+
+    Optional by design: it is a prior, not a dependency. A machine that cannot
+    reach the CDN falls back to the plain landmarker and the geometry, which
+    is what the engine ran on before this model existed.
+    """
+    path = path or CANNED_MODEL_PATH
+    if path.exists() and path.stat().st_size > 0:
+        return path
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        print(f"[Gestures] Downloading gesture recogniser (~8MB) to {path} ...")
+        tmp = path.with_suffix(".partial")
+        urllib.request.urlretrieve(CANNED_MODEL_URL, tmp)  # noqa: S310
+        tmp.replace(path)
+        print("[Gestures] Gesture recogniser ready.")
+        return path
+    except Exception as exc:
+        print(f"[Gestures] Canned prior unavailable ({exc}); using geometry only.")
+        return None
 
 
 class GestureEngine:
@@ -274,16 +448,34 @@ class GestureEngine:
 
         self._resize_frames = 0    # frames both hands have been pinched
         self._resize_span = 0.0    # last inter-hand distance emitted from
+        self._resize_miss = 0      # frames since both hands were last pinched
         self._camera_index = (
             camera_index
             if camera_index is not None
             else int(cfg.get("camera_index", 0))
         )
-        self._target_fps = target_fps or int(cfg.get("gesture_fps", 20))
+        self._target_fps = target_fps or int(cfg.get("gesture_fps", CAPTURE_FPS))
         self._thread: threading.Thread | None = None
+        # Capture thread state (see _start_grabber).
+        self._grab_thread: threading.Thread | None = None
+        self._grab_stop = threading.Event()
+        self._grab_new = threading.Condition()
+        self._grab_frame = None
+        self._grab_seq = 0
+        self._last_hand_at = 0.0
         self._stop = threading.Event()
         self._paused = threading.Event()
         self._released = threading.Event()   # set while the camera is handed over
+        # An enrolment tap. While set, every frame's raw landmarks go here
+        # instead of into the detectors, so recording a pinch does not also
+        # perform one.
+        self._capture_sink: Callable[[list, list[str], float], None] | None = None
+        # A viewer that wants the picture itself (the hub's CAMERA view),
+        # fed at most `frame_fps` times a second. Landmarks are drawn on it
+        # so what the viewer sees is what the engine sees.
+        self._frame_sink: Callable[[object, list], None] | None = None
+        self._frame_fps = 8.0
+        self._frame_last = 0.0
         self._hands: dict[int, _Hand] = {}
         self._clap_hist: list[tuple[float, float, bool]] = []
         self._last_fire: dict[str, float] = {}
@@ -292,6 +484,33 @@ class GestureEngine:
         self.enabled = bool(cfg.get("gestures_enabled", True))
         self.last_error: str | None = None
         self.hands_seen = 0          # cosmetic: what the overlay reads out
+
+        # ── the learned layers, each independently switchable ─────────────
+        self._use_canned = _POSE_LAYER and bool(cfg.get("gesture_canned_prior", True))
+        self._use_face_guard = bool(cfg.get("gesture_face_guard", False))
+        self._pose_min_conf = float(cfg.get("gesture_pose_confidence", POSE_MIN_CONF))
+        self._pose_model = None
+        if _POSE_LAYER and bool(cfg.get("gesture_pose_model", True)):
+            self._pose_model = PoseClassifier.load()
+            if self._pose_model is not None:
+                print(
+                    f"[Gestures] Pose model loaded: {len(self._pose_model.labels)} "
+                    f"poses, {self._pose_model.X.shape[0]} reference frames."
+                )
+            else:
+                global _WARNED_NO_MODEL
+                if not _WARNED_NO_MODEL:
+                    _WARNED_NO_MODEL = True
+                    print(
+                        "[Gestures] No pose reference set yet -- running on "
+                        "geometry alone. Record one with: "
+                        "python tools/gesture_trainer.py capture"
+                    )
+        self._face_boxes: list[tuple[float, float, float, float]] = []
+        self._face_detector = None
+        self._face_tick = 0
+        # Diagnostics for the overlay / live tooling: one row per tracked hand.
+        self.last_poses: list[tuple[str, float, bool, str]] = []
 
     # ------------------------------------------------------------------ API
 
@@ -346,6 +565,42 @@ class GestureEngine:
     def paused(self) -> bool:
         return self._paused.is_set()
 
+    def arm_capture(self, sink: Callable[[list, list[str], float], None]) -> None:
+        """Route raw frames to `sink(landmarks, handedness, aspect)`.
+
+        For enrolment: the camera stays with the engine, the worker keeps
+        running, and gesture detection is suspended until `disarm_capture`
+        so nothing recorded is also acted on. The sink runs on the worker
+        thread and must be quick.
+        """
+        self._capture_sink = sink
+        self._hands.clear()
+
+    def disarm_capture(self) -> None:
+        self._capture_sink = None
+
+    def set_frame_sink(self, sink: Callable[[object, list], None] | None, fps: float = 8.0) -> None:
+        """`sink(frame_bgr, landmarks)` off the GUI thread; None stops it."""
+        self._frame_fps = max(1.0, float(fps))
+        self._frame_sink = sink
+        self._hands.clear()
+
+    @property
+    def capturing(self) -> bool:
+        return self._capture_sink is not None
+
+    def reload_model(self) -> bool:
+        """Pick up a freshly trained reference set without a restart."""
+        if not _POSE_LAYER:
+            return False
+        model = PoseClassifier.load()
+        self._pose_model = model            # one attribute write; atomic enough
+        self._hands.clear()                 # voters were built for the old one
+        if model is not None:
+            print(f"[Gestures] Pose model reloaded: {len(model.labels)} poses, "
+                  f"{model.X.shape[0]} reference frames.")
+        return model is not None
+
     # --------------------------------------------------------------- worker
 
     def _run(self) -> None:
@@ -361,21 +616,53 @@ class GestureEngine:
             print(f"[Gestures] {self.last_error}")
             return
 
-        options = vision.HandLandmarkerOptions(
-            # CPU delegate: the Metal path in mediapipe aborts the whole
-            # process on macOS ("graph_service.h: Service is unavailable"),
-            # and hand tracking at 20fps is cheap enough on CPU.
-            base_options=mp_python.BaseOptions(
-                model_asset_path=str(model_path),
-                delegate=mp_python.BaseOptions.Delegate.CPU,
-            ),
+        # CPU delegate throughout: the Metal path in mediapipe aborts the
+        # whole process on macOS ("graph_service.h: Service is unavailable"),
+        # and hand tracking at 20fps is cheap enough on CPU.
+        common = dict(
             running_mode=vision.RunningMode.VIDEO,
             num_hands=2,
             min_hand_detection_confidence=0.6,
             min_tracking_confidence=0.6,
         )
 
+        options = make = detect = None
+        canned_path = ensure_canned_model() if self._use_canned else None
+        if canned_path is not None:
+            # The recogniser is a superset: same landmarks, plus a label. It
+            # builds a slightly heavier graph, so failing to create it falls
+            # back to the plain landmarker rather than taking the engine down
+            # -- the prior is worth having, not worth losing gestures over.
+            try:
+                options = vision.GestureRecognizerOptions(
+                    base_options=mp_python.BaseOptions(
+                        model_asset_path=str(canned_path),
+                        delegate=mp_python.BaseOptions.Delegate.CPU,
+                    ),
+                    **common,
+                )
+                vision.GestureRecognizer.create_from_options(options).close()
+                make = vision.GestureRecognizer.create_from_options
+                detect = "recognize_for_video"
+            except Exception as exc:
+                print(f"[Gestures] Canned prior would not start ({exc}); "
+                      "falling back to the plain landmarker.")
+                options = make = detect = None
+
+        if make is None:
+            self._use_canned = False
+            options = vision.HandLandmarkerOptions(
+                base_options=mp_python.BaseOptions(
+                    model_asset_path=str(model_path),
+                    delegate=mp_python.BaseOptions.Delegate.CPU,
+                ),
+                **common,
+            )
+            make = vision.HandLandmarker.create_from_options
+            detect = "detect_for_video"
+
         frame_budget = 1.0 / max(self._target_fps, 1)
+        last_seq = 0
         cap = None
         print(
             f"[Gestures] Armed (camera {self._camera_index}, {self._target_fps} fps). "
@@ -387,15 +674,26 @@ class GestureEngine:
         )
         self.running = True
 
+        graph_fail = 0
         try:
-            with vision.HandLandmarker.create_from_options(options) as landmarker:
+          while not self._stop.is_set():
+            # The graph can die under us (MediaPipe's "Packet isn't the sole
+            # owner", seen once during gesture enrolment). Rebuilding it is
+            # cheap; losing every gesture until the next restart was not.
+            if graph_fail:
+                print(f"[Gestures] rebuilding the hand tracker (attempt {graph_fail})")
+                time.sleep(min(2.0, 0.5 * graph_fail))
+                last_seq = 0
+            with make(options) as landmarker:
                 while not self._stop.is_set():
                     started = time.monotonic()
 
                     if self._paused.is_set():
                         if cap is not None:
+                            self._stop_grabber()
                             cap.release()
                             cap = None
+                            last_seq = 0
                             self._hands.clear()
                             self.hands_seen = 0
                         self._released.set()
@@ -407,10 +705,11 @@ class GestureEngine:
                         if cap is None:
                             time.sleep(2.0)
                             continue
+                        self._start_grabber(cap)
+                        last_seq = 0
 
-                    ok, frame = cap.read()
-                    if not ok:
-                        time.sleep(0.1)
+                    frame, last_seq = self._next_frame(last_seq)
+                    if frame is None:
                         continue
 
                     frame = cv2.flip(frame, 1)  # mirror: hands move as you see them
@@ -423,29 +722,126 @@ class GestureEngine:
                     image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
                     try:
-                        result = landmarker.detect_for_video(
+                        result = getattr(landmarker, detect)(
                             image, int(started * 1000)
                         )
                     except Exception as exc:  # a bad frame must not kill the loop
+                        msg = str(exc)
+                        if "Graph has errors" in msg or "CalculatorGraph" in msg:
+                            graph_fail += 1
+                            print(f"[Gestures] hand tracker failed: {msg[:120]}")
+                            if graph_fail > 20:
+                                raise
+                            break                    # rebuild it
+                        if "after shutdown" in msg:
+                            # The interpreter is exiting under us; stop quietly
+                            # instead of logging this every frame until it dies.
+                            self._stop.set()
+                            break
                         print(f"[Gestures] detect failed: {exc}")
                         result = None
+                    else:
+                        graph_fail = 0
+
+                    self._refresh_faces(frame)
 
                     now = time.monotonic() * 1000.0
                     landmarks = list(getattr(result, "hand_landmarks", None) or [])
                     self.hands_seen = len(landmarks)
-                    self._process(now, landmarks, aspect, y_scale)
+                    fsink = self._frame_sink
+                    if fsink is not None and (time.monotonic() - self._frame_last) >= 1.0 / self._frame_fps:
+                        self._frame_last = time.monotonic()
+                        try:
+                            # Plain floats only: the result's landmark
+                            # objects belong to the graph, and a reference
+                            # kept on another thread makes the next frame
+                            # fail with "Packet isn't the sole owner".
+                            plain = [[(lm.x, lm.y, lm.z) for lm in hand] for hand in landmarks]
+                            fsink(frame, plain)
+                        except Exception as exc:
+                            print(f"[Gestures] frame sink failed: {exc}")
+                            self._frame_sink = None
+                    sink = self._capture_sink
+                    if sink is not None:
+                        try:
+                            sink(landmarks, _handedness(result), aspect)
+                        except Exception as exc:
+                            print(f"[Gestures] capture sink failed: {exc}")
+                            self._capture_sink = None
+                    else:
+                        self._process(
+                            now, landmarks, aspect, y_scale,
+                            handed=_handedness(result), canned=_canned(result),
+                        )
 
-                    elapsed = time.monotonic() - started
-                    if elapsed < frame_budget:
-                        time.sleep(frame_budget - elapsed)
+                    # _next_frame() blocks until the camera has something
+                    # new, so with a hand in view the camera paces the loop
+                    # exactly and no sleep is wanted -- it would re-add the
+                    # latency the grabber removes. With no hand in view the
+                    # loop idles down instead.
+                    if self.hands_seen:
+                        self._last_hand_at = time.monotonic()
+                    hot = (time.monotonic() - self._last_hand_at) < HOT_AFTER_S
+                    budget = frame_budget if hot else max(frame_budget, 1.0 / IDLE_FPS)
+                    if budget > _CAMERA_PERIOD:
+                        elapsed = time.monotonic() - started
+                        if elapsed < budget:
+                            time.sleep(budget - elapsed)
         except Exception as exc:
             self.last_error = str(exc)
             print(f"[Gestures] Loop stopped: {exc}")
         finally:
+            self._stop_grabber()
             if cap is not None:
                 cap.release()
             self._released.set()
             self.running = False
+
+    # ------------------------------------------------------------- capture
+
+    def _start_grabber(self, cap) -> None:
+        """Read the camera on its own thread, keeping only the newest frame.
+
+        Measured: cap.read() blocks 16-33 ms waiting for the next exposure,
+        and detection is 10 ms. Run in sequence that is 43 ms of latency per
+        gesture and a 23 fps ceiling; overlapped, the detector picks up a
+        frame that is already in hand and the wait costs nothing.
+        """
+        self._grab_stop = threading.Event()
+        self._grab_frame = None
+        self._grab_seq = 0
+        self._grab_new = threading.Condition()
+
+        def _run():
+            while not self._grab_stop.is_set():
+                ok, frame = cap.read()
+                if not ok:
+                    time.sleep(0.05)
+                    continue
+                with self._grab_new:
+                    self._grab_frame = frame
+                    self._grab_seq += 1
+                    self._grab_new.notify_all()
+
+        self._grab_thread = threading.Thread(target=_run, daemon=True, name="gesture-grab")
+        self._grab_thread.start()
+
+    def _stop_grabber(self) -> None:
+        ev = getattr(self, "_grab_stop", None)
+        if ev is not None:
+            ev.set()
+        th = getattr(self, "_grab_thread", None)
+        if th is not None:
+            th.join(timeout=1.0)
+        self._grab_thread = None
+        self._grab_frame = None
+
+    def _next_frame(self, last_seq: int, timeout: float = 1.0):
+        """The newest frame, waiting only if it is one we have already seen."""
+        with self._grab_new:
+            if self._grab_seq == last_seq:
+                self._grab_new.wait(timeout)
+            return self._grab_frame, self._grab_seq
 
     def _open_camera(self, cv2):
         try:
@@ -464,20 +860,39 @@ class GestureEngine:
             return None
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAPTURE_SIZE[0])
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAPTURE_SIZE[1])
+        # Ask for 30 explicitly. The Mac's camera delivers 30 fps at 720p but
+        # reports 15 until asked, and a request for 60 drops it back to 15.
+        cap.set(cv2.CAP_PROP_FPS, CAPTURE_FPS)
         self.last_error = None
         return cap
 
     # ------------------------------------------------------------ detection
 
     def _process(
-        self, now: float, landmarks: list, aspect: float, y_scale: float
+        self, now: float, landmarks: list, aspect: float, y_scale: float,
+        handed: list[str] | None = None,
+        canned: list[tuple[str, float]] | None = None,
     ) -> None:
         seen: set[int] = set()
+        handed = handed or []
+        canned = canned or []
+        self.last_poses = []
 
         for idx, lms in enumerate(landmarks[:2]):
             seen.add(idx)
             hand = self._hands.setdefault(idx, _Hand())
             self._read_hand(hand, [_P(lm, y_scale) for lm in lms], now, aspect, y_scale)
+
+            # Geometry has had its say; now the learned layers get theirs.
+            # Everything between here and the detectors can only *withdraw* a
+            # reading, so a machine with nothing trained behaves as before.
+            self._classify(
+                hand, lms, handed[idx] if idx < len(handed) else "Right",
+                canned[idx] if idx < len(canned) else ("", 0.0), aspect,
+            )
+            self._gate(hand, now, aspect)
+            self._track_history(hand, now)
+
             # The dial runs first: an armed dial suppresses the drag and the
             # tap for that hand, so turning the volume can never also move the
             # orb or wake the assistant.
@@ -535,6 +950,279 @@ class GestureEngine:
         except Exception as exc:
             print(f"[Gestures] presence handler failed: {exc}")
 
+    # ----------------------------------------------------------- the layers
+
+    def _classify(self, cur: _Hand, raw_lms, hand_name: str,
+                  canned: tuple[str, float], aspect: float) -> None:
+        """Ask the reference set, and the canned prior, what this hand is.
+
+        Records verdicts only. Nothing is acted on here -- `_gate` decides
+        what the verdicts are worth, which keeps "what the model saw" and
+        "what we did about it" separable when a misfire needs explaining.
+        """
+        cur.canned, cur.canned_conf = canned
+
+        if self._pose_model is None:
+            cur.pose_label, cur.pose_conf, cur.pose_raw = None, 0.0, ""
+            return
+
+        if cur.voter is None:
+            cur.voter = PoseVoter(
+                window=POSE_WINDOW, need=POSE_NEED,
+                min_confidence=self._pose_min_conf,
+            )
+        try:
+            read = self._pose_model.classify(raw_lms, hand_name, aspect)
+        except Exception as exc:
+            print(f"[Gestures] pose model failed: {exc}")
+            self._pose_model = None       # one failure is enough; stop asking
+            return
+
+        cur.pose_label = cur.voter.push(read)
+        cur.pose_conf = read.confidence
+        cur.pose_dist = read.distance
+        cur.pose_raw = read.raw_label if read.known else "unknown"
+
+    def _gate(self, cur: _Hand, now: float, aspect: float) -> None:
+        """Decide whether this hand is allowed to drive anything, and fix up
+        the readings it is allowed to keep.
+
+        Order matters. The cheap physical checks come first, then the canned
+        prior (which corrects individual readings rather than vetoing the
+        hand), then your own reference set (which can veto outright), then the
+        face zone, which defers to a confident pose model because a command
+        deliberately made in front of your face is still a command.
+        """
+        cur.suppressed = False
+        cur.reason = ""
+
+        # 1. Too small to read. The pinch signature is a ratio between
+        #    landmarks a few pixels apart at this size; the noise floor is
+        #    larger than the gesture.
+        if cur.span < MIN_HAND_SPAN:
+            self._silence(cur, "too far")
+            self._note(cur)
+            return
+
+        # 2. The canned prior. It never silences a hand -- Victory is our own
+        #    dial pose, Pointing_Up is a perfectly ordinary thing to do -- it
+        #    only overrules readings it directly contradicts. This is the one
+        #    that fixes a fist read side-on as a pinch, with no data from you.
+        if cur.canned and cur.canned_conf >= CANNED_MIN_CONF:
+            if cur.canned in CANNED_NOT_PINCH and cur.pinched:
+                self._drop_pinch(cur)
+                cur.reason = f"canned:{cur.canned}"
+            if cur.canned == CANNED_FIST:
+                cur.fist = True
+            elif cur.canned in (CANNED_OPEN, "Victory", "Pointing_Up"):
+                cur.fist = False
+
+        # 3. Your reference set. An idle pose, or one it has never seen, takes
+        #    the hand out of play entirely -- that is the whole point of
+        #    having recorded chins, mugs and keyboards.
+        if self._pose_model is not None and cur.voter is not None:
+            label = cur.pose_label
+            if label is None:
+                self._silence(cur, f"unrecognised ({cur.pose_raw or 'settling'})")
+                self._note(cur)
+                return
+            blocks = gesture_poses.BLOCKS.get(label)
+            if blocks:
+                # A distractor recorded against one command. It withdraws
+                # that command -- a chin-rest is not a pinch -- and leaves
+                # the others to the geometry, which is what "not universal"
+                # means: the hand is still in play, just not for that.
+                self._silence_gestures(cur, blocks, f"not:{label}")
+            elif label in gesture_poses.NEGATIVE_LABELS:
+                self._silence(cur, f"idle:{label}")
+                self._note(cur)
+                return
+            else:
+                self._apply_pose(cur, label)
+
+        # 4. The face zone, off by default (see the module docstring). The
+        #    pose model already tells a chin-rest from a command, and this
+        #    refused commands made in front of the face.
+        if self._use_face_guard and self._blocked_by_face(cur, aspect):
+            confident_command = (
+                self._pose_model is not None
+                and cur.pose_label is not None
+                and cur.pose_conf >= max(self._pose_min_conf, 0.75)
+            )
+            if not confident_command:
+                self._silence(cur, "at face")
+
+        self._note(cur)
+
+    def _note(self, cur: _Hand) -> None:
+        self.last_poses.append(
+            (cur.pose_label or cur.canned or "", round(cur.pose_conf, 2),
+             cur.suppressed, cur.reason)
+        )
+
+    @staticmethod
+    def _drop_pinch(cur: _Hand) -> None:
+        """Withdraw a pinch without letting the withdrawal look like a release.
+
+        `_detect_tap` fires on the frame a pinch ends, so simply clearing the
+        flag would turn every correction into a phantom tap. Clearing the
+        start time is what marks the pinch as never having counted.
+        """
+        cur.pinched = False
+        cur.dragging = False
+        cur.pinch_t = 0.0
+        cur.last_pinch_t = -1e9
+
+    @classmethod
+    def _silence(cls, cur: _Hand, reason: str) -> None:
+        """Take a hand out of play for this frame.
+
+        Implemented by clearing the readings rather than by a flag every
+        detector has to remember to check: a hand with no pinch, no fist, no
+        extended fingers and no open palm cannot drive anything, and the one
+        place that could still leak -- the tap, which fires on release -- is
+        closed by `_drop_pinch`.
+        """
+        cls._drop_pinch(cur)
+        cur.fist = False
+        cur.palm_open = False
+        cur.soft_open = False
+        cur.last_soft_t = -1e9
+        cur.ext = (False, False, False, False)
+        cur.dial_pose = None
+        cur.dial_frames = 0
+        cur.dial_armed = None
+        cur.suppressed = True
+        cur.reason = reason
+
+    @classmethod
+    def _silence_gestures(cls, cur: _Hand, gestures, reason: str) -> None:
+        """Withdraw only the named gestures from this hand for the frame."""
+        if gestures & {"pinch", "tap", "drag", "resize"}:
+            cls._drop_pinch(cur)
+        if "fist" in gestures:
+            cur.fist = False
+        if gestures & {"palm", "swipe", "thrust", "clap"}:
+            cur.palm_open = False
+            cur.soft_open = False
+            cur.last_soft_t = -1e9
+        # The dial detector reads `ext` later in the frame and picks volume
+        # or brightness from the thumb, so blocking one dial means clearing
+        # the extension reading only when the thumb says it would be that one.
+        would_be = "volume" if cur.thumb_out else "brightness"
+        if f"dial_{would_be}" in gestures:
+            cur.ext = (False, False, False, False)
+            cur.dial_pose = None
+            cur.dial_frames = 0
+            cur.dial_armed = None
+        cur.reason = reason
+
+    @staticmethod
+    def _apply_pose(cur: _Hand, label: str) -> None:
+        """Make the geometric readings agree with the pose the model named.
+
+        The model saw the whole hand; the thresholds saw four ratios. Where
+        they disagree about which command this is, the model wins -- but it
+        only ever moves the hand between commands it was trained on, never
+        invents a reading the geometry did not support.
+        """
+        if label == "pinch":
+            cur.fist = False
+        elif label == "fist":
+            GestureEngine._drop_pinch(cur)
+            cur.fist = True
+            cur.palm_open = False
+            cur.soft_open = False
+        elif label == "open_palm":
+            GestureEngine._drop_pinch(cur)
+            cur.fist = False
+        elif label in ("dial_volume", "dial_brightness"):
+            GestureEngine._drop_pinch(cur)
+            cur.fist = False
+            cur.palm_open = False
+            # The dial the model named settles the thumb question the
+            # geometry can get wrong at an angle.
+            cur.thumb_out = label == "dial_volume"
+
+    # ------------------------------------------------------------ face zone
+
+    def _refresh_faces(self, frame) -> None:
+        """Keep a current face box, cheaply.
+
+        YuNet is a few milliseconds on a downscaled frame, but every
+        millisecond here is one the tracker does not get, so it runs on one
+        frame in FACE_CHECK_EVERY and the box is held between runs. A head
+        does not move far in a third of a second.
+        """
+        if not self._use_face_guard:
+            return
+        self._face_tick += 1
+        if self._face_tick % FACE_CHECK_EVERY:
+            return
+
+        try:
+            import cv2
+        except Exception:
+            self._use_face_guard = False
+            return
+
+        if self._face_detector is None:
+            if not FACE_MODEL.exists():
+                # Shipped with the face-recognition feature; if that has never
+                # been set up there is no detector to borrow, so drop the
+                # guard rather than nagging every frame.
+                print(
+                    "[Gestures] Face guard off: no yunet.onnx. Run a face scan "
+                    "once to fetch it, or set gesture_face_guard=false."
+                )
+                self._use_face_guard = False
+                return
+            try:
+                self._face_detector = cv2.FaceDetectorYN.create(
+                    str(FACE_MODEL), "", (320, 320), 0.8, 0.3, 5000
+                )
+            except Exception as exc:
+                print(f"[Gestures] Face guard unavailable: {exc}")
+                self._use_face_guard = False
+                return
+
+        try:
+            h, w = frame.shape[:2]
+            scale = 320.0 / max(w, 1)
+            small = cv2.resize(frame, (320, max(int(h * scale), 1)))
+            sh, sw = small.shape[:2]
+            self._face_detector.setInputSize((sw, sh))
+            _count, faces = self._face_detector.detect(small)
+            self._face_boxes = [
+                (float(f[0]) / sw, float(f[1]) / sh,
+                 float(f[2]) / sw, float(f[3]) / sh)
+                for f in (faces if faces is not None else [])
+            ]
+        except Exception as exc:
+            print(f"[Gestures] Face detect failed: {exc}")
+            self._face_boxes = []
+
+    def _blocked_by_face(self, cur: _Hand, aspect: float) -> bool:
+        """Is the hand sitting on a face?
+
+        Both the grip point and the wrist are tested: a hand cupping a chin
+        often has its fingers over the jaw while the wrist hangs below, and
+        either one inside the box is enough.
+        """
+        if not self._face_boxes:
+            return False
+        # Hand coordinates are isotropic width units; face boxes are fractions
+        # of the frame. y has to come back out of width units to compare.
+        inv = 1.0 / aspect if aspect else 1.0
+        points = ((cur.x, cur.y * inv), (cur.wrist[0], cur.wrist[1] * inv))
+        for bx, by, bw, bh in self._face_boxes:
+            mx, my = bw * FACE_GUARD_MARGIN, bh * FACE_GUARD_MARGIN
+            x0, y0 = bx - mx, by - my
+            x1, y1 = bx + bw + mx, by + bh + my
+            if any(x0 <= px <= x1 and y0 <= py <= y1 for px, py in points):
+                return True
+        return False
+
     def _read_hand(
         self, cur: _Hand, lms, now: float, aspect: float, y_scale: float
     ) -> None:
@@ -548,6 +1236,9 @@ class GestureEngine:
         to_wu = aspect / y_scale if y_scale else aspect
         wrist, mcp = lms[0], lms[9]
         span = _dist(wrist, mcp)
+        # The thrust reads growth in this, and the gate reads its absolute
+        # size; both want it off the hand rather than out of a local.
+        cur.span = span
         cur.hand_up = (wrist.y - mcp.y) / span if span > 0 else 0.0
         cur.wrist = (wrist.x, wrist.y * to_wu)
         cur.mcp = (mcp.x, mcp.y * to_wu)
@@ -566,6 +1257,11 @@ class GestureEngine:
         cur.history.append((cur.x, cur.y, now))
         if len(cur.history) > 10:
             cur.history.pop(0)
+        if cur.fx is None:
+            from core.one_euro import OneEuro, OneEuroAngle
+            cur.fx, cur.fy, cur.fknob = OneEuro(1.2, 8.0), OneEuro(1.2, 8.0), OneEuroAngle(1.0, 0.3)
+        t_s = now / 1000.0
+        cur.sx, cur.sy = cur.fx(px, t_s), cur.fy(py, t_s)
 
         was_pinched = cur.pinched
 
@@ -600,6 +1296,7 @@ class GestureEngine:
         # Image y grows downward, so a rising atan2 is clockwise on screen.
         cur.knob_angle = math.atan2(vy, vx)
         cur.knob_arm = math.hypot(vx, vy) / span if span > 0 else 0.0
+        cur.sknob = cur.fknob(cur.knob_angle, now / 1000.0)
 
         def arch(tip: int, knuckle: int) -> float:
             td = _dist(lms[tip], wrist)
@@ -686,7 +1383,15 @@ class GestureEngine:
             cur.pinch_origin = (cur.x, cur.y)
             cur.drag_last = (cur.x, cur.y)
 
-        cur.span_hist.append((now, span))
+    def _track_history(self, cur: _Hand, now: float) -> None:
+        """The swipe and thrust windows, recorded after the gate has run.
+
+        Deliberately after: a suppressed frame must not be able to contribute
+        the far end of a swipe or the near end of a thrust. Its palm reads as
+        closed here because the gate cleared it, so the swipe window breaks at
+        exactly the frame the hand stopped being believed.
+        """
+        cur.span_hist.append((now, cur.span))
         while cur.span_hist and now - cur.span_hist[0][0] > THRUST_WINDOW_MS:
             cur.span_hist.pop(0)
         cur.open_hist.append((now, cur.x if cur.palm_open else math.nan))
@@ -715,16 +1420,23 @@ class GestureEngine:
         if not cur.pinched or cur.ghost or cur.prob_kill or cur.dial_armed:
             cur.dragging = False
             return
+        # Both hands pinched is a resize, and a hand that took part in one
+        # stays out of the drag until it lets go -- otherwise the second a
+        # hand is released the other would yank the orb across the screen.
+        if cur.resized or self._both_pinched():
+            cur.resized = cur.resized or self._both_pinched()
+            cur.dragging = False
+            return
         held = now - cur.pinch_t
         travel = math.hypot(cur.x - cur.pinch_origin[0], cur.y - cur.pinch_origin[1])
         if not cur.dragging:
             if held <= TAP_MAX_MS and travel < DRAG_MIN_TRAVEL:
                 return
             cur.dragging = True
-            cur.drag_last = (cur.x, cur.y)
+            cur.drag_last = (cur.sx, cur.sy)
             return
-        dx, dy = cur.x - cur.drag_last[0], cur.y - cur.drag_last[1]
-        cur.drag_last = (cur.x, cur.y)
+        dx, dy = cur.sx - cur.drag_last[0], cur.sy - cur.drag_last[1]
+        cur.drag_last = (cur.sx, cur.sy)
         if self._on_drag is not None and (dx or dy):
             try:
                 self._on_drag(dx, dy)
@@ -771,8 +1483,8 @@ class GestureEngine:
             # Arm where the hand is now, so holding the pose costs nothing
             # until it actually moves.
             cur.dial_armed = pose
-            cur.dial_anchor = cur.y
-            cur.knob_prev = cur.knob_angle
+            cur.dial_anchor = cur.sy
+            cur.knob_prev = cur.sknob
             cur.knob_accum = 0.0
             return
 
@@ -780,10 +1492,10 @@ class GestureEngine:
             self._turn_knob(cur)
         else:
             # y grows downward, so travel upward is a positive step.
-            while cur.dial_anchor - cur.y >= DIAL_STEP:
+            while cur.dial_anchor - cur.sy >= DIAL_STEP:
                 cur.dial_anchor -= DIAL_STEP
                 self._emit_dial(pose, +1)
-            while cur.y - cur.dial_anchor >= DIAL_STEP:
+            while cur.sy - cur.dial_anchor >= DIAL_STEP:
                 cur.dial_anchor += DIAL_STEP
                 self._emit_dial(pose, -1)
 
@@ -794,12 +1506,12 @@ class GestureEngine:
         crossing straight up would register half a turn in one frame and jump
         the volume across its whole range.
         """
-        delta = cur.knob_angle - cur.knob_prev
+        delta = cur.sknob - cur.knob_prev
         while delta > math.pi:
             delta -= 2 * math.pi
         while delta < -math.pi:
             delta += 2 * math.pi
-        cur.knob_prev = cur.knob_angle
+        cur.knob_prev = cur.sknob
 
         # A jump this large in one frame is a tracking glitch, not a wrist.
         if abs(delta) > math.pi / 2:
@@ -829,6 +1541,11 @@ class GestureEngine:
             return
         if cur.dial_armed:
             cur.pinch_t = 0          # a dial is running; this is not a tap
+            return
+        if cur.resized:
+            cur.pinch_t = 0          # this pinch was half of a resize, not a tap
+            cur.resized = False
+            cur.dragging = False
             return
         held = now - cur.pinch_t
         was_drag = cur.dragging
@@ -935,6 +1652,10 @@ class GestureEngine:
         except Exception as exc:
             print(f"[Gestures] hold handler failed: {exc}")
 
+    def _both_pinched(self) -> bool:
+        hands = list(self._hands.values())
+        return len(hands) == 2 and all(h.pinched and not h.ghost for h in hands)
+
     def _detect_resize(self) -> None:
         """Both hands pinched, moving apart or together = resize the orb.
 
@@ -949,11 +1670,20 @@ class GestureEngine:
 
         ids = list(self._hands)
         both = [self._hands[i] for i in ids] if len(ids) == 2 else []
-        pinching = len(both) == 2 and all(h.pinched and not h.ghost for h in both)
+        pinching = self._both_pinched()
         if not pinching:
-            self._resize_frames = 0
-            self._resize_span = 0.0
+            # The tracker drops a pinch for a frame now and then; a resize
+            # that has already started survives a short gap instead of
+            # resetting and re-arming, which read as the orb sticking.
+            self._resize_miss += 1
+            if self._resize_miss > RESIZE_DROPOUT_FRAMES:
+                self._resize_frames = 0
+                self._resize_span = 0.0
             return
+        resumed = self._resize_miss > 0
+        self._resize_miss = 0
+        for h in both:
+            h.resized = True         # this pinch is now a resize: no drag, no tap
 
         a, b = both
         span = math.hypot(a.x - b.x, a.y - b.y)
@@ -964,7 +1694,10 @@ class GestureEngine:
         if self._resize_frames < RESIZE_ARM_FRAMES:
             self._resize_span = span      # settle before acting on it
             return
-        if self._resize_span <= 0.0:
+        if self._resize_span <= 0.0 or resumed:
+            # First measurement, or the pinch just came back after a dropout:
+            # anchor to where the hands are now. Measuring against the span
+            # from before the gap would make the orb jump.
             self._resize_span = span
             return
 

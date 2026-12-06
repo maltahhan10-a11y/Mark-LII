@@ -105,11 +105,33 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
         return f"Could not ask for confirmation: {e}. Nothing was done."
 
     _log(f"SYS: Awaiting confirmation — {title}")
+    _ask_touch_id(key, title)
     return (
         f"[CONFIRMATION_PENDING] I have put a confirmation on screen for: {title}. "
         f"Say ONE short sentence in the user's own language telling them you need "
         f"them to confirm it on the HUD before you do it. Do not claim it is done."
     )
+
+
+def _ask_touch_id(key: str, title: str) -> None:
+    """Put the fingerprint prompt up next to the banner. Whichever the owner
+    answers first wins; a cancelled prompt just leaves the banner."""
+    try:
+        from core import touch_id
+    except Exception:
+        return
+    if not touch_id.available():
+        return
+
+    def _run():
+        ok = touch_id.verify(f"{title}", timeout=TIMEOUT_SECONDS)
+        with _lock:
+            still = _pending is not None and _pending.key == key
+        if ok and still:
+            _log("SYS: Confirmed with Touch ID")
+            resolve(True)
+
+    threading.Thread(target=_run, daemon=True, name=f"touchid-{key}").start()
 
 
 def resolve(accepted: bool) -> None:

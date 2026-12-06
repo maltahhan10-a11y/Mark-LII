@@ -39,6 +39,10 @@ try:
 except Exception:
     pass
 
+from dashboard.car import CarLink, mount as mount_car, timers as car_timers
+from dashboard.phone import (MANIFEST, ORB_FILES, TOKEN_TTL, TS_CERT, TS_KEY, DeviceRegistry, PairingBook,
+                             RateLimiter, device_name, ensure_tailscale_cert, make_icons)
+
 BASE_DIR    = Path(__file__).resolve().parent.parent
 STATIC_DIR  = Path(__file__).parent / "static"
 PORT        = 8000
@@ -382,6 +386,27 @@ def _local_ip() -> str:
     return "127.0.0.1"
 
 
+def _tailscale_ip() -> str:
+    """The machine's Tailscale address, if the tailscale CLI is around.
+
+    Off the home network the LAN address is unreachable; a Tailscale address
+    is reachable from the owner's phone anywhere, with no port to open and
+    the tailnet's own authentication in front of the dashboard's. Nothing
+    here installs or configures it -- it is just used when present.
+    """
+    import shutil
+    import subprocess
+    exe = shutil.which("tailscale") or "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+    if not Path(exe).exists():
+        return ""
+    try:
+        out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=3)
+        ip = (out.stdout or "").strip().splitlines()[0] if out.returncode == 0 and out.stdout.strip() else ""
+        return ip if ip.startswith("100.") else ""
+    except Exception:
+        return ""
+
+
 def _ensure_certs() -> bool:
     """
     Make sure config/certs holds a TLS key pair, generating a self-signed one the
@@ -492,12 +517,91 @@ class DashboardServer:
         self._wake_callback               = None
         self._connect_callback            = None
         self._pending_keys: dict[str, float] = {}
-        self._device_sessions: dict[str, dict] = {}  # device_token → {session_key}
+        self.devices                       = DeviceRegistry()        # paired phones (hashed tokens, on disk)
+        self.pairs                         = PairingBook()           # waiting for approval at the Mac
+        self._limiter                      = RateLimiter()
+        self._token_exp: dict[str, float]  = {}                      # access token -> expiry
+        self._approve_cb                   = None                    # fn(pair_id, name, addr): ask the owner
+        self._loop                         = None
         self._phone_audio_queue: asyncio.Queue    = asyncio.Queue(maxsize=200)
+        self._speaker_clients: set[WebSocket]     = set()   # phones listening to the voice
+        self._guardian: dict                      = {}      # lock / unlock / status callables
+        self._remote_ip                           = _tailscale_ip()
+        self.car                                  = CarLink()   # what the CarPlay app shows / asks
         self._uploads_dir                 = UPLOADS_DIR
         self._login_html                  = _read("login.html")
         self._app_html                    = _read("app.html")
+        self._phone_html                  = _read("phone.html")
+        make_icons()
         self.app                          = self._build_app()
+
+    # ── tokens, pairing, devices ───────────────────────────────────────────
+
+    def issue_token(self, session_key: str) -> str:
+        tok = secrets.token_urlsafe(32)
+        self._tokens.add(tok)
+        self._token_keys[tok] = session_key
+        self._token_exp[tok] = time.time() + TOKEN_TTL
+        self._aes_key(session_key)
+        return tok
+
+    def valid(self, tok: str) -> bool:
+        """An access token that exists and has not expired."""
+        if not tok or tok not in self._tokens:
+            return False
+        if self._token_exp.get(tok, 0) < time.time():
+            self._tokens.discard(tok); self._token_keys.pop(tok, None); self._token_exp.pop(tok, None)
+            return False
+        return True
+
+    def set_approve_callback(self, fn) -> None:
+        """fn(pair_id, device_name, address) -> asks the owner at the Mac."""
+        self._approve_cb = fn
+
+    def _open_pairing(self, key: str, req) -> str | None:
+        """A valid one-time key opens a pairing request -- it does not grant access."""
+        ua = req.headers.get("user-agent", "")
+        addr = req.client.host if req.client else "?"
+        pid = self.pairs.open(key, device_name(ua), ua, addr)
+        if self._approve_cb is None:
+            return None                                   # no Mac UI to approve with: refuse
+        try:
+            self._approve_cb(pid, device_name(ua), addr)
+        except Exception as exc:
+            print(f"[Dashboard] pairing prompt failed: {exc}")
+            return None
+        return pid
+
+    def approve(self, pid: str) -> str:
+        """The owner said yes at the Mac (runs on the confirm worker)."""
+        p = self.pairs.get(pid)
+        if not p or p["state"] != "pending":
+            return "That pairing request has expired."
+        dev_tok, did = self.devices.add(p["key"], p["name"], p["ua"])
+        tok = self.issue_token(p["key"])
+        self.pairs.decide(pid, True, {"token": tok, "device_token": dev_tok, "key": p["key"], "id": did})
+        if self._connect_callback:
+            self._connect_callback()
+        self._broadcast_threadsafe({"type": "sys", "text": f"{p['name']} paired."})
+        return f"{p['name']} is paired. It stays paired until you revoke it."
+
+    def _broadcast_threadsafe(self, msg: dict) -> None:
+        if self._loop is not None:
+            try:
+                asyncio.run_coroutine_threadsafe(self.broadcast(msg), self._loop)
+            except Exception:
+                pass
+
+    async def phone_action(self, kind: str, url: str = "", label: str = "", text: str = "") -> int:
+        """Something for the phone itself to do (open Maps, call, message, a Shortcut).
+        iOS only opens apps from a tap, so the phone shows it as a one-tap card."""
+        await self.broadcast({"type": "phone_action", "kind": kind, "url": url, "label": label,
+                              "text": text, "ts": time.time()})
+        return len(self._clients)
+
+    @property
+    def phones_online(self) -> int:
+        return len(self._clients)
 
     # ── one-time key management ───────────────────────────────────────────
 
@@ -516,6 +620,15 @@ class DashboardServer:
     def get_url(self) -> str:
         proto = "https" if self._ssl_enabled() else "http"
         return f"{proto}://{self._ip}:{PORT}"
+
+    def get_remote_url(self) -> str:
+        """A URL that works away from home (Tailscale), or '' if there is none."""
+        if getattr(self, "_ts_name", ""):
+            return f"https://{self._ts_name}:{PORT}"          # a real certificate: no warnings, mic works
+        if not self._remote_ip:
+            return ""
+        proto = "https" if self._ssl_enabled() else "http"
+        return f"{proto}://{self._remote_ip}:{PORT}"
 
     def get_manual_url(self) -> str:
         """URL for manual browser entry. When HTTPS active, points to alias port (also HTTPS)."""
@@ -556,9 +669,29 @@ class DashboardServer:
     def set_connect_callback(self, fn) -> None:
         self._connect_callback = fn
 
+    def set_guardian(self, lock=None, unlock=None, status=None) -> None:
+        self._guardian = {"lock": lock, "unlock": unlock, "status": status}
+
+    @property
+    def listening_phones(self) -> int:
+        return len(self._speaker_clients)
+
+    async def push_audio(self, pcm: bytes) -> None:
+        """Send a chunk of the assistant's voice to every listening phone."""
+        if not self._speaker_clients:
+            return
+        dead: set[WebSocket] = set()
+        for ws in list(self._speaker_clients):
+            try:
+                await ws.send_bytes(pcm)
+            except Exception:
+                dead.add(ws)
+        self._speaker_clients -= dead
+
     # ── broadcast ────────────────────────────────────────────────────────
 
     async def broadcast(self, msg: dict) -> None:
+        self.car.observe(msg)
         self._history.append(msg)
         if len(self._history) > 300:
             self._history = self._history[-300:]
@@ -577,7 +710,7 @@ class DashboardServer:
 
         def _auth(req: Request) -> bool:
             tok = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
-            return bool(tok) and tok in self._tokens
+            return self.valid(tok)
 
         # serve CryptoJS from local cache, fallback to CDN redirect
         @app.get("/static/crypto.js")
@@ -588,11 +721,17 @@ class DashboardServer:
             from fastapi.responses import RedirectResponse
             return RedirectResponse(_CRYPTOJS_CDN)
 
-        @app.get("/login", response_class=HTMLResponse)
+        @app.get("/login")
         async def login_page():
-            return HTMLResponse(self._login_html)
+            from fastapi.responses import RedirectResponse
+            return RedirectResponse("/")                   # pairing lives in the phone app now
 
         @app.get("/", response_class=HTMLResponse)
+        async def phone_app():
+            return HTMLResponse(self._phone_html.replace("__ASSISTANT_NAME__", self._assistant_name),
+                                headers={"Cache-Control": "no-store"})
+
+        @app.get("/console", response_class=HTMLResponse)
         async def index():
             # Auth is handled client-side via sessionStorage bearer token.
             # Server-side header auth can't work here because browser navigations
@@ -604,72 +743,50 @@ class DashboardServer:
             return HTMLResponse(html)
 
         @app.post("/login")
-        async def login(req: Request):
-            body    = await req.json()
-            entered = str(body.get("pin", "")).strip().upper()
-            now     = time.time()
-            if entered in self._pending_keys and self._pending_keys[entered] > now:
-                del self._pending_keys[entered]          # one-time use
-                tok = secrets.token_urlsafe(32)
-                self._tokens.add(tok)
-                self._token_keys[tok] = entered
-                self._aes_key(entered)                   # pre-derive & cache
-                if self._connect_callback:
-                    self._connect_callback()
-                asyncio.create_task(self.broadcast(
-                    {"type": "sys", "text": "Remote connection established."}
-                ))
-                # Bearer token in response body — no cookies needed (works on any browser/HTTP)
-                return JSONResponse({"ok": True, "token": tok})
-            return JSONResponse({"ok": False, "error": "Invalid or expired key"},
-                                status_code=401)
+        @app.post("/api/pair")
+        async def pair(req: Request):
+            """A one-time key -> a pairing request the owner must approve at the Mac."""
+            addr = req.client.host if req.client else "?"
+            if self._limiter.blocked(addr):
+                return JSONResponse({"ok": False, "error": "Too many attempts. Wait ten minutes."}, status_code=429)
+            try:
+                body = await req.json()
+            except Exception:
+                body = {}
+            entered = str(body.get("key") or body.get("pin") or "").strip().upper()
+            now = time.time()
+            if entered not in self._pending_keys or self._pending_keys[entered] <= now:
+                self._limiter.fail(addr)
+                return JSONResponse({"ok": False, "error": "Invalid or expired key"}, status_code=401)
+            del self._pending_keys[entered]                 # one-time use
+            self._limiter.clear(addr)
+            pid = self._open_pairing(entered, req)
+            if pid is None:
+                return JSONResponse({"ok": False, "error": "The Mac can't confirm pairing right now."}, status_code=503)
+            return JSONResponse({"ok": True, "pending": pid})
+
+        @app.get("/api/pair-status")
+        async def pair_status(id: str = ""):
+            p = self.pairs.get(id)
+            if not p:
+                return JSONResponse({"state": "unknown"}, status_code=404)
+            if p["state"] == "approved":
+                g = self.pairs.take(id)
+                return JSONResponse({"state": "approved", **(g or {})})
+            return JSONResponse({"state": p["state"]})
 
         @app.get("/auto-login")
-        async def auto_login(key: str = ""):
-            """QR code target — validates one-time key, creates session, redirects phone."""
+        async def auto_login(req: Request, key: str = ""):
+            """QR target: the key opens a pairing request; the app waits for the Mac's yes."""
+            from fastapi.responses import RedirectResponse
+            addr = req.client.host if req.client else "?"
             now = time.time()
-            if not key or key not in self._pending_keys or self._pending_keys[key] <= now:
-                return HTMLResponse("""<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
-<style>
-  body{background:#07090f;color:#dde3ed;font-family:sans-serif;
-       display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}
-  h2{color:#f87171;margin-bottom:12px}p{color:#5e6a7e;font-size:14px}
-</style></head>
-<body><div><h2>Link Expired</h2>
-<p>Press <strong style="color:#dde3ed">Remote Control</strong> in JARVIS to get a new QR code.</p>
-</div></body></html>""")
-
+            if self._limiter.blocked(addr) or not key or key not in self._pending_keys or self._pending_keys[key] <= now:
+                self._limiter.fail(addr)
+                return RedirectResponse("/?expired=1")
             del self._pending_keys[key]
-            tok     = secrets.token_urlsafe(32)
-            dev_tok = secrets.token_urlsafe(32)
-            self._tokens.add(tok)
-            self._token_keys[tok] = key
-            self._aes_key(key)
-            self._device_sessions[dev_tok] = {"session_key": key}
-
-            if self._connect_callback:
-                self._connect_callback()
-            asyncio.create_task(self.broadcast(
-                {"type": "sys", "text": "Remote connection established via QR code."}
-            ))
-
-            return HTMLResponse(f"""<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
-<style>
-  body{{background:#07090f;color:#dde3ed;font-family:sans-serif;
-       display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}}
-  p{{color:#5e6a7e;font-size:14px}}
-</style></head>
-<body>
-<script>
-  sessionStorage.setItem('jarvis_token','{tok}');
-  sessionStorage.setItem('jarvis_key','{key}');
-  localStorage.setItem('jarvis_device_token','{dev_tok}');
-  setTimeout(function(){{location.replace('/')}},400);
-</script>
-<p>Connecting to JARVIS…</p>
-</body></html>""")
+            pid = self._open_pairing(key, req)
+            return RedirectResponse(f"/?pair={pid}" if pid else "/?expired=1")
 
         @app.post("/api/device-login")
         async def device_login_ep(req: Request):
@@ -679,13 +796,15 @@ class DashboardServer:
             except Exception:
                 return JSONResponse({"ok": False}, status_code=400)
             dev_tok = (body.get("device_token") or "").strip()
-            if not dev_tok or dev_tok not in self._device_sessions:
+            addr = req.client.host if req.client else "?"
+            if self._limiter.blocked(addr):
+                return JSONResponse({"ok": False}, status_code=429)
+            rec = self.devices.lookup(dev_tok)
+            if rec is None:
+                self._limiter.fail(addr)
                 return JSONResponse({"ok": False}, status_code=401)
-            session_key = self._device_sessions[dev_tok]["session_key"]
-            tok = secrets.token_urlsafe(32)
-            self._tokens.add(tok)
-            self._token_keys[tok] = session_key
-            self._aes_key(session_key)
+            session_key = rec["key"]
+            tok = self.issue_token(session_key)
             if self._connect_callback:
                 self._connect_callback()
             asyncio.create_task(self.broadcast(
@@ -698,9 +817,55 @@ class DashboardServer:
             """Invalidate all persistent device tokens (admin action)."""
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            count = len(self._device_sessions)
-            self._device_sessions.clear()
+            count = self.devices.revoke()
             return JSONResponse({"ok": True, "revoked": count})
+
+        @app.get("/api/devices")
+        async def devices_ep(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            return JSONResponse({"ok": True, "devices": self.devices.list()})
+
+        @app.post("/api/devices/revoke")
+        async def revoke_one(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            body = await req.json()
+            return JSONResponse({"ok": True, "revoked": self.devices.revoke(str(body.get("id") or "")) })
+
+        @app.get("/manifest.webmanifest")
+        async def manifest():
+            m = dict(MANIFEST, name=self._assistant_name, short_name=self._assistant_name)
+            return JSONResponse(m, media_type="application/manifest+json")
+
+        @app.get("/icon-{size}.png")
+        async def icon(size: int):
+            f = STATIC_DIR / f"icon-{180 if size <= 180 else 512}.png"
+            if not f.exists():
+                return JSONResponse({}, status_code=404)
+            return FileResponse(str(f), media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+
+        @app.get("/orb3d/{name}")
+        async def orb_file(name: str):
+            # The phone's reactor is the desktop's: the same three files, read-only.
+            if name not in ORB_FILES:
+                return JSONResponse({}, status_code=404)
+            return FileResponse(str(BASE_DIR / "orb3d" / name), media_type="application/javascript",
+                                headers={"Cache-Control": "max-age=3600"})
+
+        @app.get("/api/glance")
+        async def glance(req: Request):
+            """What the phone's home screen shows: timers, alarms, the Mac's state."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            out = {"ok": True, "items": car_timers(), "locked": None}
+            fn = self._guardian.get("status")
+            if fn:
+                try:
+                    out["locked"] = str(fn()).startswith("Locked")
+                except Exception:
+                    pass
+            return JSONResponse(out)
 
         @app.post("/api/command")
         async def command(req: Request):
@@ -738,12 +903,61 @@ class DashboardServer:
                 self._wake_callback()
             return JSONResponse({"ok": True})
 
+        # ── Guardian: lock / unlock from the phone ────────────────────────────
+
+        @app.post("/api/lock")
+        async def lock_ep(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            fn = self._guardian.get("lock")
+            if fn is None:
+                return JSONResponse({"error": "Guardian unavailable"}, status_code=503)
+            result = await asyncio.get_event_loop().run_in_executor(None, fn)
+            return JSONResponse({"ok": True, "result": result})
+
+        @app.post("/api/unlock")
+        async def unlock_ep(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            fn = self._guardian.get("unlock")
+            if fn is None:
+                return JSONResponse({"error": "Guardian unavailable"}, status_code=503)
+            result = await asyncio.get_event_loop().run_in_executor(None, fn)
+            return JSONResponse({"ok": True, "result": result})
+
+        @app.get("/api/guardian")
+        async def guardian_ep(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            fn = self._guardian.get("status")
+            return JSONResponse({"ok": True, "status": fn() if fn else "unavailable"})
+
+        # ── The assistant's voice → phone speaker ─────────────────────────────
+
+        @app.websocket("/ws/phone-speaker")
+        async def phone_speaker_ws(websocket: WebSocket, token: str = ""):
+            tok = token.strip()
+            if not self.valid(tok):
+                await websocket.close(code=4001)
+                return
+            await websocket.accept()
+            self._speaker_clients.add(websocket)
+            try:
+                while True:
+                    await websocket.receive_text()      # keepalives; content ignored
+            except WebSocketDisconnect:
+                pass
+            except Exception:
+                pass
+            finally:
+                self._speaker_clients.discard(websocket)
+
         # ── Phone mic real-time audio → Gemini Live ──────────────────────────
 
         @app.websocket("/ws/phone-audio")
         async def phone_audio_ws(websocket: WebSocket, token: str = ""):
             tok = token.strip()
-            if not tok or tok not in self._tokens:
+            if not self.valid(tok):
                 await websocket.close(code=4001)
                 return
             await websocket.accept()
@@ -846,7 +1060,7 @@ class DashboardServer:
         async def download_file(filename: str, token: str = ""):
             # Auth via query param — browser <a download> can't send custom headers
             tok = token.strip()
-            if not tok or tok not in self._tokens:
+            if not self.valid(tok):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             safe = re.sub(r'[/\\]', '', filename)
             path = self._uploads_dir / safe
@@ -854,10 +1068,12 @@ class DashboardServer:
                 return JSONResponse({"error": "Not found"}, status_code=404)
             return FileResponse(str(path), filename=safe)
 
+        mount_car(app, self, _auth)
+
         @app.websocket("/ws")
         async def ws_ep(websocket: WebSocket, token: str = ""):
             tok = token.strip()
-            if not tok or tok not in self._tokens:
+            if not self.valid(tok):
                 await websocket.close(code=4001)
                 return
             await websocket.accept()
@@ -900,6 +1116,7 @@ class DashboardServer:
         await uvicorn.Server(cfg).serve()
 
     async def serve(self) -> None:
+        self._loop = asyncio.get_event_loop()
         if not _DEPS_OK:
             print("[Dashboard] fastapi/uvicorn not installed — dashboard disabled.")
             print("[Dashboard] Run:  pip install fastapi 'uvicorn[standard]' cryptography")
@@ -915,6 +1132,11 @@ class DashboardServer:
         use_ssl  = self._ssl_enabled()
         ssl_key  = BASE_DIR / "config" / "certs" / "jarvis.key"
         ssl_cert = BASE_DIR / "config" / "certs" / "jarvis.crt"
+        # Prefer a real certificate for the Mac's Tailscale name when there is one.
+        self._ts_name = await asyncio.get_event_loop().run_in_executor(None, ensure_tailscale_cert)
+        if self._ts_name:
+            use_ssl, ssl_key, ssl_cert = True, TS_KEY, TS_CERT
+            print(f"[Dashboard] Phone app (trusted): https://{self._ts_name}:{PORT}")
 
         if use_ssl:
             asyncio.create_task(self._serve_alias())

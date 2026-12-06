@@ -1,0 +1,338 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="__ASSISTANT_NAME__"><meta name="theme-color" content="#01060b">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png">
+<title>__ASSISTANT_NAME__</title>
+<style>
+:root{--pri:#00d4ff;--state:#00d4ff;--bg:#01060b;--glass:rgba(6,22,32,.72);--line:rgba(0,212,255,.22);--txt:#d8f8ff;--dim:#5f8ea0;
+  --safe-t:env(safe-area-inset-top);--safe-b:env(safe-area-inset-bottom)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:15px -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.screen{position:fixed;inset:0;display:none;flex-direction:column}.screen.on{display:flex}
+/* pairing */
+#pair{align-items:center;justify-content:center;padding:32px;text-align:center;gap:18px;background:radial-gradient(ellipse at 50% 30%,#06263a,var(--bg) 70%)}
+#pair h1{font-weight:700;letter-spacing:.4em;margin:0;color:var(--pri);text-shadow:0 0 18px var(--pri)}
+#pair p{color:var(--dim);margin:0;line-height:1.45;max-width:320px}
+#code{width:240px;text-align:center;font:600 28px ui-monospace,Menlo,monospace;letter-spacing:.3em;text-transform:uppercase;padding:14px;border-radius:16px;
+  border:1px solid var(--line);background:rgba(0,0,0,.4);color:var(--txt);outline:none}
+#code:focus{border-color:var(--pri);box-shadow:0 0 0 4px rgba(0,212,255,.12)}
+.cta{padding:14px 34px;border-radius:999px;background:linear-gradient(180deg,rgba(0,212,255,.35),rgba(0,212,255,.12));border:1px solid var(--pri);font-weight:600;letter-spacing:.08em}
+.spin{width:54px;height:54px;border-radius:50%;border:2px solid rgba(0,212,255,.15);border-top-color:var(--pri);animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+/* app */
+#app{background:radial-gradient(ellipse at 50% 22%,#062236 0%,var(--bg) 62%)}
+#top{display:flex;align-items:center;gap:10px;padding:calc(var(--safe-t) + 8px) 16px 6px;z-index:3}
+#top .name{font-weight:700;letter-spacing:.32em;color:var(--pri);text-shadow:0 0 12px rgba(0,212,255,.6)}
+.dot{width:8px;height:8px;border-radius:50%;background:#ff5a5f;box-shadow:0 0 8px #ff5a5f}.dot.ok{background:#3ddc97;box-shadow:0 0 10px #3ddc97}
+#top .sp{flex:1}#menuBtn{width:38px;height:38px;border-radius:12px;background:var(--glass);border:1px solid var(--line);font-size:18px}
+#stage{position:relative;height:40vh;min-height:250px;flex:none}
+#gl{position:absolute;inset:0;width:100%;height:100%}
+#state{position:absolute;left:0;right:0;bottom:6px;text-align:center;font:600 11px ui-monospace,Menlo,monospace;letter-spacing:.35em;color:var(--state);text-shadow:0 0 10px var(--state)}
+#glance{display:flex;gap:8px;overflow-x:auto;padding:4px 16px 8px;scrollbar-width:none;flex:none}#glance::-webkit-scrollbar{display:none}
+.chipg{flex:none;padding:7px 12px;border-radius:12px;background:var(--glass);border:1px solid var(--line);font-size:12.5px;white-space:nowrap}
+.chipg b{color:var(--pri);font-weight:600;margin-right:6px}
+#feed{flex:1;overflow-y:auto;padding:4px 14px 10px;display:flex;flex-direction:column;gap:9px;-webkit-overflow-scrolling:touch;
+  mask-image:linear-gradient(to bottom,transparent,#000 18px,#000 calc(100% - 8px),transparent)}
+.msg{max-width:86%;padding:10px 13px;border-radius:16px;line-height:1.4;font-size:15px;animation:in .35s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes in{from{opacity:0;transform:translateY(10px) scale(.97)}}
+.me{align-self:flex-end;background:linear-gradient(160deg,rgba(0,212,255,.32),rgba(0,130,180,.22));border:1px solid rgba(0,212,255,.45);border-bottom-right-radius:5px}
+.ai{align-self:flex-start;background:var(--glass);border:1px solid var(--line);border-bottom-left-radius:5px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.sys{align-self:center;color:var(--dim);font-size:12px;letter-spacing:.04em}
+.card{align-self:stretch;padding:12px 14px;border-radius:18px;background:linear-gradient(160deg,rgba(8,36,52,.9),rgba(2,12,18,.92));border:1px solid var(--pri);
+  box-shadow:0 0 24px rgba(0,212,255,.18);display:flex;flex-direction:column;gap:10px;animation:in .45s cubic-bezier(.2,.9,.3,1.3)}
+.card .k{font:600 10.5px ui-monospace,Menlo,monospace;letter-spacing:.25em;color:var(--pri)}
+.card .t{white-space:pre-wrap;line-height:1.4}
+.card a,.card button.go{display:block;text-align:center;padding:13px;border-radius:14px;background:linear-gradient(180deg,rgba(0,212,255,.42),rgba(0,212,255,.16));
+  border:1px solid var(--pri);color:#fff;text-decoration:none;font-weight:600}
+#dock{flex:none;padding:8px 12px calc(var(--safe-b) + 10px);background:linear-gradient(to top,rgba(1,6,11,.98) 60%,rgba(1,6,11,0));display:flex;flex-direction:column;gap:9px}
+#quick{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none}#quick::-webkit-scrollbar{display:none}
+#quick button{flex:none;padding:8px 13px;border-radius:999px;background:var(--glass);border:1px solid var(--line);font-size:13px;white-space:nowrap}
+#bar{display:flex;align-items:center;gap:10px}
+#txt{flex:1;min-width:0;padding:13px 16px;border-radius:22px;border:1px solid var(--line);background:rgba(0,0,0,.45);color:var(--txt);font-size:16px;outline:none}
+#txt:focus{border-color:var(--pri)}
+#send{width:46px;height:46px;border-radius:50%;background:var(--glass);border:1px solid var(--line);font-size:18px}
+#mic{width:64px;height:64px;border-radius:50%;flex:none;position:relative;background:radial-gradient(circle at 50% 35%,rgba(0,212,255,.55),rgba(0,90,130,.35) 60%,rgba(0,20,30,.9));
+  border:1px solid var(--pri);box-shadow:0 0 22px rgba(0,212,255,.35);font-size:24px}
+#mic.live{background:radial-gradient(circle at 50% 35%,#ff8a8a,#c0283a 65%,#3a0610);border-color:#ff6b78;box-shadow:0 0 30px rgba(255,90,110,.6)}
+#mic::after{content:"";position:absolute;inset:-7px;border-radius:50%;border:2px solid var(--pri);opacity:0;transform:scale(.9)}
+#mic.live::after{border-color:#ff6b78;animation:ring 1.4s ease-out infinite}@keyframes ring{0%{opacity:.8;transform:scale(.92)}100%{opacity:0;transform:scale(1.35)}}
+/* sheet */
+#shade{position:fixed;inset:0;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .25s;z-index:8}
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:9;transform:translateY(105%);transition:transform .35s cubic-bezier(.2,.9,.3,1);
+  background:linear-gradient(180deg,#071c29,#020a10);border-top:1px solid var(--pri);border-radius:24px 24px 0 0;padding:14px 18px calc(var(--safe-b) + 18px);max-height:78vh;overflow-y:auto}
+body.sheet #shade{opacity:1;pointer-events:auto}body.sheet #sheet{transform:none}
+#sheet h3{font:600 11px ui-monospace,Menlo,monospace;letter-spacing:.3em;color:var(--pri);margin:16px 0 8px}
+.row{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;background:var(--glass);border:1px solid var(--line);margin-bottom:8px}
+.row .grow{flex:1}.row small{color:var(--dim);display:block;font-size:12px}
+.pill{padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.04);font-size:13px}
+.pill.red{border-color:#ff6b78;color:#ffb3bb}
+#toast{position:fixed;left:50%;top:calc(var(--safe-t) + 54px);transform:translate(-50%,-20px);opacity:0;transition:all .3s;z-index:10;padding:10px 16px;border-radius:14px;
+  background:var(--glass);border:1px solid var(--pri);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);font-size:13.5px;max-width:90vw}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+</style></head><body>
+
+<section id="pair" class="screen">
+  <h1>__ASSISTANT_NAME__</h1>
+  <div id="pairBody"></div>
+</section>
+
+<section id="app" class="screen">
+  <div id="top"><span class="dot" id="link"></span><span class="name">__ASSISTANT_NAME__</span><span class="sp"></span>
+    <span id="macState" style="font-size:12px;color:var(--dim)"></span><button id="menuBtn" aria-label="Menu">⋯</button></div>
+  <div id="stage"><canvas id="gl"></canvas><div id="state">CONNECTING</div></div>
+  <div id="glance"></div>
+  <div id="feed"></div>
+  <div id="dock">
+    <div id="quick"></div>
+    <div id="bar"><input id="txt" placeholder="Ask __ASSISTANT_NAME__…" enterkeyhint="send" autocomplete="off"><button id="send" aria-label="Send">➤</button><button id="mic" aria-label="Talk">🎙</button></div>
+  </div>
+</section>
+<div id="shade"></div><div id="sheet"></div><div id="toast"></div>
+
+<script src="/orb3d/three.min.js"></script><script src="/orb3d/fx.js"></script><script src="/orb3d/reactor.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const S = {token: "", ws: null, live: false, speaking: false, level: 0, mode: "idle", spk: null, mic: null};
+const store = {get: k => { try { return localStorage.getItem(k) || ""; } catch (_) { return ""; } },
+               set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (_) {} }};
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function toast(t) { const n = $("toast"); n.textContent = t; n.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => n.classList.remove("on"), 2600); }
+function show(id) { for (const s of document.querySelectorAll(".screen")) s.classList.toggle("on", s.id === id); }
+const api = (url, opt = {}) => fetch(url, Object.assign({}, opt, {headers: Object.assign({"Content-Type": "application/json"},
+  opt.headers || {}, S.token ? {Authorization: "Bearer " + S.token} : {})}));
+
+// ── pairing: a one-time code from the Mac, then a yes AT the Mac ──────────
+function pairScreen(msg) {
+  show("pair");
+  $("pairBody").innerHTML = `<p>${msg || "On your Mac, open the hub's <b>Remote</b> panel and type the 6-character code — or scan its QR code."}</p>
+    <input id="code" maxlength="6" autocapitalize="characters" autocomplete="one-time-code" inputmode="text" placeholder="••••••">
+    <button class="cta" id="go">PAIR</button>
+    <p style="font-size:12px">Only a phone approved on your Mac — on screen or with Touch ID — can connect.</p>`;
+  const go = async () => {
+    const key = $("code").value.trim().toUpperCase(); if (key.length < 6) return;
+    const r = await api("/api/pair", {method: "POST", body: JSON.stringify({key})}); const j = await r.json().catch(() => ({}));
+    if (j.pending) waitApproval(j.pending); else pairScreen(esc(j.error || "That code didn't work."));
+  };
+  $("go").onclick = go; $("code").onkeydown = e => e.key === "Enter" && go();
+}
+function waitApproval(pid) {
+  show("pair");
+  $("pairBody").innerHTML = `<div class="spin" style="margin:0 auto"></div><p><b>Confirm on your Mac.</b><br>Approve the pairing on screen or with Touch ID.</p>`;
+  const t0 = Date.now();
+  const poll = async () => {
+    const r = await fetch("/api/pair-status?id=" + encodeURIComponent(pid)).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (j.state === "approved" && j.token) {
+      store.set("jarvis_device_token", j.device_token);
+      try { sessionStorage.setItem("jarvis_token", j.token); sessionStorage.setItem("jarvis_key", j.key); } catch (_) {}
+      history.replaceState(null, "", "/"); S.token = j.token; startApp(); return;
+    }
+    if (j.state === "denied" || j.state === "expired" || j.state === "unknown" || Date.now() - t0 > 185000)
+      return pairScreen("That pairing wasn't approved. Get a new code on the Mac and try again.");
+    setTimeout(poll, 1500);
+  };
+  poll();
+}
+async function deviceLogin() {
+  const dt = store.get("jarvis_device_token"); if (!dt) return false;
+  const r = await api("/api/device-login", {method: "POST", body: JSON.stringify({device_token: dt})}).catch(() => null);
+  if (!r) return "offline";
+  if (r.status === 401) { store.set("jarvis_device_token", ""); return false; }
+  const j = await r.json().catch(() => ({})); if (!j.token) return false;
+  S.token = j.token; try { sessionStorage.setItem("jarvis_token", j.token); sessionStorage.setItem("jarvis_key", j.key); } catch (_) {}
+  return true;
+}
+
+// ── the reactor, phone-sized: capped pixels, 30 fps, asleep in the background ──
+let R, renderer, scene, cam, rig, bloom, color, target, accent;
+const PAL = {speaking: 0xff6b00, thinking: 0x7c4dff, processing: 0xffcc00, sleeping: 0x1f3f57};
+function initReactor() {
+  if (!window.THREE || !window.buildReactor) return;
+  const cv = $("gl");
+  try { renderer = new THREE.WebGLRenderer({canvas: cv, alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: "high-performance"}); }
+  catch (_) { return; }
+  renderer.setClearColor(0, 0); renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+  scene = new THREE.Scene(); scene.environment = FX.studioEnv(THREE, renderer);
+  cam = new THREE.PerspectiveCamera(28, 1, .1, 50); cam.position.set(0, 0, 12.4);
+  rig = new THREE.Group(); scene.add(rig);
+  scene.add(new THREE.HemisphereLight(0x9fb4c8, 0x0a0d12, .35));
+  const key = new THREE.DirectionalLight(0xfff4e6, 1.3); key.position.set(3.5, 4.5, 4); scene.add(key);
+  accent = FX.lin(THREE, 0x00d4ff); color = accent.clone(); target = accent.clone();
+  R = buildReactor(THREE, rig, {color, hudSize: 5.6, hudParent: scene});
+  bloom = FX.Bloom(THREE, renderer, {alpha: true, strength: .85, threshold: .9, levels: 4, streak: .5, rays: .8});
+  const size = () => { const w = cv.clientWidth || 1, h = cv.clientHeight || 1; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); bloom.setSize(); };
+  addEventListener("resize", size); size(); R.boot(); requestAnimationFrame(frame);
+}
+let last = performance.now(), lastDraw = 0, lev = 0, energy = .45, waveT = 9;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (document.hidden || now - lastDraw < 31) return;
+  lastDraw = now; const dt = Math.min(.05, (now - last) / 1000); last = now; const t = now / 1000;
+  color.lerp(target, 1 - Math.pow(.001, dt));
+  lev += (S.level - lev) * (1 - Math.pow(.0005, dt)); S.level *= Math.pow(.02, dt);
+  const eT = S.mode === "speaking" || S.live ? 1 : (S.mode === "thinking" ? .75 : .45); energy += (eT - energy) * (1 - Math.pow(.01, dt));
+  if (waveT < 1) waveT += dt * 1.4;
+  R.update(t, dt, {color, energy, level: lev, amp: .3 * energy + .9 * lev, waveT});
+  rig.rotation.x = .4 + .1 * Math.sin(t * .45); rig.rotation.y = .5 * Math.sin(t * .27);
+  bloom.render(scene, cam);
+}
+function setMode(m) {
+  m = (m || "idle").toLowerCase(); if (m === "active") m = "listening";
+  if (m !== S.mode && (m === "listening" || m === "speaking")) waveT = 0;
+  S.mode = m; S.speaking = m === "speaking";
+  const label = {speaking: "SPEAKING", thinking: "THINKING", processing: "WORKING", listening: "LISTENING", sleeping: "STANDBY"}[m] || "READY";
+  $("state").textContent = S.live ? (S.speaking ? "SPEAKING" : "LISTENING TO YOU") : label;
+  const hex = PAL[m] || null; if (window.THREE && target) target.copy(hex ? FX.lin(THREE, hex) : accent);
+  document.documentElement.style.setProperty("--state", hex ? "#" + hex.toString(16).padStart(6, "0") : "#00d4ff");
+}
+
+// ── the conversation ──────────────────────────────────────────────────────
+function add(kind, html) { const f = $("feed"), d = document.createElement("div"); d.className = kind; d.innerHTML = html;
+  f.appendChild(d); while (f.children.length > 80) f.firstChild.remove(); f.scrollTop = f.scrollHeight; return d; }
+function actionCard(m) {
+  if (m.ts && Date.now() / 1000 - m.ts > 300) return;          // an old card replayed from history: not a fresh ask
+  const k = {maps: "MAPS", call: "CALL", text: "MESSAGE", shortcut: "SHORTCUT", link: "LINK", note: "NOTE"}[m.kind] || "ACTION";
+  const body = m.kind === "note" ? `<div class="t">${esc(m.text)}</div><button class="go" data-copy>Copy</button>`
+    : `${m.kind === "text" && m.text ? `<div class="t">“${esc(m.text)}”</div>` : ""}<a href="${esc(m.url)}">${esc(m.label)}</a>`;
+  const c = add("card", `<div class="k">◆ ${k}${m.kind === "note" ? " · " + esc(m.label) : ""}</div>${body}`);
+  const cp = c.querySelector("[data-copy]"); if (cp) cp.onclick = () => navigator.clipboard?.writeText(m.text).then(() => toast("Copied"));
+  chime(660, .08);
+}
+function onMsg(m) {
+  if (m.type === "log") {
+    if (m.speaker === "user") add("msg me", esc(m.text)); else add("msg ai", esc(m.text));
+  } else if (m.type === "status") setMode(m.state);
+  else if (m.type === "sys") add("sys", esc(m.text));
+  else if (m.type === "phone_action") actionCard(m);
+  else if (m.type === "notify") { if (!m.ts || Date.now() / 1000 - m.ts < 120) { chime(880, .25); chime(1175, .25, .28); toast(`⏱ ${m.title || "Timer"} — done`); glance(); } }
+  else if (m.type === "guardian") glance();
+}
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(S.token)}`); S.ws = ws;
+  ws.onopen = () => { $("link").classList.add("ok"); setMode("listening"); };
+  ws.onmessage = e => { try { onMsg(JSON.parse(e.data)); } catch (_) {} };
+  ws.onclose = async e => {
+    $("link").classList.remove("ok"); setMode("sleeping");
+    if (e.code === 4001) { const ok = await deviceLogin(); if (ok === false) return pairScreen("This phone needs pairing again."); }
+    setTimeout(connect, 1500);
+  };
+}
+function send(text) {
+  text = (text || "").trim(); if (!text) return;
+  if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify({type: "command", text}));
+  else api("/api/command", {method: "POST", body: JSON.stringify({text})});
+  setMode("thinking");
+}
+
+// ── glance: timers, alarms, the Mac ───────────────────────────────────────
+const fmt = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}`; };
+let G = {items: [], at: 0};
+async function glance() {
+  const r = await api("/api/glance").catch(() => null); if (!r || !r.ok) return;
+  const j = await r.json(); G = {items: j.items || [], at: Date.now()};
+  $("macState").textContent = j.locked == null ? "" : (j.locked ? "🔒 Mac locked" : "Mac ready"); drawGlance();
+}
+function drawGlance() {
+  const el = $("glance"), gone = (Date.now() - G.at) / 1000;
+  el.innerHTML = G.items.map(i => {
+    if (i.kind === "timer" || i.kind === "focus") { const left = i.paused ? i.remaining : i.remaining - gone;
+      return `<div class="chipg"><b>${i.kind === "focus" ? "◎ " + (i.phase || "focus").replace("_", " ") : "⏱ " + esc(i.label)}</b>${fmt(left)}</div>`; }
+    const d = new Date(i.due * 1000); return `<div class="chipg"><b>${i.kind === "alarm" ? "⏰" : "▶"} ${esc(i.label)}</b>${d.toLocaleTimeString([], {weekday: "short", hour: "2-digit", minute: "2-digit"})}</div>`;
+  }).join("");
+  el.style.display = G.items.length ? "flex" : "none";
+}
+
+// ── voice: the phone's mic in (16 kHz), JARVIS's voice out (24 kHz) ───────
+let actx;
+function ctx() { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === "suspended") actx.resume(); return actx; }
+function chime(f, d, at = 0) { try { const c = ctx(), o = c.createOscillator(), g = c.createGain(); o.frequency.value = f; o.type = "sine";
+  g.gain.setValueAtTime(0, c.currentTime + at); g.gain.linearRampToValueAtTime(.18, c.currentTime + at + .02); g.gain.exponentialRampToValueAtTime(.001, c.currentTime + at + d);
+  o.connect(g).connect(c.destination); o.start(c.currentTime + at); o.stop(c.currentTime + at + d + .05); } catch (_) {} }
+function startSpeaker() {
+  if (S.spk) return; const c = ctx(); const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws/phone-speaker?token=${encodeURIComponent(S.token)}`); ws.binaryType = "arraybuffer";
+  const sp = {ws, at: 0, keep: setInterval(() => ws.readyState === 1 && ws.send("k"), 15000)}; S.spk = sp;
+  ws.onmessage = e => { const pcm = new Int16Array(e.data); if (!pcm.length) return; const f = new Float32Array(pcm.length); let sum = 0;
+    for (let i = 0; i < pcm.length; i++) { f[i] = pcm[i] / 32768; sum += f[i] * f[i]; }
+    S.level = Math.max(S.level, Math.min(1, Math.sqrt(sum / f.length) * 4)); setMode("speaking");
+    const b = c.createBuffer(1, f.length, 24000); b.copyToChannel(f, 0); const src = c.createBufferSource(); src.buffer = b; src.connect(c.destination);
+    const now = c.currentTime; if (sp.at < now + .03) sp.at = now + .09;          // a small cushion against network jitter
+    src.start(sp.at); sp.at += b.duration; clearTimeout(sp.idle); sp.idle = setTimeout(() => setMode("listening"), (sp.at - now) * 1000 + 300); };
+  ws.onclose = () => { clearInterval(sp.keep); if (S.spk === sp) S.spk = null; };
+}
+async function startMic() {
+  if (!navigator.mediaDevices?.getUserMedia) return toast("The mic needs the secure (https) link.");
+  let stream; try { stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}}); }
+  catch (e) { return toast(e.name === "NotAllowedError" ? "Microphone permission denied." : "Microphone unavailable."); }
+  const c = ctx(); const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws/phone-audio?token=${encodeURIComponent(S.token)}`); ws.binaryType = "arraybuffer";
+  const src = c.createMediaStreamSource(stream), ratio = c.sampleRate / 16000;
+  // ~20 ms blocks: small chunks are what keep the voice path fast
+  const node = c.createScriptProcessor(1024, 1, 1); let carry = new Float32Array(0);
+  node.onaudioprocess = e => { if (ws.readyState !== 1) return; const inp = e.inputBuffer.getChannelData(0); let sum = 0;
+    const all = new Float32Array(carry.length + inp.length); all.set(carry); all.set(inp, carry.length);
+    const n = Math.floor(all.length / ratio), out = new Int16Array(n);
+    for (let i = 0; i < n; i++) { const v = all[Math.floor(i * ratio)]; sum += v * v; out[i] = Math.max(-32768, Math.min(32767, v * 32767)); }
+    carry = all.slice(Math.floor(n * ratio)); ws.send(out.buffer); if (!S.speaking) S.level = Math.max(S.level, Math.min(1, Math.sqrt(sum / Math.max(1, n)) * 5)); };
+  src.connect(node); node.connect(c.destination);
+  S.mic = {stream, ws, node, src}; S.live = true; $("mic").classList.add("live"); startSpeaker(); setMode(S.mode);
+}
+function stopMic() { const m = S.mic; if (!m) return; try { m.node.disconnect(); m.src.disconnect(); } catch (_) {}
+  m.stream.getTracks().forEach(t => t.stop()); try { m.ws.close(); } catch (_) {} S.mic = null; S.live = false; $("mic").classList.remove("live"); setMode(S.mode); }
+
+// ── menu sheet: the Mac, this phone, every paired phone ────────────────────
+async function openSheet() {
+  document.body.classList.add("sheet");
+  const sh = $("sheet");
+  sh.innerHTML = `<div style="width:40px;height:5px;border-radius:3px;background:rgba(255,255,255,.2);margin:0 auto 4px"></div>
+    <h3>YOUR MAC</h3>
+    <div class="row"><div class="grow">Lock the Mac<small>Guardian lock — only you can unlock it from here</small></div><button class="pill" data-a="lock">Lock</button></div>
+    <div class="row"><div class="grow">Unlock the Mac<small>Lets whoever is at it back in</small></div><button class="pill" data-a="unlock">Unlock</button></div>
+    <div class="row"><div class="grow">Hear ${esc(document.title)} on this phone<small>His voice plays here</small></div><button class="pill" data-a="spk">${S.spk ? "On" : "Off"}</button></div>
+    <h3>PAIRED PHONES</h3><div id="devs"><div class="row">Loading…</div></div>
+    <h3>THIS PHONE</h3>
+    <div class="row"><div class="grow">Add to Home Screen<small>Share ⬆︎ → Add to Home Screen, for a full-screen app</small></div></div>
+    <div class="row"><div class="grow">Unpair this phone<small>It will need a new code from the Mac</small></div><button class="pill red" data-a="forget">Unpair</button></div>
+    <div class="row"><div class="grow">Classic console<small>Files, uploads and the full log</small></div><a class="pill" href="/console" style="color:inherit;text-decoration:none">Open</a></div>`;
+  sh.querySelectorAll("[data-a]").forEach(b => b.onclick = () => sheetAction(b.dataset.a, b));
+  const r = await api("/api/devices").catch(() => null); const j = r && r.ok ? await r.json() : {devices: []};
+  $("devs").innerHTML = (j.devices || []).map(d => `<div class="row"><div class="grow">${esc(d.name)}<small>paired ${new Date(d.created * 1000).toLocaleDateString()} · last seen ${new Date(d.seen * 1000).toLocaleString()}</small></div><button class="pill red" data-rev="${esc(d.id)}">Revoke</button></div>`).join("") || `<div class="row">No paired phones.</div>`;
+  $("devs").querySelectorAll("[data-rev]").forEach(b => b.onclick = async () => { if (!confirm("Revoke this phone? It will need a new code.")) return;
+    await api("/api/devices/revoke", {method: "POST", body: JSON.stringify({id: b.dataset.rev})}); openSheet(); });
+}
+async function sheetAction(a, b) {
+  if (a === "lock" || a === "unlock") { if (!confirm(a === "lock" ? "Lock the Mac now?" : "Unlock the Mac?")) return;
+    const r = await api("/api/" + a, {method: "POST"}); const j = await r.json().catch(() => ({})); toast(j.result || j.error || "Done"); glance(); }
+  else if (a === "spk") { if (S.spk) { try { S.spk.ws.close(); } catch (_) {} S.spk = null; b.textContent = "Off"; } else { startSpeaker(); b.textContent = "On"; } }
+  else if (a === "forget") { if (!confirm("Unpair this phone?")) return; store.set("jarvis_device_token", ""); location.replace("/"); }
+}
+
+// ── start ─────────────────────────────────────────────────────────────────
+const QUICK = [["What's my day?", 1], ["Directions home", 1], ["Remind me to ", 0], ["Take a note: ", 0], ["What timers do I have?", 1],
+  ["Weather", 1], ["Start focus mode", 1], ["What did we do yesterday?", 1], ["Text ", 0], ["Lock my Mac", 1]];
+function startApp() {
+  show("app"); initReactor(); connect(); glance(); setInterval(glance, 30000); setInterval(drawGlance, 1000);
+  $("quick").innerHTML = QUICK.map(([q, now], i) => `<button data-i="${i}">${esc(q.trim())}</button>`).join("");
+  $("quick").onclick = e => { const b = e.target.closest("button"); if (!b) return; const [q, now] = QUICK[+b.dataset.i];
+    if (now) { add("msg me", esc(q)); send(q); } else { $("txt").value = q; $("txt").focus(); } };
+  const go = () => { const v = $("txt").value; if (!v.trim()) return; $("txt").value = ""; add("msg me", esc(v)); send(v); };
+  $("send").onclick = go; $("txt").onkeydown = e => e.key === "Enter" && go();
+  $("mic").onclick = () => S.live ? stopMic() : startMic();
+  $("menuBtn").onclick = openSheet; $("shade").onclick = () => document.body.classList.remove("sheet");
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) glance(); });
+}
+(async () => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("pair")) return waitApproval(q.get("pair"));
+  if (q.get("expired")) return pairScreen("That link expired. Get a fresh code from the Remote panel on your Mac.");
+  const ok = await deviceLogin();
+  if (ok === true) return startApp();
+  if (ok === "offline") { pairScreen("Can't reach your Mac. Is JARVIS running, and are you on the same Wi-Fi or Tailscale?"); return; }
+  pairScreen();
+})();
+</script></body></html>

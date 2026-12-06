@@ -1,0 +1,561 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>
+@font-face{font-family:Orbitron;src:url(fonts/Orbitron.ttf)}
+@font-face{font-family:Rajdhani;font-weight:600;src:url(fonts/Rajdhani-SemiBold.ttf)}
+@font-face{font-family:Rajdhani;font-weight:700;src:url(fonts/Rajdhani-Bold.ttf)}
+@font-face{font-family:JBM;src:url(fonts/JetBrainsMono.ttf)}
+:root{--pri:#00d4ff}
+html,body{margin:0;width:100%;height:100%;background:#01060b;overflow:hidden;color:var(--pri);font-family:Rajdhani,sans-serif;user-select:none}
+canvas{display:block;position:fixed;inset:0;width:100%!important;height:100%!important;cursor:grab}
+canvas:active{cursor:grabbing}
+.ui{position:fixed;pointer-events:none}
+.card{background:linear-gradient(180deg,rgba(4,20,30,.82),rgba(1,8,14,.82));border:1px solid color-mix(in srgb,var(--pri) 35%,transparent);border-radius:10px;backdrop-filter:blur(8px);box-shadow:0 0 18px color-mix(in srgb,var(--pri) 12%,transparent)}
+#title{left:18px;top:14px;font-family:Orbitron;font-weight:700;font-size:13px;letter-spacing:.35em;text-shadow:0 0 10px var(--pri)}
+#utc{left:18px;top:36px;font:10px JBM;opacity:.65;letter-spacing:.08em}
+#layers{left:18px;top:62px;display:flex;flex-wrap:wrap;max-width:46vw;gap:5px;pointer-events:auto}
+.chip{font-weight:700;font-size:9px;letter-spacing:.16em;padding:3px 9px;border-radius:999px;border:1px solid color-mix(in srgb,var(--pri) 40%,transparent);cursor:pointer;opacity:.45;transition:all .2s}
+.chip.on{opacity:1;background:color-mix(in srgb,var(--pri) 18%,transparent);box-shadow:0 0 10px color-mix(in srgb,var(--pri) 30%,transparent)}
+#side{right:14px;top:14px;width:210px;padding:8px 12px;pointer-events:auto;transition:opacity .3s}
+#side h4{margin:0;font-size:10px;letter-spacing:.25em;opacity:.6;cursor:pointer;display:flex;justify-content:space-between}
+#side .body{margin-top:6px}#side.min .body{display:none}#side:not(:hover){opacity:.82}
+.stat{display:flex;justify-content:space-between;font:10.5px JBM;line-height:1.7}
+.stat b{color:#dff8ff;font-weight:400}
+#list{margin-top:8px;border-top:1px solid color-mix(in srgb,var(--pri) 20%,transparent);padding-top:6px}
+.row{display:grid;grid-template-columns:62px 1fr 44px;gap:4px;font:10px JBM;line-height:1.9;padding:0 4px;border-radius:5px;cursor:pointer}
+.row:hover{background:color-mix(in srgb,var(--pri) 14%,transparent)}
+.row span:nth-child(2){opacity:.7}.row span:last-child{text-align:right;opacity:.8}
+#sel{left:50%;bottom:62px;transform:translateX(-50%);min-width:320px;padding:10px 16px;display:none}
+#sel .cs{font-family:Orbitron;font-weight:700;font-size:15px;letter-spacing:.12em;text-shadow:0 0 10px var(--pri)}
+#sel .leg{font-weight:700;font-size:13px;color:#dff8ff;margin:2px 0 6px}
+#sel .grid{display:grid;grid-template-columns:repeat(4,auto);gap:4px 16px;font:10px JBM}
+#sel .grid i{font-style:normal;opacity:.55;display:block;font-size:8.5px;letter-spacing:.14em}
+#clocks{left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:16px;font:9.5px JBM;padding:4px 14px;opacity:.75}
+#clocks div{text-align:center}#clocks i{display:block;font-style:normal;font-family:Rajdhani;font-weight:700;font-size:9px;letter-spacing:.2em;opacity:.55}
+#vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 50%,transparent 58%,rgba(1,6,11,.55) 100%),linear-gradient(90deg,rgba(1,6,11,.55),transparent 28%,transparent 76%,rgba(1,6,11,.4))}
+#status{left:18px;bottom:16px;font:9.5px JBM;opacity:.6}
+#radar{left:18px;bottom:52px;width:280px;height:300px;padding:8px;pointer-events:auto;transition:width .25s,height .25s}
+#radar.big{width:min(62vh,560px);height:calc(min(62vh,560px) + 20px)}
+#radar canvas{position:static!important;width:100%!important;height:calc(100% - 20px)!important;cursor:crosshair}
+#radar .hd{display:flex;justify-content:space-between;font:9.5px JBM;letter-spacing:.12em;opacity:.8;height:18px}
+#tip{padding:4px 8px;font:10px JBM;display:none;white-space:nowrap}
+</style><link rel="stylesheet" href="map/maplibre-gl.css"><link rel="stylesheet" href="map/map.css"></head><body>
+<div id="modeSw"><span data-m="3d" class="on">◍ GLOBE</span><span data-m="2d">▦ MAP</span></div><div id="map"></div>
+<script src="three.min.js"></script><script src="fx.js"></script><script src="globe/topojson-client.min.js"></script>
+<div id="vig"></div>
+<div class="ui" id="title">◍ GLOBAL OPS</div>
+<div class="ui" id="utc"></div>
+<div class="ui" id="layers"></div>
+<div class="ui card" id="side"><h4 id="sideHd"><span>AIRSPACE</span><span id="sideTog">–</span></h4><div class="body"><div id="stats"></div><div id="list"></div></div></div>
+<div class="ui card" id="sel"></div>
+<div class="ui card" id="clocks"></div>
+<div class="ui" id="status">linking…</div>
+<div class="ui card" id="tip"></div>
+<div class="ui card" id="radar"><div class="hd"><span>◎ RADAR</span><span id="radarInfo"></span></div><canvas id="radarCv"></canvas></div>
+<script>
+// A live Earth. Everything bulk is a shader or an instanced mesh: the
+// continents are one Points draw, the aircraft one InstancedMesh, the
+// trails one LineSegments. Planes are dead-reckoned between the 20 s data
+// polls, the ISS interpolated along its real track, so motion is smooth
+// without spending the rationed flight credits. Nothing renders hidden.
+const L = h => FX.lin(THREE, h), D2R = Math.PI/180;
+let accent = L('#00d4ff'), visible = true, running = false;
+const renderer = new THREE.WebGLRenderer({antialias:false, powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setClearColor(0x01060b, 1);
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(38, 1, 0.01, 200);
+const earth = new THREE.Group(); scene.add(earth);
+const bloom = FX.Bloom(THREE, renderer, {alpha:false, strength:0.7, threshold:0.95, levels:5, samples:2});
+
+function vec(lat, lon, r = 1) {
+  const phi = (90 - lat) * D2R, th = (lon + 180) * D2R;
+  return new THREE.Vector3(-r * Math.sin(phi) * Math.cos(th), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(th));
+}
+function toLatLon(v) { const n = v.clone().normalize(); const lat = 90 - Math.acos(n.y) / D2R;
+  let lon = Math.atan2(n.z, -n.x) / D2R - 180; if (lon < -180) lon += 360; return [lat, lon]; }
+
+// ── sun ─────────────────────────────────────────────────────────────────────
+function sunDir() {
+  const now = new Date(), start = Date.UTC(now.getUTCFullYear(), 0, 0);
+  const doy = (now - start) / 864e5, dec = -23.44 * Math.cos(2 * Math.PI / 365 * (doy + 10));
+  const h = now.getUTCHours() + now.getUTCMinutes() / 60 + now.getUTCSeconds() / 3600;
+  return vec(dec, -15 * (h - 12), 1).normalize();
+}
+
+// ── earth: day/night, city lights, terminator glow, fresnel rim ─────────────
+const tl = new THREE.TextureLoader();
+const tex = f => { const t = tl.load('globe/' + f); t.anisotropy = 8; return t; };
+const earthMat = new THREE.ShaderMaterial({
+  uniforms: {dayTex:{value:tex('earth-blue-marble.jpg')}, nightTex:{value:tex('earth-night.jpg')}, waterTex:{value:tex('earth-water.png')},
+    sun:{value:sunDir()}, uColor:{value:accent.clone()}, uTime:{value:0}, uClouds:{value:1}},
+  vertexShader:`varying vec2 vUv; varying vec3 vN, vW, vP; void main(){ vUv = uv; vP = position; vN = normalize(mat3(modelMatrix)*normal);
+    vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+  // Detail without new textures: relief is shaded from the day map's own
+  // luminance slope (land only), the oceans get a sun glint, and the clouds
+  // are 4 octaves of value noise drifting on the sphere -- with their own
+  // shadow offset toward the sun. One pass, no extra geometry.
+  fragmentShader:`uniform sampler2D dayTex, nightTex, waterTex; uniform vec3 sun, uColor; uniform float uTime, uClouds;
+    varying vec2 vUv; varying vec3 vN, vW, vP;
+    float h3(vec3 p){ p = fract(p*.3183099 + .1); p *= 17.; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+    float vn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f*f*(3.-2.*f);
+      return mix(mix(mix(h3(i), h3(i+vec3(1,0,0)), f.x), mix(h3(i+vec3(0,1,0)), h3(i+vec3(1,1,0)), f.x), f.y),
+                 mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x), mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y), f.z); }
+    float fbm(vec3 p){ float a = .5, s = 0.; for (int i = 0; i < 4; i++){ s += a*vn(p); p = p*2.03 + 1.7; a *= .5; } return s; }
+    float lum(vec2 uv){ return dot(texture2D(dayTex, uv).rgb, vec3(.3,.59,.11)); }
+    float cloud(vec3 n){ vec3 q = n*6.2 + vec3(uTime*.008, 0., uTime*.005);
+      q += .45*sin(q.yzx*1.3 + uTime*.01);                                       // a cheap swirl
+      float lat = abs(n.y); float band = .5 - .06*smoothstep(.35, .7, lat) + .07*smoothstep(.12, .3, lat)*(1. - smoothstep(.3, .45, lat));
+      float f = fbm(q); return smoothstep(band, band + .2, f) * (.55 + .45*smoothstep(band + .05, band + .3, f)) * uClouds; }
+    void main(){
+      vec3 n0 = normalize(vP), nw = normalize(vN);              // the earth group never rotates: object = world axes
+      vec3 east = normalize(cross(vec3(0.,1.,0.), nw) + 1e-5), north = cross(nw, east);
+      float water = texture2D(waterTex, vUv).r;
+      vec2 e = vec2(1./2048., 1./1024.);
+      float gx = lum(vUv + vec2(e.x, 0.)) - lum(vUv - vec2(e.x, 0.)), gy = lum(vUv + vec2(0., e.y)) - lum(vUv - vec2(0., e.y));
+      vec3 N = normalize(nw - (east*gx + north*gy) * 2.2 * (1. - water)), V = normalize(cameraPosition - vW);
+      float d = dot(normalize(vN), sun), day = smoothstep(-.12, .18, d);
+      float lit = mix(1., clamp(dot(N, sun) / max(d, .08), .55, 1.35), day);      // relief only where the sun is
+      vec3 dayc = pow(texture2D(dayTex, vUv).rgb, vec3(2.2)) * .5 * lit;
+      vec3 night = pow(texture2D(nightTex, vUv).rgb, vec3(2.2)) * vec3(1., .78, .5) * 3.2;
+      float cl = cloud(n0), shadow = cloud(normalize(n0 - sun*.012));
+      dayc *= 1. - shadow*.45;
+      vec3 c = mix(night*(1. - cl*.7) + uColor*.008, dayc, day);
+      c = mix(c, c*vec3(.45,.7,1.) + uColor*.012*(1.-day), water*.7);
+      vec3 H = normalize(sun + V);
+      float nh = max(dot(normalize(vN), H), 0.);
+      c += vec3(1., .9, .75) * (pow(nh, 600.) * .45 + pow(nh, 60.) * .05) * water * day * (1. - cl);   // ocean glint
+      c = mix(c, vec3(.82, .88, .95) * (.06 + .5*max(d, 0.)), cl * day * .8);     // cloud tops
+      c += uColor * exp(-d*d*700.) * .12;                                         // the terminator
+      c += uColor * pow(1. - max(dot(normalize(vN), V), 0.), 3.) * .5;
+      gl_FragColor = vec4(c, 1.);
+    }`});
+const earthMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 96), earthMat); earth.add(earthMesh);
+
+// atmosphere halo
+const atmo = new THREE.Mesh(new THREE.SphereGeometry(1.06, 64, 48), new THREE.ShaderMaterial(FX.additive(THREE, {
+  uniforms:{uColor:{value:accent.clone()}}, side:THREE.BackSide,
+  vertexShader:`varying vec3 vN; void main(){ vN = normalize(normalMatrix*normal); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+  fragmentShader:`uniform vec3 uColor; varying vec3 vN; void main(){ float i = pow(max(.0, .62 - dot(vN, vec3(0,0,1.))), 4.);
+    gl_FragColor = vec4(uColor*i*1.1, 0.); }`})));
+scene.add(atmo);
+
+// land as glowing dots (sampled from the water mask), brighter on the night side
+const dotMat = new THREE.ShaderMaterial(FX.additive(THREE, {
+  uniforms:{uColor:{value:accent.clone()}, sun:{value:sunDir()}, uPix:{value:1}},
+  vertexShader:`uniform vec3 sun; uniform float uPix; varying float vB; void main(){
+    vec3 n = normalize(mat3(modelMatrix)*position); vB = .1 + .95*(1. - smoothstep(-.1, .25, dot(n, sun)));
+    vec4 mv = modelViewMatrix*vec4(position,1.); gl_PointSize = clamp(1.7*uPix*(2.4 / -mv.z), 1., 3.2*uPix); gl_Position = projectionMatrix*mv; }`,
+  fragmentShader:`uniform vec3 uColor; varying float vB; void main(){ float d = length(gl_PointCoord - .5); if (d > .5) discard;
+    gl_FragColor = vec4(uColor * vB * smoothstep(.5, .1, d) * .9, 0.); }`}));
+(function buildDots(){
+  const img = new Image(); img.src = 'globe/earth-water.png';
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = 800; c.height = 400; const g = c.getContext('2d');
+    g.drawImage(img, 0, 0, 800, 400); const px = g.getImageData(0, 0, 800, 400).data;
+    const N = 26000, pos = [];
+    for (let i = 0; i < N; i++) {                        // fibonacci sphere: even spacing
+      const y = 1 - (i + .5) / N * 2, r = Math.sqrt(1 - y*y), th = i * 2.399963;
+      const lat = Math.asin(y) / D2R, lon = ((Math.atan2(Math.sin(th)*r, Math.cos(th)*r) / D2R) + 540) % 360 - 180;
+      const u = Math.floor((lon + 180) / 360 * 799), v = Math.floor((90 - lat) / 180 * 399);
+      if (px[(v * 800 + u) * 4] < 128) { const p = vec(lat, lon, 1.003); pos.push(p.x, p.y, p.z); }
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    earth.add(new THREE.Points(geo, dotMat));
+  };
+})();
+
+// borders + graticule
+const lineMat = (op) => new THREE.LineBasicMaterial(FX.additive(THREE, {color: accent.clone(), opacity: op}));
+const borderMat = lineMat(.2), gratMat = lineMat(.05);
+const borders = new THREE.Group(); earth.add(borders);
+fetch('globe/countries-110m.json').then(r => r.json()).then(world => {
+  const mesh = topojson.mesh(world, world.objects.countries, (a, b) => a !== b);
+  const pts = [];
+  for (const line of mesh.coordinates) for (let i = 1; i < line.length; i++) {
+    const a = vec(line[i-1][1], line[i-1][0], 1.0025), b = vec(line[i][1], line[i][0], 1.0025);
+    pts.push(a.x, a.y, a.z, b.x, b.y, b.z); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  borders.add(new THREE.LineSegments(g, borderMat));
+}).catch(() => {});
+{ const pts = [];
+  for (let lat = -60; lat <= 60; lat += 30) for (let lon = -180; lon < 180; lon += 3) {
+    const a = vec(lat, lon, 1.002), b = vec(lat, lon + 3, 1.002); pts.push(a.x, a.y, a.z, b.x, b.y, b.z); }
+  for (let lon = -180; lon < 180; lon += 30) for (let lat = -87; lat < 87; lat += 3) {
+    const a = vec(lat, lon, 1.002), b = vec(lat + 3, lon, 1.002); pts.push(a.x, a.y, a.z, b.x, b.y, b.z); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  var grat = new THREE.LineSegments(g, gratMat); earth.add(grat); }
+
+// stars
+{ const n = 2500, p = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { const v = new THREE.Vector3().randomDirection ? new THREE.Vector3().randomDirection() :
+    new THREE.Vector3(Math.random()-.5, Math.random()-.5, Math.random()-.5).normalize(); v.multiplyScalar(60 + Math.random()*30); p.set([v.x, v.y, v.z], i*3); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({color: 0x9fc4ff, size: 1.2, sizeAttenuation: false, transparent: true, opacity: .55}))); }
+
+// ── home marker: beam + ripples ─────────────────────────────────────────────
+const homeG = new THREE.Group(); earth.add(homeG);
+const homeDot = new THREE.Mesh(new THREE.SphereGeometry(.006, 12, 8), new THREE.MeshBasicMaterial({color: new THREE.Color(3, 3, 3)})); homeG.add(homeDot);
+const beam = new THREE.Mesh(new THREE.CylinderGeometry(.0015, .0015, .12, 6), new THREE.MeshBasicMaterial(FX.additive(THREE, {color: accent.clone().multiplyScalar(2.5), opacity: .8})));
+beam.position.y = .06; homeG.add(beam);
+const homeRings = [0, 1, 2].map(i => { const m = new THREE.Mesh(new THREE.RingGeometry(.96, 1, 64), new THREE.MeshBasicMaterial(FX.additive(THREE, {color: accent.clone().multiplyScalar(2), opacity: 0, side: THREE.DoubleSide})));
+  m.rotation.x = -Math.PI/2; homeG.add(m); return {m, t: i/3}; });
+let home = null;
+function placeOnSurface(obj, lat, lon, r = 1) { const p = vec(lat, lon, r); obj.position.copy(p);
+  obj.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p.clone().normalize()); }
+
+// ── aircraft ────────────────────────────────────────────────────────────────
+const MAXF = 900;
+const planeShape = new THREE.Shape(); planeShape.moveTo(0, 1); planeShape.lineTo(.18, .2); planeShape.lineTo(.9, -.1); planeShape.lineTo(.9, -.28);
+planeShape.lineTo(.16, -.12); planeShape.lineTo(.1, -.62); planeShape.lineTo(.35, -.82); planeShape.lineTo(.35, -.95); planeShape.lineTo(0, -.85);
+planeShape.lineTo(-.35, -.95); planeShape.lineTo(-.35, -.82); planeShape.lineTo(-.1, -.62); planeShape.lineTo(-.16, -.12); planeShape.lineTo(-.9, -.28);
+planeShape.lineTo(-.9, -.1); planeShape.lineTo(-.18, .2); planeShape.closePath();
+const planeGeo = new THREE.ShapeGeometry(planeShape); planeGeo.rotateX(-Math.PI/2); planeGeo.scale(.011, .011, .011);   // nose along -z, lying flat on y
+const planes = new THREE.InstancedMesh(planeGeo, new THREE.MeshBasicMaterial({side: THREE.DoubleSide}), MAXF); planes.frustumCulled = false;
+planes.instanceMatrix.setUsage(THREE.DynamicDrawUsage); planes.count = 0; earth.add(planes);
+planes.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAXF * 3), 3);
+const trailGeo = new THREE.BufferGeometry(), TRAIL = 14;
+const trailPos = new Float32Array(MAXF * TRAIL * 6), trailCol = new Float32Array(MAXF * TRAIL * 6);
+trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3)); trailGeo.setAttribute('color', new THREE.BufferAttribute(trailCol, 3));
+const trails = new THREE.LineSegments(trailGeo, new THREE.LineBasicMaterial(FX.additive(THREE, {vertexColors: true, opacity: 1}))); trails.frustumCulled = false; earth.add(trails);
+let flights = [], flightT = 0, byIcao = new Map(), selected = '', trackWanted = '';
+function altColor(alt, ground) {                       // low cyan -> mid green -> high amber -> very high magenta
+  if (ground) return new THREE.Color(.35, .45, .55);
+  const t = Math.min(1, Math.max(0, alt / 12500)), c = new THREE.Color();
+  c.setHSL(.52 - .6 * t < 0 ? .92 + (.52 - .6*t) : .52 - .6 * t, 1, .55); return c.convertSRGBToLinear().multiplyScalar(1.15);
+}
+function deadReckon(f, dt) {                           // move along heading for dt seconds
+  const d = (f.speed * dt) / 6371000, h = f.heading * D2R, la = f.lat * D2R, lo = f.lon * D2R;
+  const lat2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(h));
+  const lon2 = lo + Math.atan2(Math.sin(h) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(lat2));
+  return [lat2 / D2R, ((lon2 / D2R) + 540) % 360 - 180];
+}
+const _m = new THREE.Matrix4(), _up = new THREE.Vector3(), _e = new THREE.Vector3(), _n = new THREE.Vector3(), _dir = new THREE.Vector3(), _r = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+function flightPos(f, now) {
+  const [lat, lon] = f.ground ? [f.lat, f.lon] : deadReckon(f, Math.min(90, now - f.seen));
+  return {lat, lon, p: vec(lat, lon, 1.004 + Math.min(f.alt, 13000) / 13000 * .03)};
+}
+function updatePlanes(now) {
+  let k = 0;
+  for (const f of flights) {
+    if (k >= MAXF) break;
+    const {lat, lon, p} = flightPos(f, now); f.now = [lat, lon]; f.p = p;
+    _up.copy(p).normalize(); _e.crossVectors(Y, _up).normalize(); _n.crossVectors(_up, _e);
+    const h = f.heading * D2R; _dir.copy(_n).multiplyScalar(Math.cos(h)).addScaledVector(_e, Math.sin(h)).normalize();
+    _r.crossVectors(_dir, _up);                         // right wing
+    const s = f.icao === selected ? 2.2 : 1;
+    _m.makeBasis(_r.multiplyScalar(s), _up.clone().multiplyScalar(s), _dir.clone().multiplyScalar(-s)); _m.setPosition(p);
+    planes.setMatrixAt(k, _m);
+    const c = f.icao === selected ? new THREE.Color(4, 4, 4) : f.col; planes.instanceColor.setXYZ(k, c.r, c.g, c.b);
+    k++;
+  }
+  planes.count = k; planes.instanceMatrix.needsUpdate = true; planes.instanceColor.needsUpdate = true;
+}
+let trailClock = 0;
+function updateTrails(now) {
+  let o = 0;
+  for (const f of flights.slice(0, MAXF)) {
+    f.hist = f.hist || []; if (!f.ground && f.p) { f.hist.push(f.p.clone()); if (f.hist.length > TRAIL) f.hist.shift(); }
+    for (let i = 1; i < f.hist.length; i++) {
+      const a = f.hist[i-1], b = f.hist[i], w = i / f.hist.length * .8;
+      trailPos.set([a.x, a.y, a.z, b.x, b.y, b.z], o * 6);
+      trailCol.set([f.col.r*w*.35, f.col.g*w*.35, f.col.b*w*.35, f.col.r*w*.4, f.col.g*w*.4, f.col.b*w*.4], o * 6); o++;
+    }
+  }
+  trailGeo.setDrawRange(0, o * 2); trailGeo.attributes.position.needsUpdate = true; trailGeo.attributes.color.needsUpdate = true;
+}
+
+// route arc for the selected flight
+const arcMat = new THREE.ShaderMaterial(FX.additive(THREE, {uniforms:{uTime:{value:0}, uColor:{value:accent.clone()}},
+  vertexShader:`attribute float s; varying float vS; void main(){ vS = s; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+  fragmentShader:`uniform float uTime; uniform vec3 uColor; varying float vS; void main(){ float f = fract(vS*6. - uTime*.8);
+    gl_FragColor = vec4(uColor*(.5 + 2.5*pow(f, 8.)), 0.); }`}));
+let arc = null;
+function drawArc(o, d) {
+  if (arc) { earth.remove(arc); arc.geometry.dispose(); arc = null; }
+  if (!o || !d || o.lat == null || d.lat == null) return;
+  const A = vec(o.lat, o.lon).normalize(), B = vec(d.lat, d.lon).normalize(), ang = A.angleTo(B), n = 96, pts = [], ss = [];
+  for (let i = 0; i <= n; i++) { const t = i / n, q = new THREE.Vector3().copy(A).applyAxisAngle(new THREE.Vector3().crossVectors(A, B).normalize(), ang * t);
+    q.multiplyScalar(1.004 + Math.sin(Math.PI * t) * ang * .12); pts.push(q.x, q.y, q.z); ss.push(t); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); g.setAttribute('s', new THREE.Float32BufferAttribute(ss, 1));
+  arc = new THREE.Line(g, arcMat); earth.add(arc);
+}
+
+// ── earthquakes ─────────────────────────────────────────────────────────────
+const quakeG = new THREE.Group(); earth.add(quakeG);
+const quakeMat = new THREE.ShaderMaterial(FX.additive(THREE, {uniforms:{uTime:{value:0}}, side: THREE.DoubleSide,
+  vertexShader:`attribute vec3 aInfo; varying vec2 vUv; varying vec3 vInfo; void main(){ vUv = uv; vInfo = aInfo;
+    gl_Position = projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.); }`,
+  fragmentShader:`uniform float uTime; varying vec2 vUv; varying vec3 vInfo; void main(){
+    vec2 p = vUv*2. - 1.; float r = length(p); if (r > 1.) discard;
+    float mag = vInfo.x, ph = fract(uTime*.45 + vInfo.y);
+    float ring = exp(-pow((r - ph)*9., 2.)) * (1. - ph);
+    float core = exp(-r*r*40.);
+    vec3 col = mix(vec3(1.,.8,.2), vec3(1.,.15,.1), clamp((mag - 3.)/4., 0., 1.)) * 2.;
+    gl_FragColor = vec4(col*(ring + core*1.2)*(.4 + mag*.12), 0.); }`}));
+let quakeMesh = null;
+function setQuakeMesh(qs) {
+  if (quakeMesh) { quakeG.remove(quakeMesh); quakeMesh.geometry.dispose(); }
+  const n = qs.length; if (!n) return;
+  const geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI/2);
+  const info = new Float32Array(n * 3); geo.setAttribute('aInfo', new THREE.InstancedBufferAttribute(info, 3));
+  quakeMesh = new THREE.InstancedMesh(geo, quakeMat, n); const o = new THREE.Object3D();
+  qs.forEach((q, i) => { placeOnSurface(o, q.lat, q.lon, 1.003); o.scale.setScalar(.02 + Math.pow(Math.max(q.mag, 1), 1.6) * .006); o.updateMatrix();
+    quakeMesh.setMatrixAt(i, o.matrix); info.set([q.mag, Math.random(), 0], i * 3); });
+  quakeMesh.frustumCulled = false; quakeG.add(quakeMesh);
+}
+
+// ── ISS ─────────────────────────────────────────────────────────────────────
+const issG = new THREE.Group(); earth.add(issG);
+const issSprite = new THREE.Sprite(new THREE.SpriteMaterial({color: new THREE.Color(3, 3, 3), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+  map: (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const r = g.createRadialGradient(32,32,0,32,32,32);
+    r.addColorStop(0,'#fff'); r.addColorStop(.25,'rgba(255,255,255,.6)'); r.addColorStop(1,'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0,0,64,64); return new THREE.CanvasTexture(c); })()}));
+issSprite.scale.setScalar(.06); issG.add(issSprite);
+let issTrack = [], issLine = null, issNow = null;
+function issAt(t) {                                     // slerp along the track by time
+  if (issTrack.length < 2) return issNow ? vec(issNow.lat, issNow.lon, 1.07) : null;
+  for (let i = 1; i < issTrack.length; i++) { const a = issTrack[i-1], b = issTrack[i];
+    if (t <= b.t || i === issTrack.length - 1) { const f = Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t)));
+      const A = vec(a.lat, a.lon).normalize(), B = vec(b.lat, b.lon).normalize(), ang = A.angleTo(B);
+      if (ang < 1e-6) return A.multiplyScalar(1.07);
+      return A.applyAxisAngle(new THREE.Vector3().crossVectors(A, B).normalize(), ang * f).multiplyScalar(1.07); } }
+  return null;
+}
+
+// ── camera: drag to spin, wheel to zoom, idle drift, focus tweens ───────────
+let camLat = 22, camLon = 45, camDist = 3.6, vLat = 0, vLon = 0, tween = null, lastInput = 0, dragging = false, dragMoved = 0;
+const cvs = renderer.domElement;
+cvs.addEventListener('pointerdown', e => { dragging = true; dragMoved = 0; cvs.setPointerCapture(e.pointerId); lastInput = performance.now(); tween = null; wake(); });
+cvs.addEventListener('pointerup', e => { dragging = false; if (dragMoved < 4) pick(e.clientX, e.clientY, true); settleSoon(); });
+cvs.addEventListener('pointermove', e => {
+  if (dragging) { const k = .18 * camDist / 3; vLon = -e.movementX * k; vLat = e.movementY * k; camLon += vLon; camLat = Math.max(-80, Math.min(80, camLat + vLat));
+    dragMoved += Math.abs(e.movementX) + Math.abs(e.movementY); lastInput = performance.now(); wake(); }
+  else pick(e.clientX, e.clientY, false);
+});
+cvs.addEventListener('wheel', e => { camDist = Math.max(1.25, Math.min(6, camDist * Math.exp(e.deltaY * .0012))); lastInput = performance.now(); wake(); settleSoon(); }, {passive: true});
+function focusOn(lat, lon, dist = 1.9) { tween = {lat0: camLat, lon0: camLon, d0: camDist, lat, lon: camLon + (((lon - camLon) % 360) + 540) % 360 - 180, d: dist, t: 0}; lastInput = performance.now(); wake(); settleSoon(1600); }
+let settleTimer = 0, reqN = 0;
+function settleSoon(ms = 900) { clearTimeout(settleTimer); settleTimer = setTimeout(() => {
+  if (camDist < 3.6) document.title = `req:center:${camLat.toFixed(1)},${(((camLon + 540) % 360) - 180).toFixed(1)}:${++reqN}`; }, ms); }
+
+// ── picking ─────────────────────────────────────────────────────────────────
+const tip = document.getElementById('tip'), _v = new THREE.Vector3();
+function nearestFlight(x, y) {
+  let best = null, bd = 14;
+  const camDir = cam.position.clone().normalize();
+  for (const f of flights) { if (!f.p) continue; if (f.p.clone().normalize().dot(camDir) < .15) continue;
+    _v.copy(f.p).applyMatrix4(earth.matrixWorld).project(cam);
+    const sx = (_v.x + 1) / 2 * innerWidth, sy = (1 - _v.y) / 2 * innerHeight, d = Math.hypot(sx - x, sy - y);
+    if (d < bd) { bd = d; best = f; } }
+  return best;
+}
+function pick(x, y, click) {
+  const f = nearestFlight(x, y);
+  if (!click) { if (f) { tip.style.display = 'block'; tip.style.left = (x + 14) + 'px'; tip.style.top = (y + 10) + 'px';
+      tip.textContent = `${f.callsign || f.icao.toUpperCase()}  ·  ${ft(f.alt)}  ·  ${kt(f.speed)}`; } else tip.style.display = 'none'; return; }
+  select(f ? f.icao : '');
+}
+const ft = m => `${Math.round(m * 3.28084).toLocaleString()} ft`, kt = s => `${Math.round(s * 1.94384)} kt`;
+const routes = {};
+function select(icao) {
+  selected = icao; drawArc(null, null); const f = byIcao.get(icao); renderSel();
+  if (f && f.callsign) { if (routes[f.callsign]) drawArc(routes[f.callsign].origin, routes[f.callsign].destination);
+    else document.title = `req:route:${f.callsign}:${++reqN}`; }
+}
+const selEl = document.getElementById('sel');
+function renderSel() {
+  const f = byIcao.get(selected); if (!f) { selEl.style.display = 'none'; return; }
+  const r = routes[f.callsign] || {};
+  const leg = r.origin && r.origin.city ? `${r.origin.iata || r.origin.city} → ${r.destination.iata || r.destination.city}  ·  ${r.origin.city} to ${r.destination.city}` : (f.callsign ? 'route lookup…' : 'no callsign');
+  selEl.innerHTML = `<div class="cs">${esc(f.callsign || f.icao.toUpperCase())}</div><div class="leg">${esc(r.airline ? r.airline + '  ·  ' : '')}${esc(leg)}</div>
+    <div class="grid"><div><i>ALTITUDE</i>${ft(f.alt)}</div><div><i>SPEED</i>${kt(f.speed)}</div><div><i>HEADING</i>${Math.round(f.heading)}°</div>
+    <div><i>CLIMB</i>${Math.round(f.vrate * 196.85)} fpm</div><div><i>ORIGIN REG</i>${esc(f.country)}</div><div><i>FROM YOU</i>${home ? Math.round(dist(home, f)) + ' km' : '—'}</div>
+    <div><i>ICAO</i>${esc(f.icao.toUpperCase())}</div><div><i>STATUS</i>${f.ground ? 'ON GROUND' : 'AIRBORNE'}</div></div>`;
+  selEl.style.display = 'block';
+}
+const esc = s => String(s == null ? '' : s).replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
+function dist(a, b) { const la = a.lat*D2R, lb = b.lat*D2R, dl = (b.lon - a.lon)*D2R;
+  return 6371 * Math.acos(Math.min(1, Math.sin(la)*Math.sin(lb) + Math.cos(la)*Math.cos(lb)*Math.cos(dl))); }
+
+// ── DOM: layers, stats, list, clocks ────────────────────────────────────────
+const LAYERS = {flights: true, radar: false, quakes: true, iss: true, borders: true, clouds: true, lights: true, grid: false};
+const layersEl = document.getElementById('layers');
+let layersOpen = false;                                 // one chip until asked: the globe is the point
+function drawLayers() { const on = Object.keys(LAYERS).filter(k => LAYERS[k]).length;
+  layersEl.innerHTML = `<span class="chip on" data-k="_">◧ LAYERS ${layersOpen ? '‹' : on + ' ›'}</span>` +
+    (layersOpen ? Object.keys(LAYERS).map(k => `<span class="chip ${LAYERS[k] ? 'on' : ''}" data-k="${k}">${k.toUpperCase()}</span>`).join('') : ''); }
+layersEl.addEventListener('click', e => { const k = e.target.dataset && e.target.dataset.k; if (!k) return;
+  if (k === '_') { layersOpen = !layersOpen; drawLayers(); return; } LAYERS[k] = !LAYERS[k]; applyLayers(); });
+const sideEl = document.getElementById('side');
+document.getElementById('sideHd').addEventListener('click', () => { sideEl.classList.toggle('min');
+  document.getElementById('sideTog').textContent = sideEl.classList.contains('min') ? '+' : '–'; });
+function applyLayers() { planes.visible = trails.visible = LAYERS.flights; if (arc) arc.visible = LAYERS.flights;
+  radarEl.style.display = LAYERS.radar ? 'block' : 'none';
+  quakeG.visible = LAYERS.quakes; issG.visible = LAYERS.iss; borders.visible = LAYERS.borders; grat.visible = LAYERS.grid;
+  earthMat.uniforms.uClouds.value = LAYERS.clouds ? 1 : 0;
+  earthMat.uniforms.nightTex.value.offset.set(0, 0); earthMat.uniforms.uColor.value.copy(accent); dotMat.uniforms.uColor.value.copy(LAYERS.lights ? accent : accent.clone().multiplyScalar(.35));
+  drawLayers(); wake(); }
+drawLayers();
+const statsEl = document.getElementById('stats'), listEl = document.getElementById('list'), statusEl = document.getElementById('status');
+function renderSide(meta) {
+  const air = flights.filter(f => !f.ground);
+  const hi = air.reduce((a, f) => f.alt > (a ? a.alt : -1) ? f : a, null), fast = air.reduce((a, f) => f.speed > (a ? a.speed : -1) ? f : a, null);
+  statsEl.innerHTML = [['TRACKED', flights.length], ['AIRBORNE', air.length], ['HIGHEST', hi ? `${hi.callsign || hi.icao} ${ft(hi.alt)}` : '—'],
+    ['FASTEST', fast ? `${fast.callsign || fast.icao} ${kt(fast.speed)}` : '—'], ['QUAKES 24H', quakes.length]].map(([k, v]) => `<div class="stat"><span>${k}</span><b>${esc(v)}</b></div>`).join('');
+  const ref = home || (meta || {});
+  const near = air.slice().sort((a, b) => dist(ref, a) - dist(ref, b)).slice(0, 5);
+  listEl.innerHTML = near.map(f => `<div class="row" data-i="${f.icao}"><span>${esc(f.callsign || f.icao.toUpperCase())}</span><span>${ft(f.alt)}</span><span>${Math.round(dist(ref, f))}km</span></div>`).join('')
+    || '<div class="stat"><span>no aircraft in view</span></div>';
+}
+listEl.addEventListener('click', e => { const row = e.target.closest('.row'); if (!row) return; const f = byIcao.get(row.dataset.i);
+  if (f) { select(f.icao); focusOn(f.now ? f.now[0] : f.lat, f.now ? f.now[1] : f.lon, 1.6); } });
+const clocksEl = document.getElementById('clocks'), utcEl = document.getElementById('utc');
+const ZONES = [['HOME', null], ['LONDON', 'Europe/London'], ['NEW YORK', 'America/New_York'], ['TOKYO', 'Asia/Tokyo']];
+function renderClocks() {
+  const now = new Date(), f = tz => now.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit', timeZone: tz || undefined});
+  clocksEl.innerHTML = ZONES.map(([n, z]) => `<div><i>${n === 'HOME' && home && home.city ? esc(home.city.toUpperCase()) : n}</i>${f(z)}</div>`).join('');
+  utcEl.textContent = `UTC ${now.toISOString().slice(11, 19)}  ·  ${now.toISOString().slice(0, 10)}`;
+}
+renderClocks(); setInterval(renderClocks, 1000);
+
+// ── radar: a PPI scope centred on home, drawn in 2D (cheap) ─────────────────
+const radarEl = document.getElementById('radar'), rcv = document.getElementById('radarCv'), rctx = rcv.getContext('2d');
+const radarInfo = document.getElementById('radarInfo');
+let radarRange = 200, sweep = 0, radarHit = [];
+const swept = new Map();                                // icao -> time the beam last passed it
+rcv.addEventListener('wheel', e => { e.stopPropagation(); radarRange = Math.max(25, Math.min(400, radarRange * Math.exp(e.deltaY * .0015))); }, {passive: true});
+rcv.addEventListener('dblclick', () => { radarEl.classList.toggle('big'); });
+rcv.addEventListener('click', e => { const r = rcv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  let best = null, bd = 16; for (const h of radarHit) { const d = Math.hypot(h.x - x, h.y - y); if (d < bd) { bd = d; best = h.f; } }
+  if (best) { select(best.icao); focusOn(best.now ? best.now[0] : best.lat, best.now ? best.now[1] : best.lon, 1.6); } });
+function drawRadar(dt) {
+  if (!LAYERS.radar || !home) return;
+  const dpr = Math.min(devicePixelRatio, 2), W = rcv.clientWidth, H = rcv.clientHeight;
+  if (rcv.width !== Math.round(W * dpr) || rcv.height !== Math.round(H * dpr)) { rcv.width = Math.round(W * dpr); rcv.height = Math.round(H * dpr); }
+  const g = rctx; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 6, pri = getComputedStyle(document.documentElement).getPropertyValue('--pri').trim() || '#00d4ff';
+  // scope face
+  const bg = g.createRadialGradient(cx, cy, 0, cx, cy, R); bg.addColorStop(0, 'rgba(0,40,40,.55)'); bg.addColorStop(1, 'rgba(0,10,14,.85)');
+  g.fillStyle = bg; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = pri; g.globalAlpha = .28; g.lineWidth = 1;
+  for (let k = 1; k <= 4; k++) { g.beginPath(); g.arc(cx, cy, R * k / 4, 0, Math.PI * 2); g.stroke(); }
+  for (let a = 0; a < 360; a += 30) { const t = a * D2R; g.beginPath(); g.moveTo(cx + Math.sin(t) * R * .08, cy - Math.cos(t) * R * .08); g.lineTo(cx + Math.sin(t) * R, cy - Math.cos(t) * R); g.stroke(); }
+  g.globalAlpha = .55; g.font = '9px JBM'; g.fillStyle = pri;
+  for (let k = 1; k <= 4; k++) g.fillText(`${Math.round(radarRange * k / 4)}`, cx + 3, cy - R * k / 4 + 10);
+  g.globalAlpha = .8; g.font = '700 10px Rajdhani'; g.textAlign = 'center';
+  [['N', 0], ['E', 90], ['S', 180], ['W', 270]].forEach(([s, a]) => { const t = a * D2R; g.fillText(s, cx + Math.sin(t) * (R - 9), cy - Math.cos(t) * (R - 9) + 3); });
+  g.textAlign = 'left';
+  // sweep with afterglow
+  sweep = (sweep + dt * 90) % 360;
+  const sw = sweep * D2R;
+  g.save(); g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, R, sw - Math.PI / 2 - .9, sw - Math.PI / 2); g.closePath(); g.clip();
+  const cg = g.createConicGradient ? g.createConicGradient(sw - Math.PI / 2 - .9, cx, cy) : null;
+  if (cg) { cg.addColorStop(0, 'rgba(0,0,0,0)'); cg.addColorStop(.143, pri); g.globalAlpha = .35; g.fillStyle = cg; g.fillRect(cx - R, cy - R, R * 2, R * 2); }
+  g.restore();
+  g.globalAlpha = .9; g.strokeStyle = pri; g.lineWidth = 1.5; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.sin(sw) * R, cy - Math.cos(sw) * R); g.stroke();
+  // blips
+  const now = performance.now() / 1000, kmx = 111.32 * Math.cos(home.lat * D2R), inRange = []; radarHit = [];
+  for (const f of flights) {
+    const [la, lo] = f.now || [f.lat, f.lon];
+    const dx = (lo - home.lon) * kmx, dy = (la - home.lat) * 110.57, d = Math.hypot(dx, dy);
+    if (d > radarRange) continue;
+    inRange.push(f);
+    const brg = (Math.atan2(dx, dy) / D2R + 360) % 360;
+    const passed = ((sweep - brg) + 360) % 360 < dt * 90 + .5;
+    if (passed) swept.set(f.icao, now);
+    const age = now - (swept.get(f.icao) || -99), glow = Math.max(.18, 1 - age / 4);
+    const x = cx + dx / radarRange * R, y = cy - dy / radarRange * R;
+    radarHit.push({x, y, f});
+    const col = f.ground ? '#6b8799' : `hsl(${Math.round(((.52 - .6 * Math.min(1, f.alt / 12500)) + 1) % 1 * 360)},100%,62%)`;
+    g.globalAlpha = glow; g.fillStyle = f.icao === selected ? '#ffffff' : col;
+    g.beginPath(); g.arc(x, y, f.icao === selected ? 4 : 2.6, 0, Math.PI * 2); g.fill();
+    if (!f.ground) { const h = f.heading * D2R, L = 6 + Math.min(10, f.speed / 30); g.strokeStyle = g.fillStyle; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(h) * L, y - Math.cos(h) * L); g.stroke(); }
+    if (glow > .35 || f.icao === selected) { g.globalAlpha = glow * .9; g.font = '9px JBM';
+      g.fillText(`${f.callsign || f.icao.toUpperCase()} ${f.ground ? 'GND' : 'FL' + String(Math.round(f.alt * 3.28084 / 100)).padStart(3, '0')}`, x + 6, y - 4); }
+  }
+  g.globalAlpha = 1; g.fillStyle = '#fff'; g.beginPath(); g.arc(cx, cy, 2.5, 0, Math.PI * 2); g.fill();
+  radarInfo.textContent = `${inRange.length} IN ${Math.round(radarRange)} KM`;
+}
+
+// ── API (Python feeds this) ─────────────────────────────────────────────────
+let quakes = [];
+window.globe = {
+  setAccent(hex) { accent = L(hex); document.documentElement.style.setProperty('--pri', hex);
+    for (const m of [borderMat, gratMat]) m.color.copy(accent); arcMat.uniforms.uColor.value.copy(accent).multiplyScalar(2);
+    atmo.material.uniforms.uColor.value.copy(accent); beam.material.color.copy(accent).multiplyScalar(2.5);
+    homeRings.forEach(r => r.m.material.color.copy(accent).multiplyScalar(2)); applyLayers(); },
+  setHome(h) { home = h; placeOnSurface(homeG, h.lat, h.lon, 1.0); if (!tween && performance.now() - lastInput > 5000) focusOn(h.lat, h.lon, 3.2); renderClocks(); },
+  setFlights(list, meta) {
+    const now = performance.now() / 1000, prev = byIcao; byIcao = new Map();
+    flights = (list || []).map(f => { const old = prev.get(f.icao); f.seen = now - Math.max(0, Date.now() / 1000 - f.t); f.col = altColor(f.alt, f.ground);
+      if (old) f.hist = old.hist; byIcao.set(f.icao, f); return f; });
+    if (trackWanted) { const f = flights.find(f => (f.callsign || '').toUpperCase() === trackWanted); if (f) { trackWanted = ''; select(f.icao); focusOn(f.lat, f.lon, 1.6); } }
+    renderSide(meta); renderSel();
+    statusEl.textContent = meta && meta.error ? `flights: ${meta.error}` : `aircraft updated ${new Date().toLocaleTimeString('en-GB')}  ·  OpenSky / USGS / wheretheiss.at`;
+    wake(); },
+  setQuakes(list) { quakes = list || []; setQuakeMesh(quakes); renderSide(); wake(); },
+  setISS(now, track) { issNow = now && now.lat != null ? now : issNow; if (track && track.length) {
+      issTrack = track; if (issLine) { issG.remove(issLine); issLine.geometry.dispose(); }
+      const pts = []; const t0 = issTrack[0].t, t1 = issTrack[issTrack.length - 1].t;
+      for (let t = t0; t <= t1; t += 30) { const p = issAt(t); if (p) pts.push(p.x, p.y, p.z); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      issLine = new THREE.Line(g, new THREE.LineBasicMaterial(FX.additive(THREE, {color: new THREE.Color(1.6, 1.6, 2.2), opacity: .45})));
+      issG.add(issLine); } wake(); },
+  setRoute(cs, r) { routes[cs] = r || {}; const f = byIcao.get(selected); if (f && f.callsign === cs && r && r.origin) drawArc(r.origin, r.destination); renderSel(); },
+  focus(target) {
+    if (target === 'iss') { const p = issAt(Date.now() / 1000); if (p) { const [la, lo] = toLatLon(p); focusOn(la, lo, 2.4); } LAYERS.iss = true; applyLayers(); return; }
+    if (target === 'home' || !target) { if (home) focusOn(home.lat, home.lon, 3.0); return; }
+    const m = String(target).match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/); if (m) focusOn(+m[1], +m[2], 1.9); },
+  radar(big) { LAYERS.radar = true; applyLayers(); radarEl.classList.toggle('big', big !== false); },
+  layer(name, on) { if (name in LAYERS) { LAYERS[name] = on !== false; applyLayers(); } if (name === 'flights' && home) focusOn(home.lat, home.lon, 1.7);
+    if (name === 'quakes') { const q = quakes[0]; if (q) focusOn(q.lat, q.lon, 2.6); } },
+  track(cs) { cs = (cs || '').toUpperCase(); const f = flights.find(f => (f.callsign || '').toUpperCase() === cs);
+    if (f) { select(f.icao); focusOn(f.now ? f.now[0] : f.lat, f.now ? f.now[1] : f.lon, 1.6); } else trackWanted = cs; },
+  setVisible(v) { visible = !!v; if (visible) wake(); },
+  // 3D globe <-> 2D map. The globe's render loop stops entirely in map mode.
+  setMode(m) { mapMode = m === "2d"; document.body.classList.toggle("mapmode", mapMode);
+    document.querySelectorAll("#modeSw span").forEach(s => s.classList.toggle("on", s.dataset.m === (mapMode ? "2d" : "3d")));
+    if (mapMode) { globe.map && globe.map.open(); } else wake();
+    globe.map && globe.map.notifyMode(mapMode); },               // the hub folds its side panels for the map
+  setPower(p) { p = p || {}; const e = !!p.eco;
+    if (e !== eco) { eco = e; renderer.setPixelRatio(eco ? 1 : Math.min(devicePixelRatio, 1.5)); resize(); }
+    powerPaused = !!p.paused; if (!powerPaused) wake(); },
+};
+
+// ── frame loop ──────────────────────────────────────────────────────────────
+function resize() { renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix();
+  dotMat.uniforms.uPix.value = renderer.getPixelRatio() * innerHeight / 700; bloom.setSize(); }
+addEventListener('resize', resize); resize();
+let last = performance.now();
+let eco = false, powerPaused = false;
+let mapMode = false;
+document.getElementById("modeSw").addEventListener("click", e => { const s = e.target.closest("span"); if (s) globe.setMode(s.dataset.m); });
+function wake() { if (visible && !powerPaused && !mapMode && !running) { running = true; last = performance.now(); requestAnimationFrame(frame); } }
+let interval = 33.3, lastDraw = 0;
+function frame(nowMs) {
+  if (!visible || powerPaused || mapMode) { running = false; return; }
+  // One steady loop locked to the display: skip refreshes to hit the
+  // target cadence. A setTimeout-then-rAF chain landed on alternating 2- and
+  // 3-refresh gaps -- judder -- however low the average cost was.
+  requestAnimationFrame(frame);
+  if (nowMs - lastDraw < interval - 3) return;
+  lastDraw = nowMs;
+  const dt = Math.min(.05, (nowMs - last) / 1000); last = nowMs; const t = nowMs / 1000, idle = nowMs - lastInput > 8000;
+  if (tween) { tween.t = Math.min(1, tween.t + dt / 1.4); const e = tween.t < .5 ? 4 * tween.t ** 3 : 1 - Math.pow(-2 * tween.t + 2, 3) / 2;
+    camLat = tween.lat0 + (tween.lat - tween.lat0) * e; camLon = tween.lon0 + (tween.lon - tween.lon0) * e; camDist = tween.d0 + (tween.d - tween.d0) * e; if (tween.t >= 1) tween = null; }
+  else if (!dragging) { camLon += vLon; camLat = Math.max(-80, Math.min(80, camLat + vLat)); vLon *= Math.pow(.02, dt); vLat *= Math.pow(.02, dt); if (idle) camLon += dt * 1.6; }
+  const cp = vec(camLat, camLon, camDist); cam.position.copy(cp); cam.lookAt(0, 0, 0);
+  const sun = sunDir(); earthMat.uniforms.sun.value.copy(sun); dotMat.uniforms.sun.value.copy(sun);
+  const now = t;
+  if (LAYERS.flights && flights.length) { updatePlanes(now); trailClock += dt; if (trailClock > 2) { trailClock = 0; updateTrails(now); } }
+  arcMat.uniforms.uTime.value = t; quakeMat.uniforms.uTime.value = t; earthMat.uniforms.uTime.value = t;
+  drawRadar(dt);
+  homeRings.forEach(r => { r.t = (r.t + dt * .5) % 1; r.m.scale.setScalar(.01 + r.t * .06); r.m.material.opacity = (1 - r.t) * .9; });
+  const ip = issAt(Date.now() / 1000); if (ip) { issSprite.position.copy(ip); issSprite.scale.setScalar(.05 + .01 * Math.sin(t * 4)); }
+  bloom.render(scene, cam);
+  const busy = dragging || tween || !idle;
+  interval = busy ? (eco ? 33.3 : 16.7) : (eco ? 50 : 33.3);
+}
+applyLayers();
+running = true; requestAnimationFrame(frame);
+</script><script src="map/maplibre-gl.js"></script><script src="map/icons.js"></script><script src="map/map.js"></script></body></html>

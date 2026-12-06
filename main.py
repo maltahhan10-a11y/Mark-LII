@@ -90,12 +90,12 @@ from google.genai import types
 from ui import JarvisUI
 from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
-    save_session_summary, pop_last_session,
     search_memory, set_trim_notifier,
 )
 
 from actions.file_processor import file_processor
-from actions.flight_finder     import flight_finder
+from actions.creator        import creator
+from actions.self_dev       import self_dev
 from actions.open_app          import open_app
 from actions.weather_report    import weather_action
 from actions.send_message      import send_message
@@ -116,23 +116,37 @@ from actions.proactive         import ProactiveEngine
 from actions.background_monitor import (
     add_monitor, remove_monitor, list_monitors, check_all as monitor_check_all,
 )
-from actions.spotify_control   import spotify_control
 from actions.home_assistant    import home_assistant
 from actions.todoist_control   import todoist_control
 from actions.apple_notes       import apple_notes
 from actions.apple_native      import apple_native
+from actions.apple_reminders   import apple_reminders
+from actions.voice_lock        import voice_lock
+from actions.gesture_learn     import gesture_learn
+from actions.improvise         import improvise
+from actions.screen_agent      import screen_agent
+from actions.face_id           import face_id
+from actions.world_data        import world
+from actions.highlight         import highlight
+from actions.timers            import timer
+from actions.routines          import routine
+from actions.sketchlab         import sketchlab
+from actions.guardian_control  import guardian_control
+from core import guardian as _guardian
+from actions import screen_agent as _screen_agent_mod
 from actions.public_data       import public_data
-from actions.google_calendar   import google_calendar
-from actions.gmail_control     import gmail_control
 from actions.imessage          import imessage
 from actions.web_search        import _news as _fetch_news_sync
 from memory.config_manager     import (
     get_brief_enabled, get_voice, get_input_device, get_output_device,
 )
 from core.plugin_loader        import discover_plugins
+from core                      import plugin_host
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import audio_devices
+from core.speech_output        import SpeechOutput
+from core.voice_gate           import VoiceGate
 
 def get_base_dir():
     if getattr(sys, "frozen", False):
@@ -144,20 +158,71 @@ API_CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 PROMPT_PATH     = BASE_DIR / "core" / "prompt.txt"
 LIVE_MODEL          = "models/gemini-2.5-flash-native-audio-preview-12-2025"
 CHANNELS            = 1
+# The local 150M router is consulted before Gemini for typed commands. It
+# stays off until a checkpoint exists, so a fresh clone behaves exactly as
+# before; `local_router` in config turns it off even when one does.
+def _local_router_wanted() -> bool:
+    """Is the locally fine-tuned model available and wanted?
+
+    Off unless an adapter has actually been trained, so a fresh clone -- or
+    a machine where the fine-tune was never run -- behaves exactly as it did
+    before any of this existed.
+    """
+    try:
+        cfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
+        if not cfg.get("local_router", True):
+            return False
+    except Exception:
+        pass
+    here = Path(__file__).resolve().parent
+    return (here / "brain" / "adapters" / "adapters.safetensors").exists()
+
+
+_LOCAL_ROUTER       = _local_router_wanted()
+
+
+def _local_first() -> bool:
+    try:
+        return bool(json.loads(open(API_CONFIG_PATH, encoding="utf-8").read()).get("local_first", True))
+    except Exception:
+        return True
+
+
+_LOCAL_FIRST        = _LOCAL_ROUTER and _local_first()
+
 SEND_SAMPLE_RATE    = 16000
 RECEIVE_SAMPLE_RATE = 24000
-CHUNK_SIZE          = 1024
-# These queues hold only a few seconds of audio. They deliberately drop the
+CHUNK_SIZE          = 512    # 32 ms blocks: half the wait before a word starts moving
+# The mic queue holds only a fraction of a second. It deliberately drops the
 # oldest chunk under load so the assistant stays in real time instead of slowly
 # answering speech from several seconds ago while memory grows without bound.
-PLAYBACK_QUEUE_SIZE = 160
-REALTIME_QUEUE_SIZE = 200
+# Tools that only read -- safe to run side by side when one turn asks for several.
+PARALLEL_SAFE = frozenset({"web_search", "maps", "weather_report", "system_status", "recall_memory", "journal",
+                           "public_data", "world", "apple_notes", "apple_reminders", "apple_native",
+                           "todoist_control", "youtube_video", "watch", "highlight"})
+REALTIME_QUEUE_SIZE = 60   # ~0.4 s of mic audio — stale frames are dropped anyway
+
+# Speech going *out* is the opposite case. The model sends a whole answer in
+# bursts far faster than real time, so any bound here is a bound on how long
+# an answer may be before its middle is thrown away. It is unbounded, and
+# interrupt() is what empties it. See core/speech_output.py.
+PLAYBACK_QUEUE_SIZE = 0
 
 # RMS below which 16-bit PCM is treated as room silence; above _LEVEL_FULL it
 # reads as a full-height waveform. Tuned so ordinary speech lands mid-range and
 # the bars still move for a quiet talker — language- and device-independent.
 _LEVEL_FLOOR = 60.0
 _LEVEL_FULL  = 2600.0
+
+
+def _voice_lock_wanted() -> bool:
+    """`voice_lock_enabled` from config; on by default, because the gate is
+    inert until a voice has been enrolled anyway."""
+    try:
+        cfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
+        return bool(cfg.get("voice_lock_enabled", True))
+    except Exception:
+        return True
 
 
 def _pcm_level(samples) -> float:
@@ -436,18 +501,91 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "file_controller",
-        "description": "Manages files and folders: list, create, delete, move, copy, rename, read, write, find, disk usage.",
+        "description": (
+            "Files and folders on this Mac: open a file or folder, find things by a rough "
+            "name, read, list, create, delete, move, copy, rename, write, and ORGANIZE a "
+            "folder into subfolders (Images, Documents, Videos, Music, Archives, Code). "
+            "'Organize my downloads' -> action=organize, path=downloads. "
+            "'Open the physics report' -> action=open, name='physics report' (no path needed; "
+            "it searches Desktop, Downloads, Documents, Pictures). "
+            "'Show me where that is' -> action=reveal. Paths accept plain words like "
+            "'my downloads folder'. Every reply says where the file is. Use create_document "
+            "instead for Word/Excel/PowerPoint/images."
+        ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":      {"type": "STRING", "description": "list | create_file | create_folder | delete | move | copy | rename | read | write | find | largest | disk_usage | organize_desktop | info"},
-                "path":        {"type": "STRING", "description": "File/folder path or shortcut: desktop, downloads, documents, home"},
+                "action":      {"type": "STRING", "description": "open | reveal | find | read | list | organize | create_file | create_folder | delete | move | copy | rename | write | largest | disk_usage | info"},
+                "path":        {"type": "STRING", "description": "Folder or file: desktop, downloads, documents, pictures, home, or a real path. For organize: the folder to tidy (default downloads)."},
                 "destination": {"type": "STRING", "description": "Destination path for move/copy"},
                 "new_name":    {"type": "STRING", "description": "New name for rename"},
                 "content":     {"type": "STRING", "description": "Content for create_file/write"},
-                "name":        {"type": "STRING", "description": "File name to search for"},
+                "name":        {"type": "STRING", "description": "File or folder name -- exact or rough ('physics report', 'that screenshot'). Used by open, reveal, find, read, info, move, rename, delete."},
                 "extension":   {"type": "STRING", "description": "File extension to search (e.g. .pdf)"},
                 "count":       {"type": "INTEGER", "description": "Number of results for largest"},
+                "by":          {"type": "STRING", "description": "For organize: 'type' (default) or 'date'"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "create_document",
+        "description": (
+            "Creates and edits real documents and images, and says where it saved them. "
+            "Documents: Word (docx), Excel (xlsx), PowerPoint (pptx), Markdown, plain text -- "
+            "give the content, or just a brief and it will write the text. Images: any "
+            "description -> a PNG (posters, logos, illustrations, diagrams). Edits: replace a "
+            "phrase, append text, or apply an instruction ('make the intro shorter') to an "
+            "existing file found by name. Files go to ~/Documents/JARVIS or ~/Pictures/JARVIS "
+            "unless a folder is given, and open automatically. Spreadsheets, quick plain documents, "
+            "images and edits live here; when those plugins are on, PRESENTATIONS go to "
+            "make_presentation, designed documents / PDFs to doc_studio, and diagrams to make_diagram."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":      {"type": "STRING", "description": "document | image | edit"},
+                "kind":        {"type": "STRING", "description": "For document: docx | xlsx | pptx | md | txt (default docx)"},
+                "title":       {"type": "STRING", "description": "Title / file name"},
+                "content":     {"type": "STRING", "description": "The full text to put in it (Markdown headings/bullets ok; CSV rows for xlsx; '# Slide' + bullets for pptx)"},
+                "brief":       {"type": "STRING", "description": "What it should be about, if you are not supplying the content -- the text is drafted for you"},
+                "prompt":      {"type": "STRING", "description": "For image: describe the picture"},
+                "folder":      {"type": "STRING", "description": "Where to save (desktop, downloads, documents, or a path). Optional."},
+                "name":        {"type": "STRING", "description": "For edit: the file to change (rough name is fine)"},
+                "path":        {"type": "STRING", "description": "For edit: folder the file is in (optional)"},
+                "find":        {"type": "STRING", "description": "For edit: exact text to replace"},
+                "replace":     {"type": "STRING", "description": "For edit: replacement text"},
+                "append":      {"type": "STRING", "description": "For edit: text to add at the end"},
+                "instruction": {"type": "STRING", "description": "For edit: a change to apply in words ('add a conclusion', 'fix the grammar')"},
+                "open":        {"type": "BOOLEAN", "description": "Open it when done (default true)"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "self_dev",
+        "description": (
+            "JARVIS working on its own source code, safely. 'Make sure all your systems are "
+            "working' / 'run a self check' -> action=status (no confirmation needed; reports "
+            "keys, local router, camera, tests). 'Optimise your gesture engine', 'add a "
+            "word-count action to your file tool', 'give yourself an update', 'fix your X' -> "
+            "action=propose with the goal (and file or function if known): it drafts the "
+            "change and vets it. Then action=apply puts it up for the user's confirmation on "
+            "the Mac, runs the test suite, and reverts itself if anything fails. "
+            "action=rollback undoes the last self-change; action=history lists them; "
+            "action=restart relaunches to load new code (confirmed on screen). Hard limits: "
+            "it can never touch the guardian, Touch ID, confirmation gate, voice lock, keys, "
+            "or its own rails, and never writes code that exits, locks the screen, deletes, "
+            "or reads secrets. Tell the user exactly what the tool reports."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":   {"type": "STRING", "description": "status | propose | apply | rollback | history | restart"},
+                "goal":     {"type": "STRING", "description": "For propose: what to change, in plain words"},
+                "file":     {"type": "STRING", "description": "For propose/rollback: the source file, e.g. core/gestures.py (optional)"},
+                "function": {"type": "STRING", "description": "For propose: a function or class name to limit the change to (needed for big files)"},
+                "tests":    {"type": "BOOLEAN", "description": "For status: also run the test suite (default true, ~15 s)"},
             },
             "required": ["action"]
         }
@@ -469,7 +607,13 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "code_helper",
-        "description": "Writes, edits, explains, runs, or builds code files.",
+        "description": (
+            "Writes programs FOR THE USER: 'code me a calculator', 'write a script that "
+            "renames photos', 'build a snake game'. action=build writes it, runs it, and "
+            "fixes errors itself (up to 3 tries). Files go to ~/Documents/JARVIS/code with "
+            "a name from the description unless output_path is given. Say where it saved. "
+            "For changes to JARVIS's OWN code use self_dev instead."
+        ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
@@ -548,23 +692,6 @@ TOOL_DECLARATIONS = [
         }
     },
     {
-        "name": "flight_finder",
-        "description": "Searches Google Flights and speaks the best options.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "origin":      {"type": "STRING",  "description": "Departure city or airport code"},
-                "destination": {"type": "STRING",  "description": "Arrival city or airport code"},
-                "date":        {"type": "STRING",  "description": "Departure date (any format)"},
-                "return_date": {"type": "STRING",  "description": "Return date for round trips"},
-                "passengers":  {"type": "INTEGER", "description": "Number of passengers (default: 1)"},
-                "cabin":       {"type": "STRING",  "description": "economy | premium | business | first"},
-                "save":        {"type": "BOOLEAN", "description": "Save results to Notepad"},
-            },
-            "required": ["origin", "destination", "date"]
-        }
-    },
-    {
         "name": "manage_monitor",
         "description": (
             "Add, remove, or list background monitoring topics. "
@@ -588,24 +715,6 @@ TOOL_DECLARATIONS = [
             },
             "required": ["action"],
         },
-    },
-    {
-        "name": "spotify_control",
-        "description": (
-            "Controls Spotify: play/pause, next/previous track, search music, play a specific song, "
-            "set volume, get current track info, list playlists. "
-            "Use for ANY Spotify or music playback request."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "action": {"type": "STRING", "description": "now_playing | play_pause | next_track | previous_track | search | play_track | set_volume | get_playlists"},
-                "query":  {"type": "STRING", "description": "Search query for search/play_track"},
-                "type":   {"type": "STRING", "description": "Search type: track | artist | album | playlist (default: track)"},
-                "volume": {"type": "INTEGER", "description": "Volume level 0-100 for set_volume"},
-            },
-            "required": ["action"]
-        }
     },
     {
         "name": "home_assistant",
@@ -673,8 +782,7 @@ TOOL_DECLARATIONS = [
             "Access macOS Calendar.app and Mail.app natively (no API key needed). "
             "Calendar: list upcoming events, create events, search events. "
             "Mail: read recent emails, count unread, search, create drafts (NEVER sends). "
-            "Use for native macOS calendar and email requests. "
-            "Prefer this over google_calendar/gmail_control when the user doesn't specify Google."
+            "Use for ANY calendar or email request. For to-dos and 'remind me' use apple_reminders."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -692,6 +800,314 @@ TOOL_DECLARATIONS = [
                 "to":            {"type": "STRING", "description": "Recipient email for mail_draft"},
                 "subject":       {"type": "STRING", "description": "Subject for mail_draft"},
                 "body":          {"type": "STRING", "description": "Body text for mail_draft"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "apple_reminders",
+        "description": (
+            "Apple Reminders.app — the user's to-do list and dated reminders, synced to their iPhone. "
+            "list open reminders (optionally within N days or in one list), add one (with an optional "
+            "due date and notes), mark one done, delete one, search, list the lists. "
+            "Use for ANY 'remind me to…', to-do, task or shopping-list request. "
+            "For a one-off timed alert from the assistant itself use reminder instead."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":     {"type": "STRING", "description": "list | add | complete | delete | search | lists"},
+                "title":      {"type": "STRING", "description": "Reminder text for add"},
+                "due":        {"type": "STRING", "description": "Due date for add: YYYY-MM-DD HH:MM, or YYYY-MM-DD (defaults to 09:00)"},
+                "notes":      {"type": "STRING", "description": "Notes for add"},
+                "list_name":  {"type": "STRING", "description": "Reminders list to use (default: the default list)"},
+                "days_ahead": {"type": "INTEGER", "description": "For list: only reminders due within this many days"},
+                "query":      {"type": "STRING", "description": "Text to match for complete / delete / search"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "voice_lock",
+        "description": (
+            "Voice lock: make the microphone respond ONLY to the user's own voice, ignoring "
+            "other people, TV and background speech. enroll = learn the user's voice now "
+            "(the user hears a beep, talks naturally for ~15 seconds, hears a second beep -- "
+            "call this as soon as they ask, do not explain first). on/off = switch the lock. "
+            "status = whose voice it is locked to. forget = erase the learned voice. "
+            "Use for 'learn my voice', 'only listen to me', 'listen to everyone', "
+            "'who are you locked to', 'ignore other people'."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":  {"type": "STRING", "description": "enroll | on | off | status | forget"},
+                "name":    {"type": "STRING", "description": "The user's name, for enroll"},
+                "seconds": {"type": "INTEGER", "description": "Seconds of speech to learn from (default 15)"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "guardian",
+        "description": (
+            "Who is at the Mac, and locking/unlocking it. Every start-up runs a face scan; if "
+            "the owner isn't seen the Mac locks and the owner is asked on their phone. "
+            "status = locked?, owner verified?, what's configured. scan = look at the camera now "
+            "and say who is there. learn = enrol the OWNER's face properly (many views over ~8s, "
+            "spoken cues) -- use for 'learn my face', 'remember me'. lock = lock the screen. unlock = wake the display and type "
+            "the owner's password from the Keychain -- accepted from the phone dashboard, or "
+            "locally only while the Mac is unlocked. deny = keep it locked. "
+            "Use for 'lock my mac', 'unlock my mac', 'who's at my computer', 'is my mac locked', "
+            "'let them in', 'keep it locked'."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {"type": "STRING", "description": "status | scan | learn | lock | unlock | deny"},
+                "reason": {"type": "STRING", "description": "Why, for the log (lock)"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "screen_agent",
+        "description": (
+            "Understand the screen and act on it. Use screen_process to simply SEE the screen; "
+            "use THIS when the user wants something done with what is there. "
+            "analyze = detailed read of what is on screen (errors, key text, what the user is "
+            "asking about). solve = work out the problem shown (maths, quiz, code error, puzzle) "
+            "and return the answer; type_answer=true also types it at the cursor. "
+            "read_text = transcribe the text on screen (or a region) onto the clipboard. "
+            "identify = name the object/product/place shown and suggest a web search. "
+            "annotate = answer a question about an IMAGE or anything on screen AND DRAW the "
+            "answer on the screen with a marker: circles the right option, arrows to the "
+            "mistake, writes the result beside the sum. Use for 'answer this', 'which one is "
+            "right', 'show me where', 'circle it', 'what's the answer to this image/question'. "
+            "clear_marks = erase the drawing. "
+            "do = TAKE OVER: given a goal ('open the settings tab and turn on dark mode', 'copy "
+            "the address and paste it into the maps search', 'fill this form with my details', "
+            "'click the blue Continue button'), it looks, clicks, types, scrolls and repeats "
+            "until done -- it will come back with [NEEDS_USER] before anything that sends, buys, "
+            "deletes or signs, and you must ask the user and re-call with approved=true only on a "
+            "clear yes. continue = keep going on the last goal. stop = drop what it is doing. "
+            "Use for 'look at my screen and fix it', 'solve the problem on my screen', 'take over', "
+            "'do it for me', 'copy the text on screen', 'what is this product', 'click on…', "
+            "'type … into …'."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":      {"type": "STRING", "description": "analyze | solve | annotate | clear_marks | read_text | identify | do | continue | stop"},
+                "text":        {"type": "STRING", "description": "The question (analyze/solve/identify) or the GOAL (do)"},
+                "region":      {"type": "STRING", "description": "For read_text: which part of the screen"},
+                "type_answer": {"type": "BOOLEAN", "description": "For solve: also type the answer at the cursor"},
+                "approved":    {"type": "BOOLEAN", "description": "For do: the user has said yes to an irreversible step"},
+                "max_steps":   {"type": "INTEGER", "description": "For do: step cap (default 10)"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "sketchlab",
+        "description": (
+            "Sketchlab: a shared whiteboard page in the hub that the user and JARVIS both write and draw on. "
+            "JARVIS can SEE the page (the user's handwriting, drawings, pasted/imported images) and the screen. "
+            "explain = solve / explain / check work ('explain this problem', 'solve this', 'check my working', "
+            "'what's wrong with my answer'): reads the page or the screen and writes the working step by step "
+            "with proper maths, drawing graphs or diagrams when useful. draw = draw something from scratch or "
+            "from the page ('graph y = sin x', 'draw the vectors a=(3,4) and b=(1,2)', 'draw a blueprint of a "
+            "two-bedroom flat', 'sketch a circuit'). look = say what is on the page ('what did I draw', 'can you "
+            "see my page'). source: page | screen | auto (default auto: the page when the user is on it or "
+            "mentions it, the screen when they mention the screen). Answer out loud briefly; the page carries "
+            "the detail. write = put text/an equation on the page. new_page. import_screen = user snips the "
+            "screen onto the page. open = show Sketchlab."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":   {"type": "STRING", "description": "explain | draw | look | write | new_page | import_screen | open"},
+                "source":   {"type": "STRING", "description": "For explain/draw: page | screen | auto (default)"},
+                "question": {"type": "STRING", "description": "For explain/draw: what the user asked, in their words"},
+                "text":     {"type": "STRING", "description": "For write: the text, may include $inline LaTeX$"},
+                "math":     {"type": "STRING", "description": "For write: a display equation in LaTeX (no $)"},
+                "title":    {"type": "STRING", "description": "For new_page: the page title"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "timer",
+        "description": (
+            "Timers, alarms, a stopwatch and focus (Pomodoro) sessions -- they ring with a card by the orb "
+            "and you announce them. set = countdown ('10 minute timer', 'pasta timer for 8 minutes'): "
+            "hours/minutes/seconds + optional label. alarm = a clock time ('wake me at 7', 'alarm 6:45 on "
+            "weekdays'): time HH:MM (24h, or with am/pm) + optional repeat. list = what's running. cancel "
+            "(label, or kind=timer|alarm|focus with no label for all of that kind), pause, resume, add "
+            "(more time to a timer). focus_start = a study/work session ('focus mode', 'pomodoro', 'help "
+            "me study for an hour'): work/break minutes, cycles. focus_stop. stopwatch_start | "
+            "stopwatch_stop | stopwatch_lap | stopwatch_read | stopwatch_reset."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":     {"type": "STRING", "description": "set | alarm | list | cancel | pause | resume | add | focus_start | focus_stop | stopwatch_start | stopwatch_stop | stopwatch_lap | stopwatch_read | stopwatch_reset"},
+                "hours":      {"type": "NUMBER"},
+                "minutes":    {"type": "NUMBER"},
+                "seconds":    {"type": "NUMBER"},
+                "label":      {"type": "STRING", "description": "What it's for, e.g. 'pasta', 'laundry'"},
+                "time":       {"type": "STRING", "description": "For alarm: HH:MM or '7:30 pm'"},
+                "repeat":     {"type": "STRING", "description": "For alarm: daily | weekdays | weekends | 'mon,wed,fri'; empty = once"},
+                "kind":       {"type": "STRING", "description": "For cancel: timer | alarm | focus"},
+                "work":       {"type": "NUMBER", "description": "focus_start: work minutes (default 25)"},
+                "break":      {"type": "NUMBER", "description": "focus_start: break minutes (default 5)"},
+                "cycles":     {"type": "NUMBER", "description": "focus_start: rounds (default 4)"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "routine",
+        "description": (
+            "The user's own routines: a name for a list of steps you then carry out with your tools "
+            "('make a routine called study mode: open Notes, volume 20, start a 25 minute focus session'). "
+            "create = name + steps (+ optional time/repeat to run it on a schedule). run = when the user says "
+            "a routine's name or 'run X' -- the result lists the steps; then DO them with your tools, in order. "
+            "list | show | delete | schedule (time, repeat) | unschedule."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {"type": "STRING", "description": "create | run | list | show | delete | schedule | unschedule"},
+                "name":   {"type": "STRING", "description": "The routine's name, e.g. 'study mode', 'good night'"},
+                "steps":  {"type": "STRING", "description": "For create: the steps, one per line or separated by ';'"},
+                "time":   {"type": "STRING", "description": "For create/schedule: HH:MM to run it automatically"},
+                "repeat": {"type": "STRING", "description": "For create/schedule: daily | weekdays | weekends | 'mon,fri'"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "highlight",
+        "description": (
+            "Whatever text the user has highlighted/selected in the front app (browser, PDF, docs, "
+            "mail). read = fetch the highlighted text so you can answer about it ('explain what I "
+            "highlighted', 'what does this mean', 'summarise the selected text', 'translate this "
+            "selection', 'is this right?'). Pass their request as question. open = show the Ask "
+            "bubble by the cursor so they can type ('let me type a question about this')."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":   {"type": "STRING", "description": "read | open"},
+                "question": {"type": "STRING", "description": "For read: what the user wants done with the text"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "world",
+        "description": (
+            "Live world data with a 3D globe in the hub. overhead = aircraft flying near the user "
+            "right now ('what planes are above me', 'what's that plane', 'flight detector'), with "
+            "callsign, route, altitude, speed and direction. track = one flight by callsign/flight "
+            "number ('track EK202', 'where is SV1020') -- highlights it on the globe. quakes = recent "
+            "earthquakes ('any earthquakes today'). iss = where the International Space Station is. "
+            "show = open the globe ('show me the world map / globe'), optional focus 'home', 'iss' "
+            "or 'lat,lon'. radar = open the flight radar scope ('show me the flight radar', 'radar'). "
+            "Data: OpenSky, USGS, wheretheiss.at. Read results back briefly."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":    {"type": "STRING", "description": "overhead | radar | track | quakes | iss | show"},
+                "callsign":  {"type": "STRING", "description": "For track: flight number or callsign, e.g. EK202, SVA1020"},
+                "radius_km": {"type": "NUMBER", "description": "For overhead: search radius (default 80)"},
+                "period":    {"type": "STRING", "description": "For quakes: hour | day | week"},
+                "min_mag":   {"type": "NUMBER", "description": "For quakes: minimum magnitude (default 4)"},
+                "focus":     {"type": "STRING", "description": "For show: home | iss | 'lat,lon'"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "face_id",
+        "description": (
+            "Faces through the camera. scan = who is in front of the camera: enrolled people by "
+            "name and saved profile, everyone else as 'someone I don't know' ('scan nearby faces', "
+            "'who's here'). whoami = 'who am I', 'what do you know about me', 'do you recognise "
+            "me': recognises the person asking and reads their saved profile. lookup_me = the "
+            "OWNER asks to be looked up on the web ('search the web for me', 'what's online about "
+            "me'): the camera confirms it is the owner, then it runs a normal web search by their "
+            "saved name and returns what's public; if it returns [ASK_USER], ask whether to save "
+            "the new details and call save_lookup only on a clear yes. It never searches for "
+            "anyone other than the owner and never searches from a face -- do not offer to look "
+            "up strangers. enroll = 'remember this face as <name>'. identify = name who's in "
+            "view. forget / list / details = manage saved faces and profiles. There is no age "
+            "or gender guessing."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":    {"type": "STRING", "description": "scan | whoami | lookup_me | save_lookup | enroll | identify | forget | list | details"},
+                "name":      {"type": "STRING", "description": "For enroll/forget/details: the person's name"},
+                "attribute": {"type": "STRING", "description": "For details: which saved fact (school, age, ...)"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "improvise",
+        "description": (
+            "IMPROVISING MODE: the user wants a message or email written FOR them -- they gave "
+            "the intent, not the words ('send a message to Sarah asking if we can go for dinner', "
+            "'write an email to my advisor asking to switch my courses to business', 'reply to "
+            "Dad and tell him I'll be late'). YOU compose the text, then this tool gates it: "
+            "context (optional, for replies) = get the last message from that person and what "
+            "is known about them; propose = park your draft -- the result tells you to READ IT "
+            "BACK WORD FOR WORD and ask whether to send; send = deliver it, ONLY after the user "
+            "has clearly said yes; cancel = drop it. Never send on the propose call, never skip "
+            "the read-back, and if the user wants changes call propose again. Dictated messages "
+            "where the user said the exact words go through imessage / send_message instead."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":  {"type": "STRING", "description": "context | propose | send | cancel | status"},
+                "channel": {"type": "STRING", "description": "imessage | email | whatsapp | telegram (default: email if the recipient is an address, else imessage)"},
+                "to":      {"type": "STRING", "description": "Recipient name, number or address"},
+                "body":    {"type": "STRING", "description": "The message you composed, for propose"},
+                "subject": {"type": "STRING", "description": "Email subject, for propose (email only)"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "gesture_learn",
+        "description": (
+            "Learn the user's hand gestures from the webcam, like voice_lock learns their voice. "
+            "learn = walk the user through it now: for each gesture it asks for ~15 seconds of the "
+            "gesture (spoken cues cover angles and distances), then ~15 seconds of each everyday "
+            "movement that looks like THAT gesture (hand on chin, hair, reaching across the screen, "
+            "holding a pen...) so it knows not to fire on those. Everything is narrated aloud and "
+            "beeped -- call it as soon as they ask, do not explain first. Takes ~7 minutes for all "
+            "five; pass gestures=['pinch'] to practise just one ('learn my pinch again'). "
+            "Every session ADDS to what it already knows, so repeat takes in different light or "
+            "at a different angle keep making it better -- pass replace=true ONLY if a take went "
+            "badly and should be thrown away. status = which gestures are learned. "
+            "forget = erase recorded gestures (all, or the ones named). retrain = rebuild the model "
+            "from what is recorded. Use for 'learn my gestures', 'learn my hand movements', "
+            "'teach you my pinch', 'redo the fist', 'which gestures do you know', 'forget my gestures'."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":   {"type": "STRING", "description": "learn | status | forget | retrain"},
+                "gestures": {"type": "ARRAY", "items": {"type": "STRING"},
+                             "description": "Subset to learn/forget: pinch, fist, open_palm, dial_volume, dial_brightness (default: all)"},
+                "replace":  {"type": "BOOLEAN", "description": "Discard this gesture's existing frames instead of adding to them (default false)"},
+                "seconds":  {"type": "INTEGER", "description": "Seconds per clip (default 15)"},
+                "distractors": {"type": "BOOLEAN", "description": "Also record the don't-fire movements for each gesture (default true)"},
             },
             "required": ["action"]
         }
@@ -716,53 +1132,6 @@ TOOL_DECLARATIONS = [
                 "year":          {"type": "INTEGER", "description": "Year for holidays (default: current year)"},
                 "ip":            {"type": "STRING", "description": "IP address for ip_geo (default: current IP)"},
                 "limit":         {"type": "INTEGER", "description": "Number of articles for space_news (default: 5)"},
-            },
-            "required": ["action"]
-        }
-    },
-    {
-        "name": "google_calendar",
-        "description": (
-            "Full Google Calendar access via OAuth. List events, create events with "
-            "time/location/description, search events, delete events, list calendars. "
-            "Use when the user specifically asks about Google Calendar or needs OAuth-based calendar access."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "action":      {"type": "STRING", "description": "list_events | create_event | search_events | delete_event | list_calendars"},
-                "days_ahead":  {"type": "INTEGER", "description": "Days ahead for list/search (default: 7)"},
-                "calendar_id": {"type": "STRING", "description": "Calendar ID (default: primary)"},
-                "summary":     {"type": "STRING", "description": "Event title for create_event"},
-                "start":       {"type": "STRING", "description": "Start datetime ISO format for create_event"},
-                "end":         {"type": "STRING", "description": "End datetime ISO format for create_event"},
-                "description": {"type": "STRING", "description": "Event description"},
-                "location":    {"type": "STRING", "description": "Event location"},
-                "query":       {"type": "STRING", "description": "Search query for search_events"},
-                "event_id":    {"type": "STRING", "description": "Event ID for delete_event"},
-            },
-            "required": ["action"]
-        }
-    },
-    {
-        "name": "gmail_control",
-        "description": (
-            "Gmail access via OAuth (DRAFT-ONLY — never auto-sends). "
-            "Read inbox, count unread, read full emails, search with Gmail query syntax, "
-            "create email drafts, list labels. "
-            "Use when the user specifically asks about Gmail. "
-            "SAFETY: This tool can only create drafts, never send emails directly."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "action":     {"type": "STRING", "description": "get_inbox | unread_count | read_email | search | create_draft | list_labels"},
-                "count":      {"type": "INTEGER", "description": "Number of emails for get_inbox (default: 10)"},
-                "message_id": {"type": "STRING", "description": "Message ID for read_email"},
-                "query":      {"type": "STRING", "description": "Gmail search query for search"},
-                "to":         {"type": "STRING", "description": "Recipient for create_draft"},
-                "subject":    {"type": "STRING", "description": "Subject for create_draft"},
-                "body":       {"type": "STRING", "description": "Body for create_draft"},
             },
             "required": ["action"]
         }
@@ -796,7 +1165,10 @@ TOOL_DECLARATIONS = [
         "name": "hub_control",
         "description": (
             "Shows or hides the full dashboard window (the 'hub'), and opens it "
-            "directly onto one of its subsections. "
+            "directly onto one of its subsections. Sections 'screen' (the desktop "
+            "as you see it, with your marks), 'camera' and 'tasks' switch the hub's "
+            "centre view — use them when the user asks to see what you see or what "
+            "you are doing. "
             "The assistant normally runs as a small floating orb with no window; "
             "call this with action='open' when the user asks to see the "
             "interface, dashboard, hub, panel or HUD, and action='close' when "
@@ -817,7 +1189,7 @@ TOOL_DECLARATIONS = [
                 "section": {
                     "type": "STRING",
                     "description": (
-                        "Subsection to land on: overview | monitor | logs | "
+                        "Subsection to land on: overview | skills | planner | telemetry | logs | "
                         "files | content | memory | plugins | audio | settings "
                         "| remote"
                     ),
@@ -961,6 +1333,103 @@ TOOL_DECLARATIONS = [
         }
     },
     {
+        "name": "maps",
+        "description": (
+            "JARVIS's own map (hub Globe tab -> MAP mode): routes with travel time and turn-by-turn directions, "
+            "nearby places, saved destinations. route = 'how long to X', 'directions to X', 'get me to school' "
+            "(destination: an address, a place name, or a saved place like home/work/school; mode car|bike|walk|plane; "
+            "times for every mode come back too). nearby = 'coffee shops near me', 'nearest pharmacy', 'anywhere to "
+            "eat around here' (query). recommend = a request needing judgement ('somewhere I can take my family for dinner', "
+            "'a quiet cafe to study', 'something fun to do tonight') -> real nearby places chosen with reasons (query = "
+            "their words). save_place = 'save <address> as work', 'save this place as gym' (name + address, "
+            "or address 'here'). places | delete_place | where. ALWAYS use this for maps, directions and places -- use "
+            "apple_maps ONLY if the user explicitly says 'Apple Maps'. (On their iPhone, the `phone` tool sends routes "
+            "to the phone instead.)"
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":      {"type": "STRING", "description": "route | nearby | recommend | save_place | places | delete_place | where | apple_maps"},
+                "destination": {"type": "STRING", "description": "route / apple_maps: where to (address, place, or saved name)"},
+                "origin":      {"type": "STRING", "description": "route: start, if not the user's current location"},
+                "mode":        {"type": "STRING", "description": "route: car | bike | walk | plane"},
+                "query":       {"type": "STRING", "description": "nearby: what to look for (coffee, sushi, gas station...)"},
+                "radius_km":   {"type": "NUMBER", "description": "nearby: search radius (default 5)"},
+                "name":        {"type": "STRING", "description": "save_place / delete_place: e.g. home, work, school"},
+                "address":     {"type": "STRING", "description": "save_place: the address or place, or 'here'"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "watch",
+        "description": (
+            "Watch the video playing on the user's screen WITH them (YouTube in the browser, or any video): "
+            "it reads the transcript, knows where they are in the video, and sees the frames. ask = any question "
+            "about it ('what's this video about', 'explain the principle', 'what did he just say', 'what is he "
+            "doing now', 'how do I set this up' -> step-by-step from the video, with timestamps). start = 'watch "
+            "this with me'. stop = 'stop watching'. Prefer this over screen_process whenever a video is involved."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":   {"type": "STRING", "description": "ask | start | stop | status"},
+                "question": {"type": "STRING", "description": "For ask: the user's question, in their words"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "phone",
+        "description": (
+            "Do something ON the user's iPhone through the JARVIS phone app (one-tap cards there): "
+            "directions = Apple Maps route ON THE PHONE ('send directions to my phone', 'navigate to school on my "
+            "phone') with destination and mode driving|walking|transit; map = find a place ('coffee near me'); "
+            "call / facetime = who (contact name or number) -- from the PHONE, not the Mac; text = who + message "
+            "(opens Messages pre-filled; they press send); shortcut = run one of their iOS Shortcuts by name "
+            "(set an iPhone alarm, Focus, HomeKit scenes...); open = an https link on the phone; note = put text on "
+            "the phone (a list, an address, something to copy). Use when the user is on their phone or says "
+            "'on my phone'. Notes, reminders and calendar don't need this -- they sync to the phone by themselves."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":      {"type": "STRING", "description": "directions | map | call | facetime | text | shortcut | open | note"},
+                "destination": {"type": "STRING", "description": "directions: where to"},
+                "mode":        {"type": "STRING", "description": "directions: driving | walking | transit"},
+                "query":       {"type": "STRING", "description": "map: what to search for"},
+                "who":         {"type": "STRING", "description": "call / facetime / text: contact name or number"},
+                "message":     {"type": "STRING", "description": "text: the message body"},
+                "name":        {"type": "STRING", "description": "shortcut: the Shortcut's exact name"},
+                "input":       {"type": "STRING", "description": "shortcut: optional text input"},
+                "url":         {"type": "STRING", "description": "open: an https URL"},
+                "text":        {"type": "STRING", "description": "note: the text"},
+                "label":       {"type": "STRING", "description": "open/note: a short title"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "journal",
+        "description": (
+            "Your journal of past conversations with the user, by day: what they asked for and what got done. "
+            "Use ONLY when the user asks about the past -- 'what did we do on October 5th', 'what did we talk "
+            "about yesterday', 'when did we work on the essay', 'what have we done this week'. recall = one day "
+            "or a range (when: 'yesterday', '2026-10-05', 'last week', '2026-10-01 to 2026-10-04', 'last "
+            "monday'); search = find the days about a topic; recent = the last few days. Instant, local. "
+            "Answer from the summary in a sentence or two; never volunteer journal contents unasked."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {"type": "STRING", "description": "recall | search | recent"},
+                "when":   {"type": "STRING", "description": "For recall: a date (YYYY-MM-DD preferred), 'yesterday', 'last week', or 'A to B'"},
+                "query":  {"type": "STRING", "description": "For search: what it was about"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
         "name": "recall_memory",
         "description": (
             "Look up a fact you have stored about the user but which is NOT in "
@@ -1063,7 +1532,13 @@ class JarvisLive:
         self._loop                = None
         self._is_speaking         = False
         self._speaking_lock       = threading.Lock()
+        self._speech_out: SpeechOutput | None = None   # the speaker, once open
+        self._voice_gate: VoiceGate | None = None      # the mic's speaker filter
         self._phone_active        = False   # True while phone mic is streaming; pauses PC mic
+        self._mic_hold            = False   # True while a tool narrates aloud (gesture enrolment)
+        self._duplex              = False   # mic stays open while JARVIS speaks (headphones: barge-in)
+        self._running_tools: dict[str, tuple[str, asyncio.Task]] = {}   # call id -> (tool, task)
+        self._stopped_tools: set[str] = set()                           # ids the user pressed STOP on
         self._pending_vision       = None    # (img_bytes, mime_type, question, angle) to inject after tool response
         self._vision_cam_active    = False   # True if camera was opened for vision → auto-close after response
         self._vision_close_pending = False   # True after vision injected; next turn_complete closes camera
@@ -1073,6 +1548,7 @@ class JarvisLive:
         self.ui.on_text_command   = self._on_text_command
         self.ui.on_remote_clicked = self._make_remote_key
         self.ui.on_interrupt      = self.interrupt
+        self.ui.on_stop_task      = self.stop_task
         # Pinch-tap / double-click on the orb: unmuting is handled by the UI,
         # this just tells the live session someone is about to speak.
         self.ui.on_wake           = self._on_wake
@@ -1101,8 +1577,15 @@ class JarvisLive:
         self._briefing_sent    = False          # morning briefing fires once per process
         self._sys_monitor      = SystemMonitor()  # persistent cooldown state
         self._proactive        = ProactiveEngine()
+        # Timers, alarms, focus sessions, scheduled routines: one clock thread.
+        from core import scheduler as _sch
+        self._sched = _sch.get()
+        self._sched.on_fire = self._on_schedule
+        self._sched.start()
         self._last_user_speech = time.monotonic()  # updated on every user utterance
         self._session_log: list[str] = []          # conversation turns for end-of-session summary
+        self._journal_turns: list[str] = []        # turns not yet written to the journal
+        self._journal_busy = False
 
         self._enhanced_live = True  # affective dialog + proactive audio; auto-disabled if the server rejects them
         _core_names = {t["name"] for t in TOOL_DECLARATIONS}
@@ -1112,6 +1595,8 @@ class JarvisLive:
             logger=lambda msg: (print(f"[Plugins] {msg}"), self.ui.write_log(f"SYS: {msg}")),
         )
         self.ui.get_plugins = self._plugin_registry.list_for_ui
+        if getattr(self.ui, "plugins", None) is not None:
+            self.ui.plugins.attach(self._plugin_registry, reconnect=self.request_reconnect)   # pages, Holo, services
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
 
     def plugin_say(self, instruction: str) -> None:
@@ -1188,6 +1673,17 @@ class JarvisLive:
         )
         raise _ReconnectSignal(keep_context=keep)
 
+    def _approve_phone(self, pair_id: str, device: str, addr: str) -> None:
+        """A phone used the pairing code: only the owner, at the Mac, lets it in."""
+        from core import confirm as _confirm
+        dash = self._dashboard
+        _confirm.request(
+            key=f"pair-{pair_id}", title=f"Pair {device} with {self._asst_name}",
+            detail=(f"A {device} on {addr} used the pairing code. Approve (or Touch ID) only if it is "
+                    "yours -- it will be able to talk to and control JARVIS."),
+            run=lambda: dash.approve(pair_id))
+        self.ui.write_log(f"SYS: {device} wants to pair — confirm on screen or with Touch ID.")
+
     def _make_remote_key(self):
         """Called from Qt main thread when user presses Remote Control."""
         if self._dashboard is None:
@@ -1197,12 +1693,30 @@ class JarvisLive:
             )
             return None
         key    = self._dashboard.new_key()
-        url    = self._dashboard.get_url()
+        # With a Tailscale certificate the trusted address works at home and away
+        # (and is the only one iOS gives the microphone to), so the QR uses it.
+        url    = (self._dashboard.get_remote_url() if getattr(self._dashboard, "_ts_name", "")
+                  else self._dashboard.get_url())
         manual = self._dashboard.get_manual_url()
+        remote = self._dashboard.get_remote_url()
+        if remote:
+            self.ui.write_log(f"SYS: Away from home, use {remote}/auto-login?key={key}")
         return url, key, f"{url}/auto-login?key={key}", manual
 
     def _on_text_command(self, text: str):
         if not self._loop or not self.session:
+            return
+        # The local model is the reserve, not the first choice. Measured on
+        # this machine it routes in ~4.1s against ~0.5s for Gemini, so
+        # preferring it would make every command slower -- but it has no
+        # quota, and Gemini's free tier is 500 requests a day. So it runs
+        # when the session is not there to ask: no connection, or the
+        # quota spent. That is the failure this was built for.
+        # `local_first` (config) makes the local model the default for typed
+        # commands: it answers what it is sure of, offline and with no quota,
+        # and hands the rest to Gemini. Off, it is the fallback for when the
+        # session is not there at all.
+        if (_LOCAL_FIRST or self.session is None) and self._try_local(text):
             return
         asyncio.run_coroutine_threadsafe(
             self.session.send_client_content(
@@ -1212,9 +1726,69 @@ class JarvisLive:
             self._loop
         )
 
+    def local_available(self) -> bool:
+        """Is there a trained local model to fall back on?"""
+        return bool(_LOCAL_ROUTER)
+
+    def _try_local(self, text: str) -> bool:
+        """Run `text` locally if the small model is confident. True if handled.
+
+        Deliberately total in its error handling: a local model that throws,
+        mis-parses or has never been trained must cost nothing but a log line,
+        because the network path behind it always works.
+        """
+        if not _LOCAL_ROUTER:
+            return False
+        try:
+            from brain.local_brain import get as _get_brain
+            call = _get_brain().route(text)      # safe tools only; see SAFE_TOOLS
+            if not call:
+                return False
+
+            class _Shim:                      # what _execute_tool expects
+                id = "local"
+                name = call["tool"]
+                args = call["args"]
+
+            self.ui.write_log(
+                f"[local] {call['tool']} ({call['confidence']:.2f}, {call['ms']:.0f} ms)")
+            asyncio.run_coroutine_threadsafe(
+                self._run_local_call(_Shim(), text), self._loop)
+            return True
+        except Exception as exc:
+            print(f"[local] declined ({exc}); using Gemini")
+            return False
+
+    async def _run_local_call(self, shim, said: str) -> None:
+        """Execute a locally-routed call, and tell Gemini what happened.
+
+        The session is still the thing that speaks, and it has to know an
+        action occurred or its next answer will contradict the machine.
+        """
+        try:
+            fr = await self._execute_tool(shim)
+            self._report_done(shim.name, fr)
+            result = (fr.response or {}).get("result", "")
+            if self.session:
+                await self.session.send_client_content(
+                    turns={"parts": [{"text":
+                        f"[LOCAL_ACTION] The user said: {said!r}. I already ran "
+                        f"{shim.name} locally and it returned: {result}. "
+                        "Tell them the outcome in one short sentence. Do not "
+                        "call the tool again."}]},
+                    turn_complete=True)
+        except Exception as exc:
+            print(f"[local] execution failed ({exc}); handing to Gemini")
+            if self.session:
+                await self.session.send_client_content(
+                    turns={"parts": [{"text": said}]}, turn_complete=True)
+
     def set_speaking(self, value: bool):
         with self._speaking_lock:
+            changed = self._is_speaking != value
             self._is_speaking = value
+        if changed and self._voice_gate is not None:
+            self._voice_gate.assistant_speaking(value)   # a reply to you keeps the conversation trusted
         if value:
             self.ui.set_state("SPEAKING")
         elif not self.ui.muted:
@@ -1249,6 +1823,7 @@ class JarvisLive:
     def interrupt(self) -> None:
         """Stop JARVIS mid-speech: drain queued audio and open mic immediately."""
         self._interrupted = True
+        _screen_agent_mod.stop()          # and drop any screen takeover in progress
         q = self.audio_in_queue
         if q:
             drained = 0
@@ -1260,10 +1835,124 @@ class JarvisLive:
                     break
             if drained:
                 print(f"[JARVIS] ✋ Interrupted — {drained} audio chunks discarded")
+        if self._speech_out is not None:
+            self._speech_out.clear()
         self.set_speaking(False)
         if self._turn_done_event:
             self._turn_done_event.clear()
         self.ui.write_log("SYS: Interrupted — listening...")
+
+    async def _run_stoppable(self, fc, key: str) -> types.FunctionResponse:
+        """Run one tool call as its own task, so the TASKS view's STOP can end it.
+
+        A tool runs inside the receive loop, so while it works nothing else the
+        session says is read -- a stuck tool used to mean a deaf JARVIS. STOP
+        cancels the task: the model is told at once, the loop moves on. Work
+        already handed to a thread cannot be killed mid-flight; it finishes in
+        the background and its result is thrown away. Tools with their own
+        stop switch (the screen agent) are told to halt as well.
+        """
+        task = asyncio.ensure_future(self._execute_tool(fc))
+        self._running_tools[key] = (fc.name, task)
+        try:
+            fr = await task
+            self._report_done(fc.name, fr, key)
+            return fr
+        except asyncio.CancelledError:
+            if key not in self._stopped_tools:
+                task.cancel()
+                raise                                   # the session itself is going down
+            self._stopped_tools.discard(key)
+            if fc.name == "screen_process":
+                self._vision_busy = False
+            if not self.ui.muted:
+                self.ui.set_state("LISTENING")
+            self.ui.task_finished(fc.name, "Stopped by you", ok=False, call_id=key)
+            print(f"[JARVIS] ■ {fc.name} stopped by the user")
+            return types.FunctionResponse(id=fc.id, name=fc.name, response={"result": (
+                "The user pressed STOP on this task and it was cancelled before it finished. "
+                "Acknowledge in a few words; do not retry unless they ask.")})
+        finally:
+            self._running_tools.pop(key, None)
+
+    def _report_done(self, name: str, fr, key: str | None = None) -> None:
+        """Every path out of a tool -- early returns included -- ends its TASKS row."""
+        result = str((fr.response or {}).get("result", "")) if fr is not None else ""
+        self.ui.task_finished(name, result, ok=not result.startswith(("Tool '", "Unknown tool")), call_id=key)
+        if name not in ("journal", "recall_memory", "save_memory", "hub_control", "orb_control"):
+            self._journal_turns.append(f"[did {name}] {result[:140]}")   # what got done, for the journal
+
+    def stop_task(self, key: str | None = None) -> int:
+        """STOP from the hub (any thread): one call id, or None for all. Returns how many."""
+        loop = self._loop
+        if loop is None:
+            return 0
+        stopped = 0
+        for k, (name, task) in list(self._running_tools.items()):
+            if key not in (None, k) or task.done():
+                continue
+            self._stopped_tools.add(k)
+            loop.call_soon_threadsafe(task.cancel)
+            stopped += 1
+            if name == "screen_agent":
+                try:
+                    _screen_agent_mod.stop()
+                except Exception:
+                    pass
+        return stopped
+
+    def _barge_in(self) -> None:
+        """The server heard the user cut in: silence the reply now. Unlike
+        interrupt(), later audio is NOT discarded -- it is the new answer."""
+        q = self.audio_in_queue
+        while q is not None:
+            try:
+                q.get_nowait()
+            except Exception:
+                break
+        if self._speech_out is not None:
+            self._speech_out.clear()
+        self.set_speaking(False)
+
+    def _on_schedule(self, item, ev: dict) -> None:
+        """Scheduler thread: a timer/alarm/focus phase/routine came due."""
+        from core.scheduler import fmt_duration
+        if item.kind == "routine":
+            from actions.routines import find, run_text
+            hit = find(item.label)
+            if not hit:
+                return
+            self.ui.notify(f"Routine · {hit[1].get('title') or hit[0]}", "Running it now.", "routine", timeout=6)
+            if not self.ui.quiet:
+                self.speak(run_text(*hit, scheduled=True))
+            return
+        self.ui.schedule_fired(item, ev)
+        if self._dashboard is not None and self._loop is not None:
+            title = {"timer": item.label, "alarm": item.label}.get(item.kind, "Focus")
+            asyncio.run_coroutine_threadsafe(self._dashboard.broadcast(
+                {"type": "notify", "kind": item.kind, "title": title, "event": ev.get("type"), "ts": time.time()}),
+                self._loop)
+        if self.ui.quiet:
+            return                                   # meeting: the card is enough
+        et = ev.get("type")
+        if item.kind == "timer":
+            what = f"the '{item.label}' timer" if not (item.label or "x")[0].isdigit() else f"the {item.label} timer"
+            line = (f"[TIMER] {what} finished while you were offline." if ev.get("late") else
+                    f"[TIMER] {what} ({fmt_duration(item.duration)}) just finished.")
+            self.speak(line + " Tell the user in one short sentence.")
+        elif item.kind == "alarm":
+            self.speak(f"[ALARM] It's {time.strftime('%-I:%M %p')} -- the '{item.label}' alarm. "
+                       "Tell the user briefly and warmly; if it's morning, a one-line good morning.")
+        elif et == "focus_phase":
+            ph = ev.get("phase")
+            if ph == "work":
+                self.speak(f"[FOCUS] Break over; round {ev.get('cycle')} of {ev.get('cycles')} starts now, "
+                           f"{ev.get('minutes')} minutes. One short line, then stay quiet.")
+            else:
+                self.speak(f"[FOCUS] Round {ev.get('cycle')} of {ev.get('cycles')} done; {ev.get('minutes')} minute "
+                           f"{'long ' if ph == 'long_break' else ''}break. One short, encouraging line.")
+        elif et == "focus_complete":
+            self.speak(f"[FOCUS] The focus session is complete: {ev.get('cycles')} rounds. Congratulate them in one line.")
 
     def speak(self, text: str):
         if not self._loop or not self.session:
@@ -1303,6 +1992,7 @@ class JarvisLive:
             self._asst_name = (_cfg.get("assistant_name") or "JARVIS").strip()
             _user_name = (_cfg.get("user_name") or "").strip()
         except Exception:
+            _cfg = {}
             self._asst_name = "JARVIS"
             _user_name = ""
 
@@ -1334,6 +2024,17 @@ class JarvisLive:
             f"{_addr}\n\n"
         )
 
+        # How the voice actually sounds. The prebuilt voice supplies the
+        # timbre; everything that makes it read as JARVIS rather than a
+        # generic assistant -- the accent, the unhurried cadence, the
+        # deadpan -- is direction, and the native-audio model does take
+        # direction. Kept separate from the personality prompt because it
+        # governs delivery, not content, and because it has to bend around
+        # the language rule below: the accent applies to English, the
+        # restraint applies in every language.
+        from core import voice_style as _vs
+        delivery_ctx = _vs.delivery()          # passion + accent sliders (Settings)
+
         # The interface is an orb, not a window. Say so, so the assistant does
         # not describe a dashboard the user cannot see.
         surface_ctx = (
@@ -1347,7 +2048,9 @@ class JarvisLive:
             "control: a clap wakes you when you are asleep or muted and opens "
             "the hub otherwise, an open palm swiped sideways hides the hub, a "
             "pinch-tap wakes you, a palm pushed at the camera stops you, a "
-            "pinch-drag moves the orb, one raised finger dragged up or down "
+            "pinch-drag moves the orb, pinching with BOTH hands and pulling them "
+            "apart or pushing them together makes the orb bigger or smaller, one "
+            "raised finger dragged up or down "
             "changes the volume, and two raised fingers change screen "
             "brightness. Those two adjust the machine directly without going "
             "through you, so do not narrate them. Say 'hide' to put the orb away and 'show' to bring it back, "
@@ -1356,7 +2059,7 @@ class JarvisLive:
             "straight onto that section.\n\n"
         )
 
-        parts = [time_ctx, identity_ctx, surface_ctx]
+        parts = [time_ctx, identity_ctx, delivery_ctx, surface_ctx]
         if mem_str:
             parts.append(mem_str)
         parts.append(sys_prompt)
@@ -1386,12 +2089,49 @@ class JarvisLive:
                 )
             ),
         )
+        # Turn detection is the model's, server side; these are its knobs.
+        # The defaults are tuned for a call with a stranger and wait a long
+        # beat after you stop before answering. A high-sensitivity start
+        # catches the first syllable of a quiet request, a high-sensitivity
+        # end with a short silence window turns the answer round fast, and
+        # the voice lock (when enrolled) is what keeps a sensitive start from
+        # being set off by the room. `stt_silence_ms` in config trades speed
+        # for tolerance of mid-sentence pauses.
+        def _sens(key, enum, default="high"):
+            v = str(_cfg.get(key) or default).strip().upper()
+            return getattr(enum, f"{enum.__name__.replace('Sensitivity', '').upper()}_SENSITIVITY_{v}",
+                           getattr(enum, f"{enum.__name__.replace('Sensitivity', '').upper()}_SENSITIVITY_HIGH"))
+        _silence = int(_cfg.get("stt_silence_ms") or 300)     # end of your sentence -> answer, sooner
+        cfg["realtime_input_config"] = types.RealtimeInputConfig(
+            automatic_activity_detection=types.AutomaticActivityDetection(
+                start_of_speech_sensitivity=_sens("stt_start_sensitivity", types.StartSensitivity),
+                end_of_speech_sensitivity=_sens("stt_end_sensitivity", types.EndSensitivity),
+                prefix_padding_ms=int(_cfg.get("stt_prefix_ms") or 60),
+                silence_duration_ms=max(150, min(_silence, 2000)),
+            )
+        )
         if self._enhanced_live:
             # Affective dialog: JARVIS hears tone/emotion and adapts its voice.
-            # Proactive audio: JARVIS stays silent when speech isn't addressed
-            # to it (background chatter, talking to someone else in the room).
             cfg["enable_affective_dialog"] = True
-            cfg["proactivity"] = types.ProactivityConfig(proactive_audio=True)
+            # Google Search inside the live session: a quick fact ("who won last
+            # night") is looked up server-side mid-answer, with no round trip
+            # through our web_search tool and a second model. (Rejected? The
+            # enhanced fallback below reconnects without it.)
+            if _cfg.get("live_google_search", True):
+                cfg["tools"] = list(cfg["tools"]) + [{"google_search": {}}]
+            # Proactive audio lets the model decide speech "wasn't for it" and
+            # stay silent -- which, to the person who was talking to it, reads
+            # as JARVIS not hearing them. The voice lock already keeps other
+            # people out, so it is off unless `live_proactive` asks for it.
+            if _cfg.get("live_proactive", False):
+                cfg["proactivity"] = types.ProactivityConfig(proactive_audio=True)
+            # Cap the thinking a spoken turn may do before it answers. Tool
+            # choice still gets a little; small talk no longer waits on it.
+            # (-1 = the model's own dynamic budget.) Rejected by the server?
+            # The enhanced-feature fallback below reconnects without it.
+            _tb = int(_cfg.get("live_thinking_budget", 0))         # speak first: no silent thinking pause
+            if _tb >= 0:
+                cfg["thinking_config"] = types.ThinkingConfig(thinking_budget=_tb)
         return types.LiveConnectConfig(**cfg)
 
     async def _execute_tool(self, fc) -> types.FunctionResponse:
@@ -1400,6 +2140,15 @@ class JarvisLive:
 
         print(f"[JARVIS] 🔧 {name}  {args}")
         self.ui.set_state("THINKING")
+
+        # A locked Mac takes orders from the owner's phone only. Everything
+        # that could act on the machine is refused until it is unlocked.
+        if _guardian.state.locked and name != "guardian":
+            return types.FunctionResponse(
+                id=fc.id, name=name,
+                response={"result": ("The Mac is locked by the guardian. Only the owner can "
+                                     "unlock it, from their phone. Say so, briefly.")},
+            )
 
         if name == "save_memory":
             category = args.get("category", "notes")
@@ -1419,7 +2168,37 @@ class JarvisLive:
         result = "Done."
 
         try:
-            if name == "recall_memory":
+            if name == "maps":
+                from actions.maps import maps as _maps_tool
+                r = await loop.run_in_executor(None, lambda: _maps_tool(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "watch":
+                from actions.video_watch import watch as _watch_tool
+                r = await loop.run_in_executor(None, lambda: _watch_tool(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "phone":
+                from actions import phone_link as _pl
+                act = await loop.run_in_executor(None, lambda: _pl.build(args))
+                phones = 0
+                if "error" not in act and self._dashboard is not None:
+                    phones = await self._dashboard.phone_action(act["kind"], act["url"], act["label"], act["text"])
+                result = _pl.describe(act, phones)
+
+            elif name == "journal":
+                from memory import journal as _journal
+                act = str(args.get("action") or "recall").lower()
+                if act == "search":
+                    result = await asyncio.to_thread(_journal.search, str(args.get("query") or ""))
+                elif act == "recent":
+                    result = await asyncio.to_thread(_journal.recent, 7)
+                else:
+                    result = await asyncio.to_thread(_journal.recall, str(args.get("when") or "today"))
+                if self._journal_turns and act != "search":
+                    result += "\n(Today's latest conversation isn't filed yet; it is in your context.)"
+
+            elif name == "recall_memory":
                 # Local file search: no network, no second model. Kept out of
                 # the executor deliberately — it is a dictionary scan over a few
                 # hundred short strings, and a thread hop would cost more than
@@ -1449,6 +2228,10 @@ class JarvisLive:
 
             elif name == "file_controller":
                 r = await loop.run_in_executor(None, lambda: file_controller(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "create_document":
+                r = await loop.run_in_executor(None, lambda: creator(parameters=args, player=self.ui))
                 result = r or "Done."
 
             elif name == "send_message":
@@ -1510,6 +2293,10 @@ class JarvisLive:
                 r = await loop.run_in_executor(None, lambda: code_helper(parameters=args, player=self.ui, speak=self.speak))
                 result = r or "Done."
 
+            elif name == "self_dev":
+                r = await loop.run_in_executor(None, lambda: self_dev(parameters=args, player=self.ui))
+                result = r or "Done."
+
             elif name == "dev_agent":
                 r = await loop.run_in_executor(None, lambda: dev_agent(parameters=args, player=self.ui, speak=self.speak))
                 result = r or "Done."
@@ -1540,10 +2327,6 @@ class JarvisLive:
                 r = await loop.run_in_executor(None, lambda: game_updater(parameters=args, player=self.ui, speak=self.speak))
                 result = r or "Done."
 
-            elif name == "flight_finder":
-                r = await loop.run_in_executor(None, lambda: flight_finder(parameters=args, player=self.ui))
-                result = r or "Done."
-
             elif name == "system_status":
                 r = await loop.run_in_executor(None, get_system_status)
                 result = str(r)
@@ -1561,10 +2344,6 @@ class JarvisLive:
                 else:
                     result = "Specify action (add/remove/list) and a topic."
 
-            elif name == "spotify_control":
-                r = await loop.run_in_executor(None, lambda: spotify_control(parameters=args, player=self.ui))
-                result = r or "Done."
-
             elif name == "home_assistant":
                 r = await loop.run_in_executor(None, lambda: home_assistant(parameters=args, player=self.ui))
                 result = r or "Done."
@@ -1581,16 +2360,75 @@ class JarvisLive:
                 r = await loop.run_in_executor(None, lambda: apple_native(parameters=args, player=self.ui))
                 result = r or "Done."
 
+            elif name == "apple_reminders":
+                r = await loop.run_in_executor(None, lambda: apple_reminders(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "voice_lock":
+                r = await loop.run_in_executor(
+                    None, lambda: voice_lock(parameters=args, player=self.ui, gate=self._voice_gate)
+                )
+                result = r or "Done."
+
+            elif name == "guardian":
+                # While locked the local microphone is dropped, so a turn that
+                # reaches this tool on a locked Mac can only have come from
+                # the owner's phone -- that is the whole authorisation.
+                _src = "phone" if _guardian.state.locked else "local"
+                r = await loop.run_in_executor(
+                    None, lambda: guardian_control(parameters=args, player=self.ui, source=_src)
+                )
+                result = r or "Done."
+
+            elif name == "screen_agent":
+                r = await loop.run_in_executor(None, lambda: screen_agent(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "sketchlab":
+                r = await loop.run_in_executor(None, lambda: sketchlab(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "timer":
+                r = await loop.run_in_executor(None, lambda: timer(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "routine":
+                r = await loop.run_in_executor(None, lambda: routine(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "highlight":
+                r = await loop.run_in_executor(None, lambda: highlight(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "world":
+                r = await loop.run_in_executor(None, lambda: world(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "face_id":
+                r = await loop.run_in_executor(None, lambda: face_id(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "improvise":
+                r = await loop.run_in_executor(None, lambda: improvise(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "gesture_learn":
+                # The session talks the user through each clip out loud, so
+                # the microphone is held shut for its duration -- otherwise
+                # the model hears the narration as the user speaking.
+                from core.gestures import get_engine as _get_engine
+                self._mic_hold = True
+                try:
+                    r = await loop.run_in_executor(
+                        None, lambda: gesture_learn(parameters=args, player=self.ui,
+                                                    engine=_get_engine())
+                    )
+                finally:
+                    self._mic_hold = False
+                result = r or "Done."
+
             elif name == "public_data":
                 r = await loop.run_in_executor(None, lambda: public_data(parameters=args, player=self.ui))
-                result = r or "Done."
-
-            elif name == "google_calendar":
-                r = await loop.run_in_executor(None, lambda: google_calendar(parameters=args, player=self.ui))
-                result = r or "Done."
-
-            elif name == "gmail_control":
-                r = await loop.run_in_executor(None, lambda: gmail_control(parameters=args, player=self.ui))
                 result = r or "Done."
 
             elif name == "imessage":
@@ -1646,6 +2484,7 @@ class JarvisLive:
                         except Exception:
                             pass
                     await asyncio.sleep(1.5)
+                    await asyncio.to_thread(plugin_host.shutdown_all)   # e.g. the power-down cinematic
                     import os as _os
                     _os._exit(0)
                 asyncio.create_task(_do_shutdown())
@@ -1683,23 +2522,71 @@ class JarvisLive:
         print("[JARVIS] 🎤 Mic started")
         loop = asyncio.get_event_loop()
 
-        def callback(indata, frames, time_info, status):
-            with self._speaking_lock:
-                jarvis_speaking = self._is_speaking
-            if not jarvis_speaking and not self.ui.muted and not self._phone_active:
-                data = indata.tobytes()
-                loop.call_soon_threadsafe(
-                    self._put_latest,
-                    self.out_queue,
-                    {"data": data, "mime_type": "audio/pcm"}
+        def _send(data: bytes) -> None:
+            loop.call_soon_threadsafe(
+                self._put_latest,
+                self.out_queue,
+                {"data": data, "mime_type": "audio/pcm"}
+            )
+
+        # The voice lock sits between the microphone and the model. With no
+        # voice enrolled it passes everything through; with one, only that
+        # speaker's audio goes on and everyone else becomes silence. It is
+        # built once per process and survives reconnects; only the send
+        # target is rebound here because the event loop may be new.
+        if self._voice_gate is None:
+            try:
+                self._voice_gate = VoiceGate(
+                    on_output=_send,
+                    speaking_fn=lambda: self._is_speaking,
+                    enabled=_voice_lock_wanted(),
+                    log=lambda m: (print(f"[VoiceLock] {m}"), self.ui.write_log(f"SYS: voice lock — {m}")),
                 )
-                # Feed the live mic level to the HUD so the waveform reacts to
-                # the user's actual voice while listening. Purely cosmetic — any
-                # failure here must never disturb the mic.
-                try:
-                    self.ui.set_audio_level(_pcm_level(indata))
-                except Exception:
-                    pass
+                print(f"[VoiceLock] {self._voice_gate.status()}")
+            except Exception as _exc:
+                print(f"[VoiceLock] unavailable ({_exc}); microphone unfiltered")
+                self._voice_gate = None
+        else:
+            self._voice_gate._out = _send
+        gate = self._voice_gate
+        _mcfg = {}
+        try:
+            _mcfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
+        except Exception:
+            pass
+        from core.mic_conditioner import MicConditioner
+        cond = MicConditioner(enabled=bool(_mcfg.get("mic_autogain", True)))
+
+        # Barge-in: with the sound in your ears the mic cannot hear JARVIS, so
+        # it stays open while he talks and you can cut in ("stop", "no, the
+        # other one") -- the server notices and stops him. Through speakers
+        # the mic would hear him, so it stays closed while he speaks.
+        _saved_out = get_output_device()
+        _out_name = (_saved_out if _saved_out and audio_devices.resolve(_saved_out, "output") is not None
+                     else audio_devices.default_name("output"))      # what is really playing
+        _bi = str(_mcfg.get("barge_in", "auto")).lower()
+        self._duplex = _bi in ("on", "true", "1") or (_bi == "auto" and audio_devices.is_headphones(_out_name))
+        print(f"[JARVIS] 🎧 Barge-in {'on' if self._duplex else 'off'} (output: {_out_name or 'default'})")
+
+        def callback(indata, frames, time_info, status):
+            # Read the flag without a lock — this callback fires on the audio
+            # thread at 16 kHz; acquiring a threading.Lock here can cause
+            # priority inversion with the asyncio thread and add latency.
+            # _is_speaking is written under the lock elsewhere but reading a
+            # bool in CPython is atomic enough for this guard.
+            if ((self._is_speaking and not self._duplex) or self.ui.muted or self._phone_active
+                    or self._mic_hold or _guardian.state.locked):
+                return
+            samples = cond.process(indata[:, 0]) if cond.enabled else indata[:, 0]
+            data = samples.tobytes()
+            if gate is not None:
+                gate.feed(data)          # a queue put; the gate's own thread decides
+            else:
+                _send(data)
+            try:
+                self.ui.set_audio_level(_pcm_level(samples))
+            except Exception:
+                pass
 
         try:
             def _open_mic(dev):
@@ -1718,6 +2605,17 @@ class JarvisLive:
             # instead of raising on startup and taking the session with it.
             _mic_name = get_input_device()
             _mic_dev  = audio_devices.resolve(_mic_name, "input")
+            # A Bluetooth headset's mic (AirPods...) is narrowband call audio,
+            # and opening it drags the headset's playback into call mode too.
+            # The Mac's own mic array hears you better and keeps the AirPods
+            # in high-quality playback. `prefer_builtin_mic` = false undoes it.
+            _eff = (_mic_name if _mic_dev is not None else "") or audio_devices.default_name("input")
+            if _mcfg.get("prefer_builtin_mic", True) and audio_devices.is_bluetooth(_eff):
+                _bim = audio_devices.builtin_mic()
+                if _bim is not None:
+                    _mic_dev, _mic_name = _bim
+                    self.ui.write_log(f"SYS: Listening on the {_bim[1]} — clearer than the "
+                                      f"{_eff} mic (Settings → Controls to change).")
             if _mic_dev is not None:
                 print(f"[JARVIS] 🎤 Input device: {_mic_name}")
             try:
@@ -1770,33 +2668,43 @@ class JarvisLive:
                         else:
                             if self._turn_done_event and self._turn_done_event.is_set():
                                 self._turn_done_event.clear()
-                            # Split into ~50 ms chunks so interrupt() stops audio within 50 ms
-                            # (24000 Hz × 2 bytes/sample × 0.05 s = 2400 bytes per slice)
-                            _audio_data = response.data
-                            _SLICE = 2400
-                            for _i in range(0, len(_audio_data), _SLICE):
-                                self._put_latest(
-                                    self.audio_in_queue,
-                                    _audio_data[_i : _i + _SLICE],
-                                )
+                            # Whole burst, no eviction: the speaker buffers it
+                            # and interrupt() clears it. Nothing here may ever
+                            # decide a syllable is stale.
+                            try:
+                                self.audio_in_queue.put_nowait(response.data)
+                            except Exception:
+                                pass
 
                     if response.server_content:
                         sc = response.server_content
+
+                        # You talked over him (barge-in): the server has
+                        # already stopped generating; stop what is queued.
+                        if getattr(sc, "interrupted", False) and self._is_speaking:
+                            self._barge_in()
 
                         if sc.output_transcription and sc.output_transcription.text:
                             txt = _clean_transcript(sc.output_transcription.text)
                             if txt and txt != (out_buf[-1] if out_buf else ""):
                                 out_buf.append(txt)
+                                plugin_host.emit("transcript", "jarvis", txt)
 
                         if sc.input_transcription and sc.input_transcription.text:
                             txt = _clean_transcript(sc.input_transcription.text)
                             if txt:
                                 in_buf.append(txt)
+                                plugin_host.emit("transcript", "user", txt)
                                 self._last_user_speech = time.monotonic()
 
                         if sc.turn_complete:
                             if self._turn_done_event:
                                 self._turn_done_event.set()
+                            # The tail of an answer is usually shorter than
+                            # the pre-buffer; the model has said there is no
+                            # more, so let it play now.
+                            if self._speech_out is not None:
+                                self._speech_out.prime()
 
                             # If this turn_complete ends an interrupted response, clear the
                             # flag and skip all further processing for that turn.
@@ -1810,6 +2718,7 @@ class JarvisLive:
                             if full_in:
                                 self.ui.write_log(f"You: {full_in}")
                                 self._session_log.append(f"User: {full_in}")
+                                self._journal_turns.append(f"{datetime.now():%H:%M} User: {full_in}")
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "user",
@@ -1822,6 +2731,7 @@ class JarvisLive:
                             if full_out:
                                 self.ui.write_log(f"{self._asst_name}: {full_out}")
                                 self._session_log.append(f"{self._asst_name}: {full_out}")
+                                self._journal_turns.append(f"{self._asst_name}: {full_out}")
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "jarvis",
@@ -1863,10 +2773,22 @@ class JarvisLive:
 
                     if response.tool_call:
                         fn_responses = []
-                        for fc in response.tool_call.function_calls:
+                        calls = list(response.tool_call.function_calls)
+                        keys = []
+                        for fc in calls:
                             print(f"[JARVIS] 📞 {fc.name}")
-                            fr = await self._execute_tool(fc)
-                            fn_responses.append(fr)
+                            key = fc.id or f"{fc.name}-{time.monotonic_ns()}"
+                            keys.append(key)
+                            self.ui.task_started(fc.name, dict(fc.args or {}), call_id=key)
+                        if len(calls) > 1 and all(fc.name in PARALLEL_SAFE for fc in calls):
+                            # Several look-ups in one turn (weather + calendar +
+                            # search...): they read, never act, so run them at
+                            # once -- the turn takes as long as the slowest, not the sum.
+                            fn_responses = list(await asyncio.gather(
+                                *(self._run_stoppable(fc, k) for fc, k in zip(calls, keys))))
+                        else:
+                            for fc, key in zip(calls, keys):        # anything that acts: strictly in order
+                                fn_responses.append(await self._run_stoppable(fc, key))
                         await self.session.send_tool_response(
                             function_responses=fn_responses
                         )
@@ -1876,26 +2798,46 @@ class JarvisLive:
             raise
 
     async def _play_audio(self):
+        """Feed the speaker and keep the speaking state honest.
+
+        The heavy lifting lives in core.speech_output on PortAudio's own
+        thread. This loop only moves bytes from the receive queue into that
+        buffer -- a lock and an extend, microseconds -- and watches the
+        buffer to decide when the assistant has actually stopped talking,
+        which is when the microphone is allowed back.
+        """
         print("[JARVIS] 🔊 Play started")
 
         _spk_name = get_output_device()
         _spk_dev  = audio_devices.resolve(_spk_name, "output")
+        _bt_out   = audio_devices.is_bluetooth(_spk_name if _spk_dev is not None
+                                               else audio_devices.default_name("output"))
         if _spk_dev is not None:
             print(f"[JARVIS] 🔊 Output device: {_spk_name}")
 
+        try:
+            _acfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
+        except Exception:
+            _acfg = {}
+
         def _open_spk(dev):
-            st = sd.RawOutputStream(
-                samplerate=RECEIVE_SAMPLE_RATE,
-                channels=CHANNELS,
-                dtype="int16",
-                blocksize=CHUNK_SIZE,
-                device=dev,
+            return SpeechOutput(
+                samplerate=RECEIVE_SAMPLE_RATE, channels=CHANNELS,
+                device=dev, level_fn=_pcm_level,
+                # See core.speech_output: headroom stops the resampler
+                # clipping Gemini's hot peaks, keepalive stops the amplifier
+                # sleeping between answers and popping on the first word.
+                headroom=float(_acfg.get("speaker_headroom", 0.85)),
+                keepalive=bool(_acfg.get("speaker_keepalive", True)),
+                # Wired / built-in speakers need far less cushion than Bluetooth:
+                # the first word starts ~130 ms sooner. Bluetooth keeps the safe
+                # defaults (its own stack stalls).
+                **({} if _bt_out else {"prebuffer_ms": int(_acfg.get("speaker_prebuffer_ms", 90)),
+                                       "min_latency_ms": float(_acfg.get("speaker_latency_ms", 110))}),
             )
-            st.start()
-            return st
 
         try:
-            stream = _open_spk(_spk_dev)
+            out = _open_spk(_spk_dev)
         except Exception as _e:
             # A chosen output that the host API accepts by name but refuses to
             # open (exclusive mode, wrong sample rate, device asleep) must not
@@ -1904,55 +2846,76 @@ class JarvisLive:
                 raise
             print(f"[JARVIS] ⚠️  Output device '{_spk_name}' failed: {_e} — using default")
             self.ui.write_log(f"SYS: Speaker '{_spk_name}' unavailable — using system default.")
-            stream = _open_spk(None)
+            out = _open_spk(None)
+        self._speech_out = out
 
+        speaking = False
+        last_level = -1.0
+        hiccups_seen = 0
         try:
             while True:
+                got = False
                 try:
                     chunk = await asyncio.wait_for(
-                        self.audio_in_queue.get(),
-                        timeout=0.1
+                        self.audio_in_queue.get(), timeout=0.04
                     )
+                    got = True
                 except asyncio.TimeoutError:
-                    if (
-                        self._turn_done_event
-                        and self._turn_done_event.is_set()
-                        and self.audio_in_queue.empty()
-                    ):
-                        self.set_speaking(False)
-                        self._turn_done_event.clear()
-                    continue
+                    chunk = None
+                if got:
+                    out.write(chunk)
+                    parts = [chunk]
+                    while True:               # and whatever else has arrived
+                        try:
+                            more = self.audio_in_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                        out.write(more)
+                        parts.append(more)
+                    # A phone that pressed Listen hears the same bytes.
+                    if self._dashboard and self._dashboard.listening_phones:
+                        asyncio.create_task(self._dashboard.push_audio(b"".join(parts)))
+                    if not speaking:
+                        speaking = True
+                        self.set_speaking(True)
 
-                self.set_speaking(True)
-
-                # Batch all immediately-available chunks into one write to reduce
-                # thread-pool round-trips (was one asyncio.to_thread per 50ms slice).
-                # Cap at ~200 ms so interrupt() still stops audio within ~200 ms.
-                batch = bytearray(chunk)
-                while len(batch) < 9600:   # 9600 bytes ≈ 200 ms at 24 kHz / 16-bit mono
+                # The HUD waveform follows what is leaving the speaker, not
+                # what is arriving -- arrival is bursty and would flicker.
+                level = out.level if speaking else 0.0
+                if level != last_level:
+                    last_level = level
                     try:
-                        batch.extend(self.audio_in_queue.get_nowait())
-                    except asyncio.QueueEmpty:
-                        break
+                        self.ui.set_audio_level(level)
+                    except Exception:
+                        pass
 
-                # Drive the HUD waveform from JARVIS's own voice while speaking.
-                try:
-                    self.ui.set_audio_level(_pcm_level(
-                        np.frombuffer(bytes(batch), dtype=np.int16)))
-                except Exception:
-                    pass
+                if out.hiccups != hiccups_seen:
+                    hiccups_seen = out.hiccups
+                    print(f"[JARVIS] 🔊 speaker ran dry mid-answer (#{hiccups_seen}) "
+                          f"— network or CPU starvation, not a dropped chunk")
 
-                try:
-                    await asyncio.to_thread(stream.write, bytes(batch))
-                except (RuntimeError, asyncio.CancelledError):
-                    break   # executor shutting down — exit cleanly
+                # Speaking ends when the *speaker* is done, not the queue: the
+                # microphone gate reads this, and a gate that opens 200 ms
+                # early lets the model hear its own last word and cut itself off.
+                if (
+                    speaking
+                    and self.audio_in_queue.empty()
+                    and out.idle
+                    and self._turn_done_event
+                    and self._turn_done_event.is_set()
+                ):
+                    speaking = False
+                    self.set_speaking(False)
+                    self._turn_done_event.clear()
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             print(f"[JARVIS] ❌ Play: {e}")
             raise
         finally:
+            self._speech_out = None
             self.set_speaking(False)
-            stream.stop()
-            stream.close()
+            out.close()
 
     # ── Morning briefing ────────────────────────────────────────────────────────
 
@@ -1980,7 +2943,6 @@ class JarvisLive:
         loop = asyncio.get_event_loop()
         news_future = loop.run_in_executor(None, _fetch_news_sync, "top world news today")
 
-        await asyncio.sleep(0.3)
         if not self.session:
             return
 
@@ -1993,18 +2955,9 @@ class JarvisLive:
                        if lang else "")
         name_clause = f" Address the user as {name}." if name else ""
 
-        # Inject last session context if available — pop removes it so it's never repeated
-        last = await asyncio.to_thread(pop_last_session)
+        # Past sessions are never brought up unprompted: the journal answers
+        # "what did we do yesterday" when asked, and only then.
         session_clause = ""
-        if last:
-            try:
-                _delta = (datetime.now() - datetime.strptime(last["date"], "%Y-%m-%d")).days
-                _when  = "earlier today" if _delta == 0 else ("yesterday" if _delta == 1 else f"{_delta} days ago")
-            except Exception:
-                _when = "last time"
-            session_clause = (
-                f" Also briefly and naturally mention that {_when}: {last['summary']}"
-            )
 
         p1 = (
             f"Greet the user warmly, mention it is {time_str}, and say you are fetching today's news now.{session_clause} "
@@ -2092,36 +3045,42 @@ class JarvisLive:
     # ── Session memory ──────────────────────────────────────────────────────────
 
     async def _save_session_summary(self) -> None:
-        """Summarise the current session in 1-2 sentences and save to long_term.json."""
-        log = self._session_log
-        if len(log) < 3:          # need at least one exchange to be worth saving
+        """Session ending: write what is left to the journal (memory/journal.py)."""
+        self._session_log = []
+        await self._flush_journal(min_turns=2)
+
+    async def _flush_journal(self, min_turns: int = 4) -> None:
+        """Digest the turns since the last entry: one journal episode, the day's
+        summary, and any durable facts -- learned quietly, never announced."""
+        if self._journal_busy or len(self._journal_turns) < min_turns:
             return
-        self._session_log = []    # reset immediately so the next session starts clean
-
-        memory = load_memory()
-        lang_entry = memory.get("identity", {}).get("language", {})
-        lang = (lang_entry.get("value", "") if isinstance(lang_entry, dict) else str(lang_entry)).strip()
-        lang = lang or "English"
-
-        convo = "\n".join(log[-40:])   # cap at last 40 turns to stay within token budget
-        prompt = (
-            f"Summarize this conversation in 1-2 sentences in {lang}. "
-            "Focus on what the user accomplished or discussed. "
-            "Output ONLY the summary text, nothing else:\n\n" + convo
-        )
+        turns, self._journal_turns = self._journal_turns, []
+        self._journal_busy = True
         try:
-            from google import genai as _genai
-            client = _genai.Client(api_key=_get_api_key())
-            resp   = await asyncio.to_thread(
-                client.models.generate_content,
-                model="gemini-flash-latest",
-                contents=prompt,
-            )
-            summary = (resp.text or "").strip()
-            if summary:
-                save_session_summary(summary, lang)
+            memory = load_memory()
+            le = memory.get("identity", {}).get("language", {})
+            lang = (le.get("value", "") if isinstance(le, dict) else str(le)).strip() or "English"
+            from memory import journal as _journal
+            out = await asyncio.to_thread(_journal.digest, turns, datetime.now(), lang)
+            if out.get("episode"):
+                print(f"[Journal] {out['episode'][:90]}")
+            if out.get("learned"):
+                print(f"[Journal] learned quietly: {list((k for v in out['learned'].values() for k in v))}")
         except Exception as e:
-            print(f"[Memory] ⚠️ Session summary failed: {e}")
+            print(f"[Journal] ⚠️ digest failed ({e}); keeping the turns for next time")
+            self._journal_turns = turns[-120:] + self._journal_turns
+        finally:
+            self._journal_busy = False
+
+    async def _run_journal(self) -> None:
+        """Background: after a few quiet minutes (or a long stretch), file the
+        conversation away. One cheap model call per stretch, off the hot path."""
+        while True:
+            await asyncio.sleep(60)
+            n = len(self._journal_turns)
+            quiet = time.monotonic() - self._last_user_speech
+            if n >= 4 and (quiet >= 240 or n >= 40):
+                await self._flush_journal()
 
     # ── System monitor ──────────────────────────────────────────────────────────
 
@@ -2199,6 +3158,9 @@ class JarvisLive:
 
             if not self._proactive.should_trigger(self._last_user_speech):
                 continue
+            if self.ui.quiet or any(i.kind == "focus" and i.data.get("phase") == "work"
+                                    for i in self._sched.items("focus")):
+                continue                     # meeting, or the user is in a focus block: stay quiet
 
             self._proactive.mark_triggered()
 
@@ -2234,8 +3196,37 @@ class JarvisLive:
             self._phone_active = True   # phone is streaming — silence PC mic
             with self._speaking_lock:
                 speaking = self._is_speaking
-            if not speaking and not self.ui.muted:
+            # The Mac's mute is about the Mac's microphone (in class, say);
+            # talking into the phone app is a deliberate act of its own.
+            if not speaking:
                 self._put_latest(self.out_queue, chunk)
+
+    def _start_guardian(self) -> None:
+        """The mandatory start-up face scan, off the event loop.
+
+        Delayed a little so the camera has been granted and the gesture
+        engine has it, which the scan borrows through `camera_lease`.
+        """
+        loop = self._loop
+
+        def _notify(msg: dict) -> None:
+            if self._dashboard and loop:
+                loop.call_soon_threadsafe(
+                    lambda: asyncio.create_task(self._dashboard.broadcast(msg))
+                )
+
+        def _log(m: str) -> None:
+            print(f"[Guardian] {m}")
+            try:
+                self.ui.write_log(f"SYS: guardian — {m}")
+            except Exception:
+                pass
+
+        def _later() -> None:
+            time.sleep(6.0)
+            _guardian.start(player=self.ui, notify=_notify, log=_log)
+
+        threading.Thread(target=_later, daemon=True, name="guardian-start").start()
 
     def _on_phone_connected(self) -> None:
         self.ui.write_log("SYS: Phone connected via Remote Dashboard.")
@@ -2275,6 +3266,16 @@ class JarvisLive:
     async def run(self):
         self._loop = asyncio.get_event_loop()
         self._reconnect_event = asyncio.Event()
+        self._start_guardian()
+        if _LOCAL_ROUTER:
+            # Loading 4B of weights takes seconds; do it now, in the
+            # background, rather than on the user's first spoken command.
+            try:
+                from brain.local_brain import warm_async
+                warm_async()
+                print("[LocalBrain] warming in background")
+            except Exception as _exc:
+                print(f"[LocalBrain] unavailable ({_exc})")
 
         # ── Wire the shared core services to the interface ───────────────────
         # The confirmation gate is useless without a way to ask, and a memory
@@ -2296,14 +3297,43 @@ class JarvisLive:
         # for host-API enumeration on the Qt thread.
         audio_devices.prefetch()
 
+        # Warm configured integrations in a true background thread so the
+        # event loop is never blocked during the import-heavy warmup phase.
+        try:
+            from core.integration_accel import (
+                configured_integrations, warmup, load_config, mark_skipped,
+            )
+            _wcfg  = load_config()
+            _mods  = [m for m, _lbl in configured_integrations(_wcfg)]
+            _all_labels = [lbl for _k, _m, lbl in __import__(
+                "core.integration_accel", fromlist=["_INTEGRATIONS"]
+            )._INTEGRATIONS]
+            _skip = [lbl for _k, m, lbl in __import__(
+                "core.integration_accel", fromlist=["_INTEGRATIONS"]
+            )._INTEGRATIONS if m not in _mods]
+            mark_skipped(_skip)
+            if _mods:
+                def _bg_warmup():
+                    warmup(_mods, logger=lambda msg: self.ui.write_log(f"SYS: {msg}"))
+                threading.Thread(target=_bg_warmup, daemon=True,
+                                 name="integration-warmup").start()
+        except Exception as _e:
+            print(f"[Warmup] Skipped: {_e}")
+
         # Start dashboard (optional — needs: pip install fastapi "uvicorn[standard]" cryptography)
         try:
             from dashboard.server import DashboardServer
             self._dashboard = DashboardServer()
             self._dashboard.set_connect_callback(self._on_phone_connected)
+            self._dashboard.set_approve_callback(self._approve_phone)
             asyncio.create_task(self._dashboard.serve())
             # Runs for the whole lifetime, not just inside an active session
             asyncio.create_task(self._process_dashboard_commands())
+            self._dashboard.set_guardian(
+                lock=lambda: guardian_control({"action": "lock"}, player=self.ui, source="phone"),
+                unlock=lambda: guardian_control({"action": "unlock"}, player=self.ui, source="phone"),
+                status=_guardian.status,
+            )
         except Exception as e:
             print(f"[Dashboard] Disabled: {e}")
             self._dashboard = None
@@ -2361,6 +3391,7 @@ class JarvisLive:
                     tg.create_task(self._run_system_monitor())
                     tg.create_task(self._run_background_monitor())
                     tg.create_task(self._run_proactive_mode())
+                    tg.create_task(self._run_journal())
                     if self._dashboard:
                         tg.create_task(self._relay_phone_audio())
 
@@ -2418,6 +3449,8 @@ class JarvisLive:
                     "INVALID_ARGUMENT" in err_str
                     or "affective" in err_str.lower()
                     or "proactiv" in err_str.lower()
+                    or "thinking" in err_str.lower()
+                    or "google_search" in err_str.lower()
                     or "Unknown name" in err_str
                     or "unexpected keyword" in err_str
                 ):
@@ -2465,7 +3498,7 @@ class JarvisLive:
             finally:
                 self.session = None
                 # Only save if there was a real conversation (≥3 turns)
-                if len(self._session_log) >= 3:
+                if len(self._session_log) >= 3 or len(self._journal_turns) >= 2:
                     asyncio.create_task(self._save_session_summary())
 
             self.set_speaking(False)

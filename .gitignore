@@ -28,8 +28,14 @@ client_secret*.json
 config/google_credentials.json
 
 # ── Personal data ────────────────────────────────────────────────────────
-# Enrolled face embeddings — biometric data, stays local.
+# Your recorded hand poses: landmark traces and the reference frames they
+# came from. Measurements of your own hands, several megabytes of them, and
+# useless to anybody else — the point is that each person trains their own.
+config/gestures/
+# Enrolled face embeddings and the enrolled voice print — biometric data,
+# stays local.
 config/faces.json
+config/voice_print.npz
 # Real phone numbers and emails — must never reach the repo.
 config/contacts.json
 config/people.json
@@ -125,3 +131,34 @@ Thumbs.db
 desktop.ini
 *.bak
 *~
+
+# Personal schedule and routines (timers, alarms, focus, routines)
+config/schedule.json
+config/schedule.tmp
+config/routines.json
+config/routines.tmp
+
+# Conversation journal (personal)
+memory/journal/
+
+# Paired phones (hashed device tokens)
+config/phone_devices.json
+config/phone_devices.tmp
+dashboard/static/icon-*.png
+
+# Cached video transcripts
+config/cache/
+
+# Saved map places
+config/places.json
+config/places.tmp
+
+# Plugins: compiled helpers, per-plugin data, and plugins awaiting approval
+plugins/native/build/
+config/plugins/
+config/last_fix.json
+plugins/_pending_*.py
+
+# JARVIS Drive (iOS): copied from orb3d/ at build time
+ios/JarvisDrive/JarvisDrive/car/vendor/
+ios/JarvisDrive/**/xcuserdata/

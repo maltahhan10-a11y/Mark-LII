@@ -21,6 +21,13 @@ from memory.config_manager import get_plugin_enabled
 
 _NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
 _DEFAULT_PARAMS = {"type": "OBJECT", "properties": {}}
+# Optional module-level hooks beyond the voice tool (see core/plugin_host.py):
+#   PAGES = {"orb": "x.js", "hub": "x.js"}   page scripts, from plugins/web/
+#   HOLO = {...}                              Holo Desk displays
+#   start(ctx) / stop(ctx)                    a service while enabled
+#   on_event(ctx, kind, *args)                transcripts and the like
+#   on_shutdown(ctx) -> seconds               a last moment before exit
+HOOKS = ("PAGES", "HOLO", "start", "stop", "on_event", "on_shutdown")
 
 
 @dataclass
@@ -32,6 +39,8 @@ class PluginRecord:
     file: str = ""
     valid: bool = False
     error: str = ""
+    module: object = None           # the loaded module: its optional hooks live here
+    hooks: tuple = ()               # which of HOOKS it defines -- visuals, services, events
 
 
 class PluginRegistry:
@@ -44,7 +53,7 @@ class PluginRegistry:
     def get_tool_declarations(self) -> list[dict]:
         decls = []
         for name, rec in self._plugins.items():
-            if get_plugin_enabled(name):
+            if rec.run is not None and get_plugin_enabled(name):
                 decls.append({
                     "name": rec.name,
                     "description": rec.description,
@@ -53,7 +62,23 @@ class PluginRegistry:
         return decls
 
     def has(self, name: str) -> bool:
-        return name in self._plugins
+        rec = self._plugins.get(name)
+        return rec is not None and rec.run is not None
+
+    def load_file(self, path: Path) -> PluginRecord:
+        """Add (or reload) one plugin while running -- e.g. one JARVIS just wrote."""
+        rec = _load_path(Path(path), getattr(self, "_core_names", set()), self._plugins)
+        self._all_records = [r for r in self._all_records if r.file != rec.file] + [rec]
+        if rec.valid:
+            self._plugins[rec.name] = rec
+            self._logger(f"Plugin loaded: {rec.name} ({rec.file})")
+        else:
+            self._logger(f"Plugin rejected: {rec.file} — {rec.error}")
+        return rec
+
+    def records(self) -> list[PluginRecord]:
+        """Valid plugins, for the plugin host (core/plugin_host.py)."""
+        return list(self._plugins.values())
 
     # -- called by main.py from _execute_tool's else branch --
     def run(self, name: str, parameters: dict, player=None, session_memory=None) -> str:
@@ -80,6 +105,8 @@ class PluginRegistry:
                 "valid": rec.valid,
                 "error": rec.error,
                 "enabled": get_plugin_enabled(rec.name) if rec.valid else False,
+                "kind": " + ".join((["voice"] if rec.run else []) + (["visual"] if "PAGES" in rec.hooks or "HOLO" in rec.hooks else [])
+                                   + (["service"] if "start" in rec.hooks else [])) or "voice",
             })
         return out
 
@@ -121,12 +148,43 @@ def _validate(module, filename: str) -> PluginRecord:
                              error="PLUGIN['parameters'] must be a dict with \"type\": \"OBJECT\".")
 
     run_fn = getattr(module, "run", None)
+    hooks = tuple(h for h in HOOKS if getattr(module, h, None) is not None)
     if not callable(run_fn):
-        return PluginRecord(name=name, file=filename,
-                             error="Missing callable run(parameters, ...) function.")
+        if not hooks:
+            return PluginRecord(name=name, file=filename,
+                                 error="Missing callable run(parameters, ...) function "
+                                       f"(or one of the hooks: {', '.join(HOOKS)}).")
+        run_fn = None                     # a visual / service plugin: no voice tool
 
     return PluginRecord(name=name, description=description.strip(), parameters=parameters,
-                         run=run_fn, file=filename, valid=True, error="")
+                         run=run_fn, file=filename, valid=True, error="", module=module, hooks=hooks)
+
+
+def _load_path(path: Path, core_tool_names: set[str], valid: dict) -> PluginRecord:
+    """Import and validate one plugin file. Never raises."""
+    try:
+        module_name = f"plugins.{path.stem}"
+        spec = importlib.util.spec_from_file_location(module_name, path)
+        if spec is None or spec.loader is None:
+            raise ImportError("could not build import spec")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        try:
+            spec.loader.exec_module(module)
+        except Exception:
+            sys.modules.pop(module_name, None)
+            raise
+        rec = _validate(module, path.name)
+        if rec.valid and rec.name in core_tool_names:
+            rec = PluginRecord(name=rec.name, file=path.name,
+                               error=f"Name '{rec.name}' collides with a core tool — rejected.")
+        elif rec.valid and rec.name in valid and valid[rec.name].file != path.name:
+            rec = PluginRecord(name=rec.name, file=path.name,
+                               error=f"Name '{rec.name}' already used by plugin '{valid[rec.name].file}' — rejected.")
+        return rec
+    except Exception as e:
+        traceback.print_exc()
+        return PluginRecord(name=path.stem, file=path.name, error=f"Failed to load: {e}")
 
 
 def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
@@ -146,34 +204,7 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
     for path in files:
         if path.name.startswith("_"):
             continue
-        try:
-            module_name = f"plugins.{path.stem}"
-            spec = importlib.util.spec_from_file_location(module_name, path)
-            if spec is None or spec.loader is None:
-                raise ImportError("could not build import spec")
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[module_name] = module
-            try:
-                spec.loader.exec_module(module)
-            except Exception:
-                sys.modules.pop(module_name, None)
-                raise
-
-            rec = _validate(module, path.name)
-
-            if rec.valid and rec.name in core_tool_names:
-                rec = PluginRecord(name=rec.name, file=path.name,
-                                    error=f"Name '{rec.name}' collides with a core tool — rejected.")
-            elif rec.valid and rec.name in valid:
-                other = valid[rec.name].file
-                rec = PluginRecord(name=rec.name, file=path.name,
-                                    error=f"Name '{rec.name}' already used by plugin '{other}' — rejected.")
-
-        except Exception as e:
-            rec = PluginRecord(name=path.stem, file=path.name,
-                                error=f"Failed to load: {e}")
-            traceback.print_exc()
-
+        rec = _load_path(path, core_tool_names, valid)
         all_records.append(rec)
         if rec.valid:
             valid[rec.name] = rec
@@ -183,6 +214,7 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
 
     registry = PluginRegistry(valid, logger)
     registry._all_records = all_records
+    registry._core_names = set(core_tool_names)
     logger(f"Plugin discovery complete: {len(valid)} active, "
            f"{len(all_records) - len(valid)} rejected, {len(all_records)} total.")
     return registry

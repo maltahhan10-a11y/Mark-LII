@@ -131,36 +131,11 @@ def _ask_for_url(prompt_text: str = "YouTube video URL:") -> str | None:
 
 
 def _get_transcript(video_id: str) -> str | None:
-    if not _TRANSCRIPT_OK:
-        return None
-    try:
-        transcript_list = YouTubeTranscriptApi.list_transcripts(video_id)
-        transcript      = None
-
-        lang_priority = ["en", "tr", "de", "fr", "es", "it", "pt", "ru", "ja", "ko", "ar", "zh"]
-
-        try:
-            transcript = transcript_list.find_manually_created_transcript(lang_priority)
-        except Exception:
-            pass
-
-        if transcript is None:
-            try:
-                transcript = transcript_list.find_generated_transcript(lang_priority)
-            except Exception:
-                for t in transcript_list:
-                    transcript = t
-                    break
-
-        if transcript is None:
-            return None
-
-        fetched = transcript.fetch()
-        return " ".join(entry["text"] for entry in fetched)
-
-    except Exception as e:
-        print(f"[YouTube] ⚠️ Transcript fetch failed: {e}")
-        return None
+    """Plain transcript text. Shared with the `watch` tool (cached on disk);
+    the old list_transcripts() call no longer exists in youtube-transcript-api 1.x."""
+    from actions.video_watch import transcript
+    segs = transcript(video_id)
+    return " ".join(t for _s, t in segs) if segs else None
 
 
 def _summarize_with_gemini(transcript: str, video_url: str) -> str:

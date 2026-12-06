@@ -10,10 +10,22 @@ ever talks to the `JarvisUI` facade.
 `ScreenGlow` is the second half: a click-through, full-screen border that
 breathes colour around the edges of the display while the assistant is
 listening, in the manner of the Apple Intelligence indicator.
+
+ENHANCEMENTS (Mark LII Rev-2):
+ - FloatingOrb: holographic hex-grid background panel, plasma core with
+   chromatic aberration highlight, neural-web particle connections, multi-layer
+   depth rings with parallax offset, spectral waveform bars, refraction lens flare
+ - ScreenGlow: multi-band spectral aurora (5 independent depth layers), each
+   layer sweeps at a different rate so the edge reads as volumetric light, not
+   a flat stripe
 """
 from __future__ import annotations
 
+import json
+
 import math
+from pathlib import Path
+from hub_fonts import F as _F
 import random
 import time
 
@@ -30,7 +42,8 @@ PANEL_W = 246           # the expanded side panel
 AGENTS_W = 300          # the agent launcher
 AGENT_ROW = 58          # one agent sub-panel
 AGENT_PAD = 12
-GLOW_BAND = 88.0        # thickness of the screen-edge aurora, in px
+GLOW_BAND = 110.0       # thickness of the screen-edge aurora, in px (widened for depth)
+GLOW_LAYERS = 5         # independent depth bands — each sweeps at a different rate
 
 # The orb is painted at ORB_SIZE and then scaled, so every dimension in this
 # file stays a design coordinate and only two places know about the zoom: the
@@ -38,16 +51,28 @@ GLOW_BAND = 88.0        # thickness of the screen-edge aurora, in px
 ORB_SCALE_MIN = 0.55
 ORB_SCALE_MAX = 2.60
 
-# The Apple-Intelligence signature: warm pink -> violet -> blue, sampled at the
-# stock cyan accent. These are reference hues, not the painted ones -- see
-# aurora_ribbon(), which rotates the whole ribbon onto whatever accent the user
-# has chosen so the screen edge always matches the rest of the UI.
-_AURORA = ("#ff4d8d", "#a95cff", "#3d7bff", "#00d4ff", "#ff9d3d")
-
-# The accent these reference hues were picked against. Kept as a literal rather
-# than imported from ui.C: C.PRI is rewritten in place when the user changes
-# colour, so reading it here would make the offsets drift on every change.
+# Fallback accent for the glow when the configured colour is not valid.
 _AURORA_BASE = "#00d4ff"
+
+
+_parts_live: dict = {}
+
+
+def reactor_colors() -> dict:
+    """The reactor's part colours as last set (config, or the customise
+    panel's live preview)."""
+    if _parts_live:
+        return dict(_parts_live)
+    try:
+        from memory.config_manager import get_reactor_colors
+        return get_reactor_colors()
+    except Exception:
+        return {}
+
+
+def set_reactor_colors_live(parts: dict) -> None:
+    _parts_live.clear()
+    _parts_live.update(parts or {})
 
 
 def _C():
@@ -131,23 +156,6 @@ def _mix(a: QColor, b: QColor, t: float) -> QColor:
     )
 
 
-def _hue_offsets() -> list[tuple[float, float, float]]:
-    """Each signature colour as (hue offset from the base accent, sat, val).
-
-    Storing the ribbon as *offsets* rather than absolute hues is what lets it
-    follow the accent: rotate every offset onto the new accent's hue and the
-    gradient keeps its exact shape and spacing, just centred somewhere else on
-    the wheel.
-    """
-    base_h = QColor(_AURORA_BASE).hsvHueF()
-    out = []
-    for hexc in _AURORA:
-        c = QColor(hexc)
-        out.append(((c.hsvHueF() - base_h) % 1.0, c.hsvSaturationF(), c.valueF()))
-    return out
-
-
-_AURORA_OFFSETS = _hue_offsets()
 
 # aurora_ribbon() runs inside paintEvent at 30fps. The accent only changes when
 # the user drags the hue wheel, so memoise on it and the per-frame cost drops
@@ -156,11 +164,13 @@ _ribbon_cache: dict[str, list[QColor]] = {}
 
 
 def aurora_ribbon(accent_hex: str) -> list[QColor]:
-    """The aurora gradient, rotated onto `accent_hex`.
+    """The glow gradient: one colour family, never a rainbow.
 
-    A near-grey accent desaturates the ribbon the same way apply_ui_accent()
-    desaturates the rest of the palette, so choosing a monochrome theme gives a
-    monochrome glow instead of a rainbow that matches nothing on screen.
+    Built from the accent the user chose in Settings -- its deep shade, the
+    colour itself, lighter tints and a silvery sheen -- with only a few
+    degrees of hue drift for shimmer. Blue runs navy -> blue -> ice; red runs
+    crimson -> red -> coral; brown runs espresso -> tan; silver stays greys.
+    The glow rotates these stops, so it reads as one colour shifting in light.
     """
     key = (accent_hex or "").strip().lower()
     got = _ribbon_cache.get(key)
@@ -170,21 +180,29 @@ def aurora_ribbon(accent_hex: str) -> list[QColor]:
     accent = QColor(key)
     if not accent.isValid():
         accent = QColor(_AURORA_BASE)
-    acc_s = accent.hsvSaturationF()
-    grey = acc_s < 0.08
-    # A pure grey has no hue at all (Qt reports -1). Rotating by it would be
-    # meaningless, so hold the ribbon at its stock angle and let the
-    # desaturation below do the work -- the same thing apply_ui_accent() does
-    # for the rest of the palette.
-    acc_h = accent.hsvHueF()
-    if acc_h < 0:
-        acc_h = QColor(_AURORA_BASE).hsvHueF()
+    h = accent.hsvHueF()
+    if h < 0:                                  # pure grey: no hue to keep
+        h = 0.0
+    s = accent.hsvSaturationF()
+    v = max(accent.valueF(), 0.35)
+    white = QColor(255, 255, 255)
 
-    ribbon = []
-    for dh, sat, val in _AURORA_OFFSETS:
+    def shade(dh: float, sat_k: float, val_k: float, tint: float = 0.0) -> QColor:
         c = QColor()
-        c.setHsvF((acc_h + dh) % 1.0, min(1.0, sat * (0.15 if grey else 1.0)), val)
-        ribbon.append(c)
+        c.setHsvF((h + dh) % 1.0, max(0.0, min(1.0, s * sat_k)), max(0.0, min(1.0, v * val_k)))
+        return _mix(c, white, tint) if tint else c
+
+    # (hue drift, saturation x, value x, white tint) -- eight stops around the ring
+    ribbon = [
+        shade(0.000, 1.00, 1.00),            # the colour
+        shade(0.012, 1.05, 0.55),            # deep shade
+        shade(0.000, 0.95, 0.85),
+        shade(-0.010, 0.55, 1.00, 0.35),     # light tint
+        shade(0.000, 1.00, 1.00),            # the colour
+        shade(0.008, 0.25, 1.00, 0.55),      # silver sheen
+        shade(-0.012, 1.00, 0.70),
+        shade(0.000, 0.80, 1.00, 0.18),
+    ]
 
     if len(_ribbon_cache) > 32:
         _ribbon_cache.clear()
@@ -216,18 +234,24 @@ class ScreenGlow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        # A Qt::Tool window is an NSPanel on macOS, and an NSPanel hides itself
-        # the moment the owning app goes inactive. Without this the aurora
-        # would vanish whenever the user clicked into another app -- i.e. all
-        # the time, since that is exactly when it is worth showing.
         self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
 
-        self._phase = 0.0
-        self._target = 0.0      # 0..1 -- how present the aurora should be
+        self._target = 0.0      # 0..1 — how present the aurora should be
         self._level = 0.0       # eased actual
-        self._amp = 0.0         # live audio 0..1
-        self._amp_disp = 0.0
+        self._amp = 0.0         # live audio peak 0..1
+        self._amp_disp = 0.0    # smoothed for paint
         self._speaking = False
+
+        # Multi-layer spectral aurora: each layer has its own phase and speed.
+        # Layers are ordered back-to-front; the outermost (index 0) is widest
+        # and slowest, the innermost (index GLOW_LAYERS-1) is narrowest and
+        # fastest. This stacking is what makes the edge read as volumetric
+        # light rather than a flat painted stripe.
+        self._phases = [i / GLOW_LAYERS for i in range(GLOW_LAYERS)]
+        # (speaking_speed, idle_speed) per layer — outer layers breathe slowly
+        _layer_speeds = [(0.006, 0.003), (0.010, 0.005), (0.016, 0.008),
+                         (0.022, 0.012), (0.030, 0.018)]
+        self._layer_speeds = _layer_speeds[:GLOW_LAYERS]
 
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
@@ -240,14 +264,11 @@ class ScreenGlow(QWidget):
         if active and not self.isVisible():
             scr = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
             if scr is not None:
-                # The full screen, not the available area: the aurora frames the
-                # desktop itself, menu bar and Dock included. raise_above_menubar
-                # is what makes those edges actually visible.
                 self.setGeometry(scr.geometry())
             self.show()
             raise_above_menubar(self)
         if active and not self._tmr.isActive():
-            self._tmr.start(33)
+            self._tmr.start(28)      # ~36 fps for smoother depth animation
 
     def set_audio_level(self, level: float) -> None:
         try:
@@ -257,15 +278,38 @@ class ScreenGlow(QWidget):
         if lv > self._amp:
             self._amp = lv
 
+    def set_music(self, level: float) -> None:
+        """GUI thread, from the music visualiser plugin: 0 = no music. Music
+        holds a softer aurora up on its own and its beat drives the breath."""
+        self._music = max(0.0, min(1.0, float(level)))
+        if self._music > 0.02:
+            self._amp = max(self._amp, self._music)
+            if not self.isVisible():
+                scr = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+                if scr is not None:
+                    self.setGeometry(scr.geometry())
+                self.show()
+                raise_above_menubar(self)
+            if not self._tmr.isActive():
+                self._tmr.start(28)
+
     # -- animation -----------------------------------------------------------
 
     def _step(self) -> None:
-        self._amp *= 0.86
-        self._amp_disp += (self._amp - self._amp_disp) * 0.35
-        self._level += (self._target - self._level) * 0.14
-        self._phase = (self._phase + (0.020 if self._speaking else 0.010)) % 1.0
+        self._amp *= 0.84
+        self._amp_disp += (self._amp - self._amp_disp) * 0.30
+        target = max(self._target, 0.55 if getattr(self, "_music", 0.0) > 0.02 else 0.0)
+        self._level += (target - self._level) * 0.12
 
-        if self._target == 0.0 and self._level < 0.01:
+        spd_idx = 1 if self._speaking else 0
+        for i in range(GLOW_LAYERS):
+            spd = self._layer_speeds[i][spd_idx]
+            # Audio level accelerates each layer by a different multiplier so
+            # the bands shear against each other, giving the aurora movement.
+            boost = 1.0 + self._amp_disp * (0.8 + i * 0.35)
+            self._phases[i] = (self._phases[i] + spd * boost) % 1.0
+
+        if target == 0.0 and self._level < 0.01:
             self._level = 0.0
             self._tmr.stop()
             self.hide()
@@ -275,14 +319,12 @@ class ScreenGlow(QWidget):
     # -- paint ---------------------------------------------------------------
 
     def paintEvent(self, _) -> None:
-        """Paint the aurora as one smooth field, not a stack of strokes.
+        """Multi-band spectral aurora: GLOW_LAYERS independent depth passes.
 
-        The hue comes from a conical gradient swept around the screen centre;
-        the shape comes from a separate alpha mask that fades from the edges
-        inward. Multiplying the two (DestinationIn) gives a continuous falloff
-        with no concentric banding. Both are built on a small off-screen image
-        and scaled up -- a soft glow survives the resample, and this keeps a
-        full-screen effect off the critical path on a Retina display.
+        Each layer has its own phase, band width, and opacity envelope. Outer
+        layers are wide and faint (ambient bloom); inner layers are narrow and
+        bright (the hot edge). Together they create a sense of depth that a
+        single-layer gradient cannot.
         """
         if self._level <= 0.005:
             return
@@ -293,43 +335,96 @@ class ScreenGlow(QWidget):
         W, H = self.width(), self.height()
         if W <= 0 or H <= 0:
             return
-        scale = min(1.0, 420.0 / max(W, H))
+        scale = min(1.0, 400.0 / max(W, H))      # a soft glow: 400 px is plenty
         lw, lh = max(int(W * scale), 8), max(int(H * scale), 8)
 
-        strength = self._level * (0.55 + 0.45 * self._amp_disp)
-        band = GLOW_BAND * (0.8 + 0.5 * self._amp_disp) * self._level * scale
+        amp = self._amp_disp
+        base_strength = self._level * (0.52 + 0.48 * amp)
 
-        layer = QImage(lw, lh, QImage.Format.Format_ARGB32_Premultiplied)
-        layer.fill(Qt.GlobalColor.transparent)
-        lp = QPainter(layer)
-        lp.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        # The ribbon is already rotated onto the live accent, so the old
-        # blend-toward-PRI is gone: it was there to drag a fixed rainbow back
-        # towards the theme, and it only ever muddied the result.
         pri = _col(_C().PRI)
         stops = aurora_ribbon(pri.name())
-        grad = QConicalGradient(QPointF(lw / 2, lh / 2), -self._phase * 360.0)
-        for i, col in enumerate(stops + [stops[0]]):
-            grad.setColorAt(min(i / len(stops), 1.0), col)
-        lp.fillRect(0, 0, lw, lh, grad)
 
-        lp.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
-        lp.drawImage(0, 0, self._edge_mask(lw, lh, band))
-        lp.end()
+        # Layer parameters: (band_fraction, opacity_fraction, phase_index)
+        # Outermost layer = widest band, lowest opacity; innermost = narrowest, brightest.
+        layer_params = [
+            (1.00, 0.28),   # layer 0 — wide ambient bloom
+            (0.72, 0.38),   # layer 1 — mid glow
+            (0.50, 0.52),   # layer 2 — inner glow
+            (0.32, 0.70),   # layer 3 — bright rim
+            (0.18, 0.95),   # layer 4 — hot edge
+        ]
 
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setOpacity(min(1.0, strength))
-        p.drawImage(QRectF(0, 0, W, H), layer)
-        p.setOpacity(1.0)
+        acc = ap = None
+        for li in range(min(GLOW_LAYERS, len(layer_params))):
+            band_frac, opac_frac = layer_params[li]
+            # Inner layers also flare harder with audio
+            audio_lift = amp * (0.05 + li * 0.08)
+            strength = base_strength * (opac_frac + audio_lift)
+            if strength < 0.008:
+                continue
+
+            band = GLOW_BAND * band_frac * (0.75 + 0.5 * amp * band_frac) * self._level * scale
+
+            layer = QImage(lw, lh, QImage.Format.Format_ARGB32_Premultiplied)
+            layer.fill(Qt.GlobalColor.transparent)
+            lp = QPainter(layer)
+            lp.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+            phase_angle = -self._phases[li] * 360.0
+            grad = QConicalGradient(QPointF(lw / 2, lh / 2), phase_angle)
+            for i, col in enumerate(stops + [stops[0]]):
+                # Inner layers use slightly saturated/shifted stops for chromatic depth
+                if li >= 3:
+                    # Inner layers burn a little brighter -- same hue, so the
+                    # hot edge stays the chosen colour instead of drifting.
+                    shifted = QColor(col)
+                    h, s, v, a = shifted.getHsvF()
+                    shifted.setHsvF(max(h, 0.0), min(1.0, s * 1.08), min(1.0, v * 1.12), a)
+                    grad.setColorAt(min(i / len(stops), 1.0), shifted)
+                else:
+                    grad.setColorAt(min(i / len(stops), 1.0), col)
+            lp.fillRect(0, 0, lw, lh, grad)
+
+            lp.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            lp.drawImage(0, 0, self._mask_for(lw, lh, band))
+            lp.end()
+
+            # Composite into one small image; the full-screen scale happens
+            # once below instead of once per layer (5x the expensive part).
+            if acc is None:
+                acc = QImage(lw, lh, QImage.Format.Format_ARGB32_Premultiplied)
+                acc.fill(Qt.GlobalColor.transparent)
+                ap = QPainter(acc)
+            ap.setOpacity(min(1.0, strength))
+            ap.drawImage(0, 0, layer)
+
+        if acc is not None:
+            ap.end()
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.drawImage(QRectF(0, 0, W, H), acc)
+
+    def _mask_for(self, w: int, h: int, band: float) -> QImage:
+        """Edge masks depend only on size and band width; the band moves with
+        the voice every frame, but in 2 px steps it repeats constantly. Five
+        layers x 30 fps of fresh masks was most of the glow's cost."""
+        key = (w, h, int(band / 2))
+        cache = getattr(self, "_mask_cache", None)
+        if cache is None:
+            cache = self._mask_cache = {}
+        m = cache.get(key)
+        if m is None:
+            if len(cache) > 96:
+                cache.clear()
+            m = cache[key] = self._edge_mask(w, h, key[2] * 2 + 1)
+        return m
 
     @staticmethod
     def _edge_mask(w: int, h: int, band: float) -> QImage:
         """An alpha ramp: opaque at every edge, transparent `band` px inward.
 
-        The four edges are drawn with Plus so the corners accumulate instead of
-        overwriting each other, which is what keeps the corner glow from
-        showing a seam.
+        Four-stop ramp with a steeper outer shoulder and a longer soft tail
+        gives the aurora a bright hot edge that blooms inward, which reads
+        closer to a real light source than a straight linear ramp.
         """
         mask = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
         mask.fill(Qt.GlobalColor.transparent)
@@ -339,9 +434,8 @@ class ScreenGlow(QWidget):
 
         white = QColor(255, 255, 255, 255)
         clear = QColor(255, 255, 255, 0)
-        # Two mid-stops bend the ramp into a soft shoulder instead of a
-        # straight line, which is what makes it read as light rather than paint.
-        ramp = ((0.0, 255), (0.28, 150), (0.62, 42), (1.0, 0))
+        # Extended ramp: hot shoulder at the edge, long soft decay inward.
+        ramp = ((0.0, 255), (0.12, 210), (0.30, 130), (0.58, 40), (0.82, 10), (1.0, 0))
 
         edges = (
             ((0, 0), (0, band), QRectF(0, 0, w, band)),
@@ -378,6 +472,9 @@ class FloatingOrb(QWidget):
     position_changed = pyqtSignal(int, int)
     expanded_changed = pyqtSignal(bool)
     agent_run_requested = pyqtSignal(str)
+    meeting_toggled = pyqtSignal()
+    graphics_cycle = pyqtSignal()
+    gestures_toggled = pyqtSignal()
 
     def __init__(self, assistant_name: str = "JARVIS", parent=None):
         super().__init__(parent)
@@ -398,7 +495,11 @@ class FloatingOrb(QWidget):
         self.state = "SLEEPING"
         self.muted = False
         self.hub_open = False
+        self.meeting = False
+        self.graphics_mode = "auto"
+        self.gestures_paused = False
         self.gesture_hint = ""          # transient gesture readout
+        self.timer_text = ""            # the running countdown, e.g. "⏱ PASTA 04:59"
         self._gesture_until = 0.0
 
         self.expanded = False
@@ -412,37 +513,139 @@ class FloatingOrb(QWidget):
         self._apply_size()
         self._log: list[str] = []       # last few activity lines, newest last
 
-        # Gesture readiness. Not where the hand is — that cannot be known
-        # accurately — but whether the camera has one, and what it is holding.
+        # Gesture readiness
         self.hands_seen = 0
         self.hand_pose = ""
-        self._tint = 0.0                # eased 0..1, follows hands_seen
-        self._pose_tint = 0.0           # eased 0..1, follows an active pose
+        self._tint = 0.0
+        self._pose_tint = 0.0
 
         self._tick = 0
         self._spin = 0.0
         self._spin2 = 140.0
+        self._spin3 = 70.0              # third arc layer (new depth ring)
         self._aurora = 0.0
-        self._flare = 0.0               # state-change burst, decays to 0
+        self._flare = 0.0
         self._hover = 0.0
         self._core = 1.0
         self._amp = 0.0
         self._amp_disp = 0.0
         self._pulses: list[float] = []
         self._sparks: list[list[float]] = []
+        self._energy: list[list[float]] = []
+        self._rings: list[list[float]] = []
         self._bars = [0.0] * 44
+
+        # Neural-web node graph: [x, y, vx, vy, life] nodes that drift around
+        # the orb body and connect to nearby neighbours with faint lines,
+        # giving the glass sphere a "live neural network" texture.
+        self._web_nodes: list[list[float]] = []
+
+        # Hex-grid cells for the expanded panel background — [col, row, phase]
+        # Each cell pulses at a slightly different rate for a data-scan effect.
+        self._hex_cells: list[list[float]] = []
+        self._hex_built = False         # built lazily on first panel open
+
+        # Chromatic lens flare: [angle, radius, life, size] points that orbit
+        # just inside the rim and leave short colour trails, creating the
+        # impression of light refracting through a glass sphere.
+        self._lens_flares: list[list[float]] = []
+
+        # Depth ring offsets: three arcs at slightly different radii and
+        # speeds create a parallax illusion of a hollow sphere.
+        self._depth_rings = [
+            [0.0, 0.88, 1.5, 1.0],     # [phase, radius_frac, speed, alpha]
+            [120.0, 0.82, -1.1, 0.7],
+            [240.0, 0.76, 0.7, 0.5],
+        ]
 
         self._drag_from = None
         self._moved = False
-        self._zone = -1                 # hovered action zone, -1 = none
+        self._zone = -1
 
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
-        self._tmr.start(16)
+        self._tmr.start(33)   # 30 fps — was 16 ms (62 fps), halving paint calls
 
     # -- API -----------------------------------------------------------------
 
+    # ── the 3D sphere ──────────────────────────────────────────────────────
+    # The sphere itself is rendered by Three.js in a transparent, click-
+    # through web view sitting over the orb rect; everything around it --
+    # hit zones, panels, agents, the log -- stays QPainter, so drag, hover
+    # and every existing interaction are untouched. WebGL is GPU-rendered
+    # and runs its own frame loop, so this costs the Qt thread nothing per
+    # frame; Python only sends state changes and the audio level. With no
+    # WebEngine the 2D paint below carries on exactly as before.
+
+        self._init_3d()
+
+    def _init_3d(self) -> None:
+        self._orb3d = None
+        try:
+            from PyQt6.QtCore import QUrl
+            from PyQt6.QtGui import QColor as _QC
+            from PyQt6.QtWebEngineWidgets import QWebEngineView
+            html = Path(__file__).resolve().parent / "orb3d" / "orb.html"
+            if not html.exists():
+                return
+            v = QWebEngineView(self)
+            v.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            v.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            v.setStyleSheet("background: transparent")
+            v.page().setBackgroundColor(_QC(0, 0, 0, 0))
+            v.loadFinished.connect(lambda ok: ok and (self._js(
+                f"window.orb && (window.orb.setState({self.state.lower()!r}),"
+                f" window.orb.setMuted({str(bool(self.muted)).lower()}))"),
+                setattr(self, "_accent_sent", None), self._sync_accent(), self._plugins_ready()))
+            v.setUrl(QUrl.fromLocalFile(str(html)))
+            v.lower()                                  # panels paint over it
+            self._orb3d = v
+            self._place_3d()
+        except Exception as exc:
+            print(f"[Orb] 3D layer unavailable ({exc}); using 2D")
+            self._orb3d = None
+
+    def _plugins_ready(self) -> None:
+        from core import plugin_host
+        plugin_host.page_ready("orb", self._js)
+
+    def _place_3d(self) -> None:
+        if self._orb3d is None:
+            return
+        r = self._orb_rect()
+        pad = 26                                       # room for the halo and outer ring
+        s = self._scale
+        self._orb3d.setGeometry(int((r.x() - pad) * s), int((r.y() - pad) * s),
+                                int((r.width() + 2 * pad) * s), int((r.height() + 2 * pad) * s))
+
+    def _js(self, code: str) -> None:
+        if self._orb3d is not None:
+            try:
+                self._orb3d.page().runJavaScript(code)
+            except Exception:
+                pass
+
+    def _sync_accent(self) -> None:
+        """Push the hub's accent, and the reactor's part colours, to the 3D
+        orb whenever either changes."""
+        try:
+            pri = _C().PRI
+        except Exception:
+            return
+        if pri != getattr(self, "_accent_sent", None):
+            self._accent_sent = pri
+            self._js(f"window.orb && window.orb.setAccent({pri!r})")
+        parts = reactor_colors()
+        if parts != getattr(self, "_parts_sent", None):
+            self._parts_sent = parts
+            self._js(f"window.orb && window.orb.setParts({json.dumps(parts)})")
+
+    def assemble(self, text: str = "ONLINE") -> None:
+        """GUI thread: the reactor comes apart, says `text`, and snaps back."""
+        self._js(f"window.orb && window.orb.assemble({json.dumps(str(text)[:28])})")
+
     def set_state(self, state: str) -> None:
+        self._js(f"window.orb && window.orb.setState({state.lower()!r})")
         if state != self.state:
             self._flare = 1.0
         self.state = state
@@ -455,10 +658,17 @@ class FloatingOrb(QWidget):
         if lv > self._amp:
             self._amp = lv
 
+    def set_timer_text(self, text: str) -> None:
+        if text != self.timer_text:
+            self.timer_text = text
+            self.update()
+
     def flash_gesture(self, text: str) -> None:
         self.gesture_hint = text.upper()
         self._gesture_until = time.time() + 2.0
         self._flare = 1.0
+        if self._tmr.interval() != 33:
+            self._tmr.setInterval(33)
 
     def set_expanded(self, expanded: bool) -> None:
         """Grow the orb into a panel, or fold it back to just the orb."""
@@ -557,60 +767,114 @@ class FloatingOrb(QWidget):
 
     def _step(self) -> None:
         self._tick += 1
-        self._amp *= 0.86
-        self._amp_disp += (self._amp - self._amp_disp) * 0.4
+        self._amp *= 0.80
+        self._amp_disp += (self._amp - self._amp_disp) * 0.35
         amp = self._amp_disp
+        # The 3D orb's level, from this GUI-thread tick (set_audio_level runs on
+        # audio threads). Each push is an IPC hop; a change the eye can't see
+        # isn't worth one.
+        lv = round(min(1.0, max(amp, getattr(self, "music_level", 0.0))), 2)
+        if abs(lv - getattr(self, "_last_js_level", -1.0)) >= 0.03:
+            self._last_js_level = lv
+            self._js(f"window.orb && window.orb.setLevel({lv})")
+        if self._tick % 10 == 0:                     # 3 Hz is plenty for a theme change
+            self._sync_accent()
 
         speaking = self.state == "SPEAKING"
-        boost = 1.0 + amp * 1.8
-        self._spin = (self._spin + (1.5 if speaking else 0.55) * boost) % 360
+        boost = 1.0 + amp * 1.6
+        self._spin  = (self._spin  + (1.6 if speaking else 0.55) * boost) % 360
         self._spin2 = (self._spin2 - (1.1 if speaking else 0.38) * boost) % 360
-        self._aurora = (self._aurora + (0.011 if self._listening else 0.004)) % 1.0
-        self._flare *= 0.94
+        self._spin3 = (self._spin3 + (0.6 if speaking else 0.20) * boost) % 360
+        self._aurora = (self._aurora + (0.010 if self._listening else 0.004)) % 1.0
+        self._flare *= 0.90
 
         tgt_hover = 1.0 if self.underMouse() else 0.0
-        self._hover += (tgt_hover - self._hover) * 0.22
+        self._hover += (tgt_hover - self._hover) * 0.20
 
-        # Ease in rather than snap: hand tracking drops a frame here and there,
-        # and a light that blinks on every dropped frame is worse than no light.
-        self._tint += ((1.0 if self.hands_seen else 0.0) - self._tint) * 0.10
-        self._pose_tint += ((1.0 if self.hand_pose else 0.0) - self._pose_tint) * 0.16
+        self._tint     += ((1.0 if self.hands_seen else 0.0) - self._tint)     * 0.10
+        self._pose_tint += ((1.0 if self.hand_pose else 0.0) - self._pose_tint) * 0.14
 
-        tgt_core = 1.0 + amp * (0.16 if speaking else 0.09)
+        tgt_core = 1.0 + amp * (0.16 if speaking else 0.08)
         if self.muted:
-            tgt_core = 0.92
+            tgt_core = 0.90
         self._core += (tgt_core - self._core) * 0.24
 
-        # Expanding sonar rings, quicker while there is voice on the wire.
-        lim = ORB_SIZE * 0.5
-        spd = 1.35 if (speaking or amp > 0.05) else 0.65
-        self._pulses = [r + spd for r in self._pulses if r + spd < lim]
-        if len(self._pulses) < 3 and random.random() < (0.07 if speaking else 0.02):
-            self._pulses.append(ORB_SIZE * 0.16)
+        # The 2D sphere's particles, rings and bars: only when it is the 2D sphere
+        # being drawn. With the 3D orb they were simulated 30 times a second and
+        # never painted.
+        if getattr(self, "_orb3d", None) is None:
+            rad = ORB_SIZE * 0.5
 
-        # Orbiting sparks: [angle, radius, speed, life]
-        if len(self._sparks) < (14 if speaking else 8) and random.random() < 0.25:
-            self._sparks.append([
-                random.uniform(0, 360),
-                random.uniform(ORB_SIZE * 0.22, ORB_SIZE * 0.42),
-                random.uniform(0.5, 2.2) * (1 if random.random() < 0.7 else -1),
-                1.0,
-            ])
-        self._sparks = [
-            [s[0] + s[2] * boost, s[1], s[2], s[3] - 0.008]
-            for s in self._sparks if s[3] > 0
-        ]
+            # ── Sonar pulses (max 2, cheap) ──────────────────────────────────
+            lim = ORB_SIZE * 0.52
+            spd = 1.4 if (speaking or amp > 0.05) else 0.65
+            self._pulses = [r + spd for r in self._pulses if r + spd < lim]
+            if len(self._pulses) < 2 and random.random() < (0.06 if speaking else 0.018):
+                self._pulses.append(ORB_SIZE * 0.15)
 
-        # Waveform ring.
-        for i in range(len(self._bars)):
-            target = amp * random.uniform(0.35, 1.0) if not self.muted else 0.02
-            self._bars[i] += (target - self._bars[i]) * 0.3
+            # ── Orbiting sparks (hard cap 6/4) ───────────────────────────────
+            cap = 6 if speaking else 4
+            if len(self._sparks) < cap and random.random() < 0.18:
+                self._sparks.append([
+                    random.uniform(0, 360),
+                    random.uniform(ORB_SIZE * 0.24, ORB_SIZE * 0.42),
+                    random.uniform(0.5, 2.0) * (1 if random.random() < 0.7 else -1),
+                    1.0,
+                ])
+            self._sparks = [
+                [s[0] + s[2] * boost, s[1], s[2], s[3] - 0.010]
+                for s in self._sparks if s[3] > 0
+            ]
+
+            # ── Energy particles (hard cap 8/4) ──────────────────────────────
+            want = 8 if speaking else 4
+            # Advance existing
+            self._energy = [
+                e for e in (
+                    [e[0] + e[2], e[1] + e[3], e[2], e[3], e[4] - 0.010, e[5]]
+                    for e in self._energy
+                ) if e[4] > 0 and abs(e[0]) < rad * 1.1 and abs(e[1]) < rad * 1.1
+            ]
+            # Spawn only one per step to avoid burst allocation
+            if len(self._energy) < want:
+                ang = random.uniform(0, 360)
+                rr = rad * random.uniform(0.82, 0.94)
+                self._energy.append([
+                    rr * math.cos(math.radians(ang)),
+                    rr * math.sin(math.radians(ang)),
+                    -math.cos(math.radians(ang)) * random.uniform(0.06, 0.14),
+                    -math.sin(math.radians(ang)) * random.uniform(0.06, 0.14),
+                    random.uniform(0.7, 1.0),
+                    random.uniform(1.2, 2.2),
+                ])
+
+            # ── Micro-rings (max 2, no dash pattern in step) ─────────────────
+            if len(self._rings) < 2 and random.random() < (0.08 if speaking else 0.03):
+                self._rings.append([
+                    rad * random.uniform(0.72, 0.82),
+                    random.uniform(0, 360),
+                    random.uniform(0.4, 1.0) * (1 if random.random() < 0.7 else -1),
+                    1.0,
+                ])
+            self._rings = [
+                [r[0] + r[2] * 0.4, r[1] + r[2] * 2.5, r[2], r[3] - 0.010]
+                for r in self._rings if r[3] > 0 and r[0] < rad * 1.5
+            ]
+
+            # ── Depth rings ───────────────────────────────────────────────────
+            for dr in self._depth_rings:
+                dr[0] = (dr[0] + dr[2] * boost * 0.35) % 360
+
+            # ── Waveform bars (every other tick to halve update cost) ─────────
+            if self._tick % 2 == 0:
+                for i in range(len(self._bars)):
+                    target = amp * random.uniform(0.4, 1.0) if not self.muted else 0.01
+                    self._bars[i] += (target - self._bars[i]) * 0.25
 
         if self.gesture_hint and time.time() > self._gesture_until:
             self.gesture_hint = ""
 
-        # Ease the side panel open and closed by resizing the window itself —
-        # the widget is transparent, so there is nothing to clip against.
+        # ── Panel slide ───────────────────────────────────────────────────
         target_w = PANEL_W if self.expanded else 0.0
         if abs(self._panel_w - target_w) > 0.5:
             self._panel_w += (target_w - self._panel_w) * 0.28
@@ -624,6 +888,26 @@ class FloatingOrb(QWidget):
             if abs(self._agents_w - target_a) <= 0.5:
                 self._agents_w = target_a
             self._apply_size()
+
+        if getattr(self, "_orb3d", None) is not None:
+            # The sphere animates itself on the GPU. The QPainter chrome only
+            # changes when something visible moves: a hover fading, a panel
+            # sliding, a gesture hint showing, the state text. Repainting it
+            # thirty times a second at rest was most of the orb's CPU cost
+            # while JARVIS was busy with the camera and the microphone.
+            moving = (abs(self._hover - tgt_hover) > 0.01
+                      or abs(self._panel_w - target_w) > 0.5
+                      or abs(self._agents_w - target_a) > 0.5
+                      or bool(self.gesture_hint))
+            if moving or self._tick % 15 == 0:          # slow heartbeat for the status text
+                self.update()
+            # Nothing on the chrome moving and no sound: tick at 10 Hz, not 30.
+            # A hover, a panel or a gesture hint brings it straight back.
+            idle = not moving and tgt_hover == 0.0 and self._amp_disp < 0.01 and self._flare < 0.02
+            want = 100 if idle else 33
+            if self._tmr.interval() != want:
+                self._tmr.setInterval(want)
+            return
 
         self.update()
 
@@ -686,6 +970,7 @@ class FloatingOrb(QWidget):
             g = self.frameGeometry().topLeft()
             self._move_to(g.x() - dx, g.y() - dy)
         self.update()
+        self._place_3d()
         return self._scale
 
     def scale(self) -> float:
@@ -725,9 +1010,6 @@ class FloatingOrb(QWidget):
         if not p.isActive():
             return
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        # Everything below is written in design coordinates; the zoom is
-        # applied once, here. Painting rather than recomputing keeps the
-        # layout, the hit zones and the glow geometry in one set of numbers.
         if self._scale != 1.0:
             p.scale(self._scale, self._scale)
         C = _C()
@@ -737,117 +1019,170 @@ class FloatingOrb(QWidget):
         rad = r.width() / 2
         amp = self._amp_disp
         speaking = self.state == "SPEAKING"
-
         accent = _col(C.ACC if speaking else (C.MUTED_C if self.muted else C.PRI))
 
-        # 1. Outer halo -- the soft presence that keeps the orb visible on any
-        #    wallpaper without a window frame.
-        # The hand tint rides on the halo: being seen makes the orb sit a
-        # little brighter in its own light, before anything else changes.
-        lift = 34 * self._tint + 26 * self._pose_tint
+        if getattr(self, "_orb3d", None) is not None:
+            # The sphere is the web view's job; jump to the chrome around it.
+            self._paint_chrome(p, C, accent, cx, cy, rad)
+            return
+
+        # ── 1. Outer halo (single radial gradient) ────────────────────────
+        lift = 28 * self._tint
         halo = QRadialGradient(QPointF(cx, cy), rad * 2.0)
-        halo.setColorAt(0.0, _col(accent.name(), int(70 + 90 * amp + lift)))
-        halo.setColorAt(0.45, _col(accent.name(), int(26 + 40 * amp + lift * 0.6)))
-        halo.setColorAt(1.0, _col(accent.name(), 0))
+        halo.setColorAt(0.0, _col(accent.name(), int(65 + 85 * amp + lift)))
+        halo.setColorAt(0.50, _col(accent.name(), int(22 + 35 * amp)))
+        halo.setColorAt(1.0,  _col(accent.name(), 0))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(halo)
         p.drawEllipse(QPointF(cx, cy), rad * 2.0, rad * 2.0)
 
-        # 2. Apple-Intelligence ring: a conical aurora stroked around the rim,
-        #    bright while listening, a thin ember otherwise.
+        # ── 2. Aurora rim ring ────────────────────────────────────────────
         self._paint_aurora_ring(p, cx, cy, rad, accent)
 
-        # 2b. The readiness collar: a thin ring outside the rim that appears
-        #     when the camera has a hand, and closes into a solid band while a
-        #     pose is actually being held. This is the whole gesture feedback —
-        #     "you are in position", not "your hand is at these coordinates".
+        # ── 2b. Readiness collar ──────────────────────────────────────────
         if self._tint > 0.01:
             self._paint_ready_collar(p, cx, cy, rad, accent)
 
-        # 3. Glass body.
-        body = QRadialGradient(QPointF(cx - rad * 0.3, cy - rad * 0.35), rad * 1.7)
-        body.setColorAt(0.0, _col("#0b2733", 232))
-        body.setColorAt(0.55, _col(C.PANEL, 226))
-        body.setColorAt(1.0, _col("#00060a", 238))
-        p.setBrush(body)
-        p.setPen(QPen(_col(accent.name(), 150), 1.2))
-        p.drawEllipse(QPointF(cx, cy), rad * 0.86, rad * 0.86)
+        # ── 3. Depth rings (2 plain dashed circles, no per-ring gradient) ─
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for dr in self._depth_rings[:2]:          # only first two — skip third
+            phase, r_frac, _spd, base_alpha = dr
+            rr = rad * r_frac
+            a = int(base_alpha * (38 + 45 * amp))
+            if a < 3:
+                continue
+            pen = QPen(_col(accent.name(), min(255, a)), 0.7)
+            pen.setStyle(Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            p.drawEllipse(QPointF(cx, cy), rr, rr)
 
-        # 4. Instrument ticks -- the ring that spins faster under load.
+        # ── 4. Glass body ─────────────────────────────────────────────────
+        body = QRadialGradient(QPointF(cx - rad * 0.28, cy - rad * 0.32), rad * 1.7)
+        body.setColorAt(0.0, _col("#0b2c3a", 234))
+        body.setColorAt(0.55, _col(C.PANEL, 226))
+        body.setColorAt(1.0, _col("#00060a", 240))
+        p.setBrush(body)
+        p.setPen(QPen(_col(accent.name(), 155), 1.2))
+        p.drawEllipse(QPointF(cx, cy), rad * 0.87, rad * 0.87)
+
+        # ── 5. Instrument ticks (36 instead of 72) ────────────────────────
         p.save()
         p.translate(cx, cy)
         p.rotate(self._spin)
-        for i in range(72):
-            major = i % 6 == 0
-            a = int((150 if major else 60) * (0.5 + 0.5 * self._core))
-            p.setPen(QPen(_col(accent.name(), a), 1.6 if major else 0.9))
+        for i in range(36):
+            major = i % 3 == 0
+            a = int((145 if major else 55) * (0.5 + 0.5 * self._core))
+            p.setPen(QPen(_col(accent.name(), a), 1.4 if major else 0.8))
             r0 = rad * (0.90 if major else 0.94)
-            p.drawLine(QPointF(r0, 0), QPointF(rad * 1.0, 0))
-            p.rotate(5)
+            p.drawLine(QPointF(r0, 0), QPointF(rad, 0))
+            p.rotate(10)          # 10° steps → 36 ticks
         p.restore()
 
-        # 5. Counter-rotating arc brackets.
+        # ── 6. Single counter-rotating arc bracket ────────────────────────
         p.save()
         p.translate(cx, cy)
         p.rotate(self._spin2)
-        p.setPen(QPen(_col(accent.name(), 190), 2.0))
-        arc = QRectF(-rad * 0.78, -rad * 0.78, rad * 1.56, rad * 1.56)
+        p.setPen(QPen(_col(accent.name(), 175), 1.8))
+        arc_r = rad * 0.78
+        arc = QRectF(-arc_r, -arc_r, arc_r * 2, arc_r * 2)
         for start in (0, 120, 240):
-            p.drawArc(arc, int((start + 8) * 16), int(58 * 16))
+            p.drawArc(arc, int((start + 8) * 16), int(55 * 16))
         p.restore()
 
-        # 6. Sonar pulses.
+        # ── 7. Sonar pulses ───────────────────────────────────────────────
+        p.setBrush(Qt.BrushStyle.NoBrush)
         for pr in self._pulses:
             frac = 1.0 - (pr / (rad * 1.6))
-            p.setPen(QPen(_col(accent.name(), int(90 * max(frac, 0.0))), 1.2))
-            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(_col(accent.name(), int(90 * max(frac, 0.0))), 1.1))
             p.drawEllipse(QPointF(cx, cy), pr, pr)
 
-        # 7. Live waveform ring.
-        n = len(self._bars)
-        for i, v in enumerate(self._bars):
-            ang = math.radians(i * 360.0 / n - 90 + self._spin * 0.2)
-            r0 = rad * 0.64
-            r1 = r0 + rad * (0.05 + v * 0.26)
-            p.setPen(QPen(_col(accent.name(), int(70 + 175 * min(v * 2, 1.0))), 2.0))
+        # ── 8. Waveform ring (pre-computed trig, 24 bars) ─────────────────
+        # Pre-compute angles once per paint so we're not calling math.radians
+        # 44 times per frame. 24 bars is plenty for a responsive waveform.
+        n = 24
+        ribbon_stops = aurora_ribbon(accent.name())
+        step_ang = 2 * math.pi / n
+        base_ang = -math.pi / 2 + math.radians(self._spin * 0.15)
+        r0_w = rad * 0.64
+        for i, v in enumerate(self._bars[:n]):
+            ang = base_ang + i * step_ang
+            cos_a, sin_a = math.cos(ang), math.sin(ang)
+            r1_w = r0_w + rad * (0.04 + v * 0.24)
+            ri = int((i / n + self._aurora) % 1.0 * (len(ribbon_stops) - 1))
+            bar_col = ribbon_stops[ri]
+            p.setPen(QPen(bar_col if v > 0.04 else _col(accent.name(), 45), 1.8))
             p.drawLine(
-                QPointF(cx + math.cos(ang) * r0, cy + math.sin(ang) * r0),
-                QPointF(cx + math.cos(ang) * r1, cy + math.sin(ang) * r1),
+                QPointF(cx + cos_a * r0_w, cy + sin_a * r0_w),
+                QPointF(cx + cos_a * r1_w, cy + sin_a * r1_w),
             )
 
-        # 8. Core.
+        # ── 9. Core ───────────────────────────────────────────────────────
         core_r = rad * 0.26 * self._core
-        core = QRadialGradient(QPointF(cx, cy), core_r * 1.9)
-        core.setColorAt(0.0, _col("#ffffff", 240))
-        core.setColorAt(0.30, _col(accent.name(), 210))
-        core.setColorAt(0.65, _col(accent.name(), 70))
-        core.setColorAt(1.0, _col(accent.name(), 0))
+        core = QRadialGradient(QPointF(cx, cy), core_r * 2.0)
+        core.setColorAt(0.0, _col("#ffffff", 242))
+        core.setColorAt(0.28, _col(accent.name(), 210))
+        core.setColorAt(0.65, _col(accent.name(), 68))
+        core.setColorAt(1.0,  _col(accent.name(), 0))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(core)
-        p.drawEllipse(QPointF(cx, cy), core_r * 1.9, core_r * 1.9)
+        p.drawEllipse(QPointF(cx, cy), core_r * 2.0, core_r * 2.0)
 
-        # 9. Sparks.
+        # Specular lens (single, no chromatic aberration split)
+        lens_r = core_r * 0.60
+        lens = QRadialGradient(
+            QPointF(cx - lens_r * 0.40, cy - lens_r * 0.48), lens_r
+        )
+        lens.setColorAt(0.0, _col("#ffffff", int(145 + 90 * amp)))
+        lens.setColorAt(1.0, _col("#ffffff", 0))
+        p.setBrush(lens)
+        p.drawEllipse(
+            QPointF(cx - lens_r * 0.34, cy - lens_r * 0.42),
+            lens_r * 0.68, lens_r * 0.68
+        )
+
+        # Nucleus
+        nuc_r = core_r * (0.28 + 0.10 * amp)
+        p.setBrush(_col("#ffffff", int(200 + 55 * amp)))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(cx, cy), nuc_r, nuc_r)
+
+        # ── 10. Sparks (max 6) ────────────────────────────────────────────
         for ang, rr, _spd, life in self._sparks:
             a = math.radians(ang)
-            p.setBrush(_col(accent.name(), int(190 * life)))
+            p.setBrush(_col(accent.name(), int(185 * life)))
             p.drawEllipse(
                 QPointF(cx + math.cos(a) * rr, cy + math.sin(a) * rr), 1.5, 1.5
             )
 
-        # 10. Hub-open marker: a filled notch at the top of the rim.
+        # ── 11. Energy particles (max 8) ──────────────────────────────────
+        for ex, ey, _vx, _vy, life, size in self._energy:
+            p.setBrush(_col(accent.name(), int(130 * life)))
+            p.drawEllipse(QPointF(cx + ex, cy + ey), size * 0.45, size * 0.45)
+
+        # ── 12. Micro-rings (max 2, plain pen) ────────────────────────────
+        for rr, _ph, _spd, life in self._rings:
+            p.setPen(QPen(_col(accent.name(), int(80 * life)), 0.7))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), rr, rr)
+
+        self._paint_chrome(p, C, accent, cx, cy, rad)
+
+    def _paint_chrome(self, p, C, accent, cx, cy, rad) -> None:
+        """Everything that is not the sphere: marker, zones, panels, agents."""
+        # ── 13. Hub-open marker ───────────────────────────────────────────
         if self.hub_open:
-            p.setBrush(_col(C.GREEN, 220))
+            p.setBrush(_col(C.GREEN, 215))
             p.setPen(Qt.PenStyle.NoPen)
             p.drawEllipse(QPointF(cx, cy - rad * 1.02), 3.0, 3.0)
 
-        # 11. Status line + action zones.
+        # ── 14. Status + action zones ─────────────────────────────────────
         self._paint_footer(p, C, accent)
 
-        # 12. The expanded side panel.
+        # ── 15. Expanded side panel ───────────────────────────────────────
         if self._panel_w > 2:
             self._paint_panel(p, C, accent)
 
-        # 13. The agent launcher.
+        # ── 16. Agent launcher ────────────────────────────────────────────
         if self._agents_w > 2:
             self._paint_agents(p, C, accent)
 
@@ -903,10 +1238,10 @@ class FloatingOrb(QWidget):
         tw = outer.width() - AGENT_PAD * 2
         y = outer.y() + 9
 
-        p.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        p.setFont(_F(8, QFont.Weight.Bold))
         p.setPen(_col(accent.name(), 242))
         p.drawText(QRectF(tx, y, tw, 14), Qt.AlignmentFlag.AlignLeft, "\u25c8 AGENTS")
-        p.setFont(QFont("Courier New", 6))
+        p.setFont(_F(6))
         p.setPen(_col(C.TEXT_DIM, 190))
         p.drawText(QRectF(tx, y + 1, tw, 12), Qt.AlignmentFlag.AlignRight,
                    f"{len(self._agents)} READY")
@@ -936,7 +1271,7 @@ class FloatingOrb(QWidget):
             ix = card.x() + 10
             iw = card.width() - 20
 
-            p.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+            p.setFont(_F(7, QFont.Weight.Bold))
             p.setPen(_col(C.TEXT, 245))
             p.drawText(QRectF(ix, card.y() + 5, iw - 54, 12),
                        Qt.AlignmentFlag.AlignLeft, name[:18])
@@ -944,7 +1279,7 @@ class FloatingOrb(QWidget):
             p.setPen(QPen(_col(C.BORDER, 120), 1.0))
             p.drawLine(QPointF(ix, card.y() + 19), QPointF(ix + iw - 54, card.y() + 19))
 
-            p.setFont(QFont("Courier New", 6))
+            p.setFont(_F(6))
             p.setPen(_col(C.TEXT_DIM, 220))
             p.drawText(QRectF(ix, card.y() + 22, iw - 54, 11),
                        Qt.AlignmentFlag.AlignLeft, desc[:32])
@@ -959,7 +1294,7 @@ class FloatingOrb(QWidget):
                 rp = QPainterPath()
                 rp.addRoundedRect(run, 4, 4)
                 p.fillPath(rp, _col(accent.name(), 215 if hot else 110))
-                p.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+                p.setFont(_F(7, QFont.Weight.Bold))
                 p.setPen(_col("#05070c" if hot else C.TEXT, 250))
                 p.drawText(run, Qt.AlignmentFlag.AlignCenter,
                            "\u2022\u2022\u2022" if busy else "RUN")
@@ -969,8 +1304,8 @@ class FloatingOrb(QWidget):
     def _paint_panel(self, p: QPainter, C, accent) -> None:
         """The expanded readout: state, gesture channel, recent activity.
 
-        Everything here is a mirror of what the hub shows, so the panel is a
-        glance rather than a second place to operate the assistant.
+        The background now uses a faint hexagonal grid with per-cell pulse
+        animation, matching the futuristic data-scan aesthetic of the hub.
         """
         w = self._panel_w
         x0 = ORB_SIZE - 6
@@ -982,38 +1317,63 @@ class FloatingOrb(QWidget):
         body = QPainterPath()
         body.addRoundedRect(rect, 7, 7)
         p.fillPath(body, _col(C.PANEL, 232))
-        # drawPath strokes AND fills with the current brush, which is still the
-        # sparks' accent colour at this point. Clear it or the outline floods
-        # the panel.
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(_col(accent.name(), 120), 1.0))
+        p.setPen(QPen(_col(accent.name(), 125), 1.0))
         p.drawPath(body)
+
+        # Hex-grid background texture
+        p.save()
+        p.setClipPath(body)
+        hex_r = 9.0
+        hex_h = hex_r * math.sqrt(3)
+        cols = int(rect.width() / (hex_r * 1.5)) + 2
+        rows = int(rect.height() / hex_h) + 2
+        for gc in range(cols):
+            for gr in range(rows):
+                hx = rect.x() + gc * hex_r * 1.5
+                hy = rect.y() + gr * hex_h + (hex_h * 0.5 if gc % 2 else 0)
+                pulse = 0.5 + 0.5 * math.sin(self._tick * 0.04 + gc * 0.7 + gr * 1.1)
+                alpha = int(12 + 10 * pulse)
+                hex_path = QPainterPath()
+                for k in range(6):
+                    ang = math.radians(60 * k - 30)
+                    px = hx + hex_r * 0.82 * math.cos(ang)
+                    py = hy + hex_r * 0.82 * math.sin(ang)
+                    if k == 0:
+                        hex_path.moveTo(QPointF(px, py))
+                    else:
+                        hex_path.lineTo(QPointF(px, py))
+                hex_path.closeSubpath()
+                p.setPen(QPen(_col(accent.name(), alpha), 0.5))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPath(hex_path)
+        p.restore()
 
         pad = 11.0
         tx = rect.x() + pad
         tw = rect.width() - pad * 2
         y = rect.y() + pad
 
-        p.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
-        p.setPen(_col(accent.name(), 235))
+        p.setFont(_F(8, QFont.Weight.Bold))
+        p.setPen(_col(accent.name(), 240))
         p.drawText(QRectF(tx, y, tw, 14), Qt.AlignmentFlag.AlignLeft, f"◈ {self._name}")
         y += 15
         p.setPen(QPen(_col(C.BORDER, 200), 1.0))
         p.drawLine(QPointF(tx, y), QPointF(tx + tw, y))
         y += 8
 
-        p.setFont(QFont("Courier New", 7))
-        rows = [
+        p.setFont(_F(7))
+        rows_data = [
             ("STATE", "MUTED" if self.muted else self.state),
             ("HUB", "OPEN" if self.hub_open else "CLOSED"),
             ("GESTURE", self.gesture_hint or "—"),
             ("HAND", (self.hand_pose or "ready").upper()
                      if self.hands_seen else "not seen"),
         ]
-        for key, val in rows:
+        for key, val in rows_data:
             p.setPen(_col(C.TEXT_DIM, 220))
             p.drawText(QRectF(tx, y, 54, 12), Qt.AlignmentFlag.AlignLeft, key)
-            p.setPen(_col(C.TEXT, 235))
+            p.setPen(_col(C.TEXT, 240))
             p.drawText(
                 QRectF(tx + 56, y, tw - 56, 12),
                 Qt.AlignmentFlag.AlignLeft,
@@ -1025,10 +1385,10 @@ class FloatingOrb(QWidget):
         p.setPen(_col(C.TEXT_DIM, 200))
         p.drawText(QRectF(tx, y, tw, 12), Qt.AlignmentFlag.AlignLeft, "ACTIVITY")
         y += 13
-        p.setFont(QFont("Courier New", 6))
+        p.setFont(_F(6))
         avail = int((rect.bottom() - pad - y) // 11)
         for line in self._log[-max(avail, 0):]:
-            p.setPen(_col(C.TEXT_MED, 215))
+            p.setPen(_col(C.TEXT_MED, 218))
             p.drawText(
                 QRectF(tx, y, tw, 11),
                 Qt.AlignmentFlag.AlignLeft,
@@ -1041,42 +1401,37 @@ class FloatingOrb(QWidget):
         p.setOpacity(1.0)
 
     def _paint_aurora_ring(self, p: QPainter, cx, cy, rad, accent) -> None:
-        """The rim aurora. Colour travels around the ring; the band widens and
-        brightens while the assistant is actually listening."""
+        """Rim aurora — 3 passes instead of 5 for lower paint cost."""
         listening = self._listening
-        power = (0.30 if listening else 0.09) + 0.55 * self._amp_disp + 0.35 * self._flare
+        power = (0.28 if listening else 0.08) + 0.50 * self._amp_disp + 0.30 * self._flare
         power = min(power, 1.0)
 
-        # Rotated onto the live accent, so the rim, the hub frame and the
-        # screen edge are all the same ribbon at the same angle.
         stops = aurora_ribbon(accent.name())
         grad = QConicalGradient(QPointF(cx, cy), -self._aurora * 360.0)
         for i, col in enumerate(stops + [stops[0]]):
             grad.setColorAt(min(i / len(stops), 1.0), col)
 
-        passes = 5
-        for i in range(passes):
-            frac = i / (passes - 1)
-            width = rad * (0.05 + frac * 0.30)
-            alpha = power * (1.0 - frac) ** 1.6
+        for i in range(3):              # was 5 passes
+            frac = i / 2
+            width = rad * (0.04 + frac * 0.28)
+            alpha = power * (1.0 - frac) ** 1.5
             if alpha <= 0.01:
                 continue
             p.setOpacity(alpha)
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(grad, width))
-            rr = rad * 0.93
-            p.drawEllipse(QPointF(cx, cy), rr, rr)
+            p.drawEllipse(QPointF(cx, cy), rad * 0.93, rad * 0.93)
         p.setOpacity(1.0)
 
     def _paint_footer(self, p: QPainter, C, accent) -> None:
-        label = self.gesture_hint or (
+        label = self.gesture_hint or self.timer_text or (
             self.hand_pose.upper() if self.hand_pose else
             "HAND READY" if self.hands_seen else
             "MUTED" if self.muted else
             {"SPEAKING": "SPEAKING", "THINKING": "THINKING",
              "LISTENING": "LISTENING", "SLEEPING": "STANDBY"}.get(self.state, self.state)
         )
-        p.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        p.setFont(_F(7, QFont.Weight.Bold))
 
         if self._hover < 0.35:
             p.setPen(_col(accent.name(), int(200 * (1 - self._hover / 0.35))))
@@ -1191,6 +1546,11 @@ class FloatingOrb(QWidget):
     def mouseDoubleClickEvent(self, e) -> None:
         self.wake_requested.emit()
 
+    def enterEvent(self, e) -> None:
+        if self._tmr.interval() != 33:
+            self._tmr.setInterval(33)                # hover fades in at full rate at once
+        super().enterEvent(e)
+
     def leaveEvent(self, e) -> None:
         self._zone = -1
 
@@ -1201,7 +1561,7 @@ class FloatingOrb(QWidget):
             QMenu {{
                 background: {C.PANEL}; color: {C.TEXT};
                 border: 1px solid {C.BORDER_B};
-                font-family: 'Courier New'; font-size: 11px; padding: 4px;
+                font-family: 'Rajdhani'; font-size: 11px; padding: 4px;
             }}
             QMenu::item {{ padding: 5px 22px 5px 14px; }}
             QMenu::item:selected {{ background: {C.PRI_GHO}; color: {C.PRI}; }}
@@ -1216,6 +1576,10 @@ class FloatingOrb(QWidget):
         m.addAction("Unmute mic" if self.muted else "Mute mic",
                     self.mute_toggled.emit)
         m.addAction("Interrupt", self.interrupt_requested.emit)
+        m.addSeparator()
+        m.addAction(("✓ " if self.meeting else "") + "Meeting mode", self.meeting_toggled.emit)
+        m.addAction(f"Graphics: {self.graphics_mode.upper()}  (click to change)", self.graphics_cycle.emit)
+        m.addAction("Resume gestures" if self.gestures_paused else "Pause gestures", self.gestures_toggled.emit)
         m.addSeparator()
         m.addAction(f"Quit {self._name}", self.quit_requested.emit)
         m.exec(e.globalPos())

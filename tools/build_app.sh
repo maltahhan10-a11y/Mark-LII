@@ -29,6 +29,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>$NAME</string>
   <key>CFBundleIconFile</key><string>jarvis</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <!-- Native only. A script bundle can be launched translated (Rosetta) by
+       Launch Services, and then everything it spawns reports an Intel CPU:
+       rubicon-objc (via pyautogui) looks up an x86-only symbol and the whole
+       app dies on import. The launcher re-execs itself natively as well, in
+       case these keys are ignored. -->
+  <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+  <key>LSRequiresNativeExecution</key><true/>
   <!-- macOS refuses the camera and microphone outright unless the bundle
        says why it wants them. Without these keys the app is killed on first
        access rather than being denied politely. -->
@@ -38,6 +45,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <string>Jarvis listens for your voice so you can talk to it.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>Jarvis controls other apps on your behalf when you ask it to.</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>Jarvis uses your location for maps, directions and places near you.</string>
+  <key>NSLocationUsageDescription</key>
+  <string>Jarvis uses your location for maps, directions and places near you.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>Jarvis turns what you say into text so it can act on it.</string>
 </dict>
@@ -52,6 +63,21 @@ REPO="$REPO"
 LOG="\$HOME/Library/Logs/Jarvis.log"
 export PYTHONUNBUFFERED=1
 mkdir -p "\$(dirname "\$LOG")"
+
+# Keep one previous run's log and start fresh past 5 MB. Appending forever
+# meant the file grew all week and every launch made it slower to open.
+if [ -f "\$LOG" ] && [ "\$(stat -f%z "\$LOG" 2>/dev/null || echo 0)" -gt 5242880 ]; then
+  mv -f "\$LOG" "\$LOG.1"
+fi
+
+# If Launch Services started us under Rosetta, start again natively. Every
+# child of a translated shell reports i386, and the Python stack does not
+# survive that (see Info.plist).
+if [ "\$(uname -m)" != "arm64" ] && [ "\$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] \
+   && [ -z "\$JARVIS_NATIVE" ]; then
+  export JARVIS_NATIVE=1
+  exec arch -arm64 /bin/bash "\$0" "\$@"
+fi
 
 cd "\$REPO" || {
   osascript -e 'display alert "Jarvis" message "The Jarvis folder has moved. Rebuild the app with tools/build_app.sh."'
@@ -77,7 +103,7 @@ fi
 # log arrives empty exactly when it is needed. The app is not chatty enough
 # for the flushing to cost anything.
 {
-  echo "=== Jarvis started \$(date) ==="
+  echo "=== Jarvis started \$(date) (\$(uname -m), \$PY) ==="
   exec "\$PY" -u "\$REPO/main.py"
 } >>"\$LOG" 2>&1
 LAUNCH

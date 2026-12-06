@@ -1,0 +1,503 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0E6D74A3A5C50D151CC3F9F0 /* Voice.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB82C7EDA6B91D6EDDC908E1 /* Voice.swift */; };
+		18EC3D3378E971B3E20710AA /* JarvisWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 33E3B323C4350DBD08C30736 /* JarvisWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		35360C32BA1821B70F7878E8 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68385681F0C5E27419A5CB99 /* App.swift */; };
+		424693F2B5DE2991525605CD /* JarvisWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CEE2BD11970B4297ECB6C96 /* JarvisWidget.swift */; };
+		56F587335E681A79871953A5 /* CarPlayScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90AB69BF7938672E79DADBF5 /* CarPlayScene.swift */; };
+		73E0547FAF3C1A432131C775 /* car in Resources */ = {isa = PBXBuildFile; fileRef = F5C7B2D022E6E1C422C533EB /* car */; };
+		77D7757BB111043CBF7112ED /* CarScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EB8A16FFF5CEF7A1B988049 /* CarScreen.swift */; };
+		80696991B1BEA2A2F78A7BF9 /* Snapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10357324B53BDA7D624FC269 /* Snapshot.swift */; };
+		9E26990D6FBD6B0F635A34DA /* Snapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10357324B53BDA7D624FC269 /* Snapshot.swift */; };
+		A64E278BED4BF4E558B72145 /* Link.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BD133A2042CDC1759A4A2A1 /* Link.swift */; };
+		AF7C14CF4606A7D82A371F32 /* Glance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 267760CAA1D22C9A31887533 /* Glance.swift */; };
+		E4ED1B1A08E0F67B9324B5DF /* CarLists.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07E592B92EA8853ED7397599 /* CarLists.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		CD129FF5B159894BE4EE0F46 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9441F89D0FE4213D26990662 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3A181973E57B350B2B9C78F0;
+			remoteInfo = JarvisWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7332541A7C8BA4F5FA1B357E /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				18EC3D3378E971B3E20710AA /* JarvisWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		07E592B92EA8853ED7397599 /* CarLists.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarLists.swift; sourceTree = "<group>"; };
+		10357324B53BDA7D624FC269 /* Snapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Snapshot.swift; sourceTree = "<group>"; };
+		1FC397AC630E36EC835F8027 /* JarvisWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = JarvisWidgets.entitlements; sourceTree = "<group>"; };
+		267760CAA1D22C9A31887533 /* Glance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Glance.swift; sourceTree = "<group>"; };
+		33E3B323C4350DBD08C30736 /* JarvisWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = JarvisWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		5CEE2BD11970B4297ECB6C96 /* JarvisWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JarvisWidget.swift; sourceTree = "<group>"; };
+		68385681F0C5E27419A5CB99 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		6BD133A2042CDC1759A4A2A1 /* Link.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Link.swift; sourceTree = "<group>"; };
+		6EB8A16FFF5CEF7A1B988049 /* CarScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarScreen.swift; sourceTree = "<group>"; };
+		90AB69BF7938672E79DADBF5 /* CarPlayScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayScene.swift; sourceTree = "<group>"; };
+		99A8A347FE3768DCD06D4A9F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		A40F2E732075C24C3C90EF1F /* JarvisDrive.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = JarvisDrive.entitlements; sourceTree = "<group>"; };
+		CB82C7EDA6B91D6EDDC908E1 /* Voice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
+		DEDC40DF252C9FC34DDBD74D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		F5C7B2D022E6E1C422C533EB /* car */ = {isa = PBXFileReference; lastKnownFileType = folder; name = car; path = JarvisDrive/car; sourceTree = SOURCE_ROOT; };
+		FCEDE557AC12265C4306A2BC /* JarvisDrive.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = JarvisDrive.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		0A7B29ABD527A34EAC4E7D41 = {
+			isa = PBXGroup;
+			children = (
+				F5C7B2D022E6E1C422C533EB /* car */,
+				D3EDAE86CE0581DE9108AA2F /* JarvisDrive */,
+				3367F2D14E223C0C681D8AF7 /* Shared */,
+				7707B2D56784FE8733606F0E /* Widgets */,
+				4E82F5E4CB2EF93D2F905CD2 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		3367F2D14E223C0C681D8AF7 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				10357324B53BDA7D624FC269 /* Snapshot.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		36D406810A804A78BA2D08A4 /* CarPlay */ = {
+			isa = PBXGroup;
+			children = (
+				07E592B92EA8853ED7397599 /* CarLists.swift */,
+				90AB69BF7938672E79DADBF5 /* CarPlayScene.swift */,
+				6EB8A16FFF5CEF7A1B988049 /* CarScreen.swift */,
+			);
+			path = CarPlay;
+			sourceTree = "<group>";
+		};
+		4E82F5E4CB2EF93D2F905CD2 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				FCEDE557AC12265C4306A2BC /* JarvisDrive.app */,
+				33E3B323C4350DBD08C30736 /* JarvisWidgets.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		7707B2D56784FE8733606F0E /* Widgets */ = {
+			isa = PBXGroup;
+			children = (
+				99A8A347FE3768DCD06D4A9F /* Info.plist */,
+				5CEE2BD11970B4297ECB6C96 /* JarvisWidget.swift */,
+				1FC397AC630E36EC835F8027 /* JarvisWidgets.entitlements */,
+			);
+			path = Widgets;
+			sourceTree = "<group>";
+		};
+		D3EDAE86CE0581DE9108AA2F /* JarvisDrive */ = {
+			isa = PBXGroup;
+			children = (
+				68385681F0C5E27419A5CB99 /* App.swift */,
+				267760CAA1D22C9A31887533 /* Glance.swift */,
+				DEDC40DF252C9FC34DDBD74D /* Info.plist */,
+				A40F2E732075C24C3C90EF1F /* JarvisDrive.entitlements */,
+				6BD133A2042CDC1759A4A2A1 /* Link.swift */,
+				CB82C7EDA6B91D6EDDC908E1 /* Voice.swift */,
+				36D406810A804A78BA2D08A4 /* CarPlay */,
+			);
+			path = JarvisDrive;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0934357A8228C3004E4B07A2 /* JarvisDrive */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5F384B1E337D6597A744117C /* Build configuration list for PBXNativeTarget "JarvisDrive" */;
+			buildPhases = (
+				92E59896122BC86AA3347EFA /* Copy the reactor, skins and map from JARVIS */,
+				020392B24CEFBD22160CA76E /* Sources */,
+				3DA3C3A0DE91E4968B973B86 /* Resources */,
+				7332541A7C8BA4F5FA1B357E /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				8DC1ECD1AD386C8742276FF1 /* PBXTargetDependency */,
+			);
+			name = JarvisDrive;
+			packageProductDependencies = (
+			);
+			productName = JarvisDrive;
+			productReference = FCEDE557AC12265C4306A2BC /* JarvisDrive.app */;
+			productType = "com.apple.product-type.application";
+		};
+		3A181973E57B350B2B9C78F0 /* JarvisWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 43C8B0C8BB6BC88F8CA45759 /* Build configuration list for PBXNativeTarget "JarvisWidgets" */;
+			buildPhases = (
+				F4E0598304C421126F2DE989 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = JarvisWidgets;
+			packageProductDependencies = (
+			);
+			productName = JarvisWidgets;
+			productReference = 33E3B323C4350DBD08C30736 /* JarvisWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		9441F89D0FE4213D26990662 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					0934357A8228C3004E4B07A2 = {
+						ProvisioningStyle = Automatic;
+					};
+					3A181973E57B350B2B9C78F0 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 976B63280120944AA8813A93 /* Build configuration list for PBXProject "JarvisDrive" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 0A7B29ABD527A34EAC4E7D41;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4E82F5E4CB2EF93D2F905CD2 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				0934357A8228C3004E4B07A2 /* JarvisDrive */,
+				3A181973E57B350B2B9C78F0 /* JarvisWidgets */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		3DA3C3A0DE91E4968B973B86 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				73E0547FAF3C1A432131C775 /* car in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		92E59896122BC86AA3347EFA /* Copy the reactor, skins and map from JARVIS */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy the reactor, skins and map from JARVIS";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nSRC=\"$PROJECT_DIR/../..\"\nDST=\"$PROJECT_DIR/JarvisDrive/car/vendor\"\nmkdir -p \"$DST\"\ncp \"$SRC/orb3d/three.min.js\" \"$SRC/orb3d/fx.js\" \"$SRC/orb3d/reactor.js\" \"$SRC/orb3d/plugins.js\" \\\n   \"$SRC/orb3d/map/maplibre-gl.js\" \"$SRC/orb3d/map/maplibre-gl.css\" \\\n   \"$SRC/orb3d/fonts/Orbitron.ttf\" \"$SRC/orb3d/fonts/Rajdhani-SemiBold.ttf\" \\\n   \"$SRC/plugins/web/orb_skins.js\" \"$DST/\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		020392B24CEFBD22160CA76E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				35360C32BA1821B70F7878E8 /* App.swift in Sources */,
+				E4ED1B1A08E0F67B9324B5DF /* CarLists.swift in Sources */,
+				56F587335E681A79871953A5 /* CarPlayScene.swift in Sources */,
+				77D7757BB111043CBF7112ED /* CarScreen.swift in Sources */,
+				AF7C14CF4606A7D82A371F32 /* Glance.swift in Sources */,
+				A64E278BED4BF4E558B72145 /* Link.swift in Sources */,
+				9E26990D6FBD6B0F635A34DA /* Snapshot.swift in Sources */,
+				0E6D74A3A5C50D151CC3F9F0 /* Voice.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F4E0598304C421126F2DE989 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				424693F2B5DE2991525605CD /* JarvisWidget.swift in Sources */,
+				80696991B1BEA2A2F78A7BF9 /* Snapshot.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		8DC1ECD1AD386C8742276FF1 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3A181973E57B350B2B9C78F0 /* JarvisWidgets */;
+			targetProxy = CD129FF5B159894BE4EE0F46 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		44180CE60C1D647A5959457C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Widgets/JarvisWidgets.entitlements;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.marklii.jarvisdrive.widgets;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		659182951E11CE986A9A877B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		8C1DA2D66DCDD267038C4DE6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = JarvisDrive/JarvisDrive.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = JarvisDrive/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.marklii.jarvisdrive;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		9CFA76985426C727B845ED60 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Widgets/JarvisWidgets.entitlements;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.marklii.jarvisdrive.widgets;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B6828BBB5838B89B38BA998D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		C7B5F1AF6571B35978D26EE7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = JarvisDrive/JarvisDrive.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = JarvisDrive/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.marklii.jarvisdrive;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		43C8B0C8BB6BC88F8CA45759 /* Build configuration list for PBXNativeTarget "JarvisWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9CFA76985426C727B845ED60 /* Debug */,
+				44180CE60C1D647A5959457C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5F384B1E337D6597A744117C /* Build configuration list for PBXNativeTarget "JarvisDrive" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C7B5F1AF6571B35978D26EE7 /* Debug */,
+				8C1DA2D66DCDD267038C4DE6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		976B63280120944AA8813A93 /* Build configuration list for PBXProject "JarvisDrive" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				659182951E11CE986A9A877B /* Debug */,
+				B6828BBB5838B89B38BA998D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 9441F89D0FE4213D26990662 /* Project object */;
+}

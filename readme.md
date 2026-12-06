@@ -81,6 +81,8 @@ Mark LII is about making JARVIS feel like *your own* machine. Four small-but-del
 ### 🎙️ Voice Picker — Give JARVIS the Voice You Want
 JARVIS is no longer stuck with one voice. Open **⚙ Customise Assistant** and choose between five native Gemini voices — **Charon, Puck, Kore, Fenrir, Aoede** — each with its own character. The switch is live: the session rebuilds itself the instant you apply, so the new voice takes over without you restarting anything, and session resumption keeps your conversation going. The voice names are language-neutral, so the picker reads the same in every locale.
 
+Under the voice, the speaker path (`core/speech_output.py`) keeps the answer clean at its edges: the card is never sent pure digital silence between answers (an inaudible dither keeps built-in speakers, USB DACs and Bluetooth amps from sleeping and popping on the first word), Gemini's hot peaks get headroom and a soft limiter so CoreAudio's resampler cannot clip them into crackle, and every answer ramps in — and an interrupted one ramps out — over a few milliseconds. Turn-taking is tuned for speed: the model's own voice-activity detector runs at high sensitivity with a 400 ms end-of-speech window, so it answers as soon as you stop rather than a long beat later. `stt_silence_ms`, `stt_start_sensitivity`, `stt_end_sensitivity`, `speaker_headroom` and `speaker_keepalive` in `config/api_keys.json` adjust all of that.
+
 ### 🎨 Live Theming — Recolour the Entire Interface
 Drag the hue wheel (or type an exact hex code) and the whole HUD re-themes in real time — panels, borders, the reactor core, the waveform, every button. Make it classic arc-reactor cyan, Iron Man gold, hostile red, or anything in between. Your choice is saved and restored on the next launch.
 
@@ -190,6 +192,243 @@ It is held in memory only, deliberately: writing it to disk would make a fresh l
 
 ---
 
+## 🔒 Voice Lock — it only answers to you
+
+"Noise cancellation" removes hiss and fans. It does nothing about the TV, a
+phone call in the next room, or a housemate answering a question that was
+meant for you — those are voices, and a denoiser keeps voices. What works is a
+**voice print**: you talk for fifteen seconds once, and from then on the
+microphone is a gate that only lets your voice through. Everyone else becomes
+silence before the audio ever leaves the machine.
+
+```bash
+python tools/voice_enroll.py            # beep, talk for ~15 s, beep — done
+python tools/voice_enroll.py --test     # watch it decide, live: PASSING / blocked
+```
+
+…or just say **"learn my voice"** in a session. "Only listen to me" and
+"listen to everyone" switch the lock; "who are you locked to" reports it.
+
+How it works: Silero VAD finds speech; WeSpeaker's CAM++ model turns each
+stretch of it into a speaker embedding and compares it with your print. The
+first verdict needs ~0.8 s of speech, so the gate *holds* the start of every
+utterance and releases it whole once it knows it's you — your first sentence
+arrives a beat late and otherwise untouched, and a stranger's never arrives.
+It keeps re-checking every third of a second, so you can cut in over someone
+and they can't ride in behind you. Everything runs on the CPU in a few
+milliseconds; nothing is uploaded. With no print enrolled it passes everything
+through, so a missing model can never cost you the microphone.
+
+The print lives in `config/voice_print.npz` (gitignored). `voice_lock_enabled`
+in `config/api_keys.json` turns the gate off entirely.
+
+---
+
+## 📱 From Your Phone, and 🛡️ The Guardian
+
+**Phone.** Press *Remote Control* on the orb, scan the QR code, and the phone
+page is the whole assistant: type or speak (the phone mic streams straight
+into the live session), every tool works exactly as it does at the desk, and
+with **♪ Listen** on, JARVIS's voice plays on the phone rather than the Mac.
+The page also carries a **⌂ lock / unlock** button and shows guardian alerts
+as they happen. On the home network the QR is enough; away from home install
+[Tailscale](https://tailscale.com) on the Mac and the phone — when it is
+present the log prints the away-from-home link next to the QR, no port
+forwarding, and the tailnet's own login sits in front of the dashboard's.
+
+**Guardian.** Every start-up begins with a mandatory face scan. If the owner
+is seen within the scan window nothing happens. If not — a stranger, or
+nobody — the Mac locks, the local microphone is ignored, every tool but the
+guardian refuses, and the owner is asked on their phone: an iMessage saying
+who the camera saw (with the photo), plus an alert on the dashboard page.
+**ALLOW** from the owner's number, or *Unlock* on the phone page, wakes the
+display and logs in; **DENY** or no answer keeps it locked. The same unlock
+is what "unlock my Mac and open the report" does from the sofa: the phone
+login is the authentication, the guardian types the password.
+
+Setup, once:
+
+```bash
+# the account password goes in the Keychain, never in a config file
+security add-generic-password -s MarkLII -a "$USER" -w
+```
+
+…then `owner_name`, `owner_phone` (your own iPhone number, for the ALLOW /
+DENY text) and optionally `owner_faces` in `config/api_keys.json`, and enrol
+your face once ("remember my face"). `guardian_enabled: false` switches the
+whole thing off; `guardian_scan_seconds` sets how long it waits for you. The
+unlock needs Accessibility permission for the app, and a camera that never
+delivers a frame is logged and *not* treated as an intruder. A Mac that is
+fully asleep cannot hear its phone — set *Prevent automatic sleeping when the
+display is off* and *Wake for network access* in Energy settings and let the
+guardian lock the screen instead; the session keeps running behind it.
+
+---
+
+## 🖥️ Screen Agent — look, understand, take over
+
+"Look at my screen" shows JARVIS the screen and it talks about what it sees.
+The screen agent is everything after that sentence:
+
+| Say | It does |
+|---|---|
+| "solve the problem on my screen" | works the maths / quiz / failing test / error shown and reads back the answer — "and type it in" puts it at the cursor |
+| "copy the text on the screen" | transcribes everything legible (or a region) onto your clipboard |
+| "what is this product / object?" | names it, gives the useful facts, and offers a web search to go deeper |
+| "take over", "do it for me", "click the blue Continue button", "fill this form in", "copy the address and paste it into Maps" | a look → decide → act loop: screenshot, next action, execute, screenshot again, until the goal is visibly met |
+
+The takeover clicks, double-clicks, right-clicks, types, pastes, uses
+shortcuts, scrolls and drags. It is deliberately cautious: it comes back and
+asks before anything that sends, buys, pays, deletes, signs or posts (and only
+carries on after you say yes), it asks when it needs something only you know,
+it stops the moment you say "stop" or push a palm at the camera, and flicking
+the mouse into a screen corner aborts it. It runs ten steps at a time and
+then reports back; "continue" picks the goal up again.
+
+Positions are the part that usually breaks a screen agent, so they are done one
+way everywhere: the model is shown a downscaled screenshot and answers on a
+0–1000 grid of *that image*, which is mapped onto the logical screen the mouse
+lives in. Retina scaling and capture size cancel out — which also fixed the
+old element finder, which was clicking at twice the distance from the corner
+on Retina displays. Perception calls run with thinking off (≈3–5 s a step);
+only "solve" takes the slow, careful path.
+
+---
+
+## ✍️ Improvising Mode — it writes, you approve
+
+"Send a message to Sarah asking if we can go out for dinner." "Write an email
+to my advisor asking to switch my courses from physics to business." "Reply to
+Dad and tell him I'll be late." None of those are dictation — you gave the
+gist, not the words — so JARVIS composes the message itself, in your voice,
+using what it knows about the person and (for a reply) the last thing they
+sent you. Because it is writing in your name, this is the one mode that always
+asks: it reads the draft back to you word for word and waits for a yes.
+"Change it to…" gets a new draft; "no" drops it; "yes, send it" is the only
+thing that delivers, by iMessage, Mail, WhatsApp or Telegram.
+
+Dictated messages ("text Mum: running late") are not gated — you already said
+the words — and go straight through as before. The gate lives in
+`actions/improvise.py`, not in the prompt: the send call refuses if nothing
+was proposed, sends a draft exactly once, and drops one that has sat
+unconfirmed for more than five minutes.
+
+---
+
+## 🖐️ Teaching the Gestures
+
+Bare-hand control reads 21 landmarks per hand and decides what you meant. The
+fitted thresholds that do that are sharp when your hand is square to the
+camera and blunt everywhere else, which is where the two classic annoyances
+come from: a fist seen side-on slipping under the pinch ceiling, and a hand
+resting on your chin drifting through half a signature and waking the
+assistant.
+
+Three layers sit on top of the geometry now. Each can only withdraw or correct
+a reading, never invent one, so nothing below has to be set up for gestures to
+keep working.
+
+**1. A canned prior — free, no setup.** MediaPipe's gesture recogniser, trained
+by Google on a very large hand corpus, runs alongside the tracker and returns
+the same landmarks plus a label. When it is confident a hand is a closed fist,
+an open palm or a peace sign, that outranks the pinch ceiling. This alone
+fixes most fist-read-as-pinch misfires, and it downloads itself on first run.
+
+**2. Your own reference set — this is the real fix.** Record your hands making
+each pose, and just as importantly *not* making them. The quick way is the
+same as the voice lock — say **"learn my gestures"** in a session, or:
+
+```bash
+python tools/gesture_enroll.py               # spoken, hands-free, ~7 minutes
+python tools/gesture_enroll.py --gestures pinch   # redo one
+python tools/gesture_enroll.py --status
+```
+
+It goes down the list of five commands. For each one you hear the instruction,
+a beep, then about fifteen seconds of recording while it talks you through the
+angles ("turn your wrist", "closer", "other hand"), then a beep. Straight
+after each command come **its own don't-fire movements** — the pinch is
+followed by a hand on the chin, fingers through hair, a hand crossing the
+screen, holding a pen; the fist by a loosely resting hand, knuckles under the
+chin, gripping a mug; the open palm by talking with your hands; the two dials
+by pointing, adjusting glasses, scrolling a trackpad. Those are recorded the
+same way, fifteen seconds each, and they are *bound to the gesture they were
+recorded against*: a hand on a chin learned in the pinch session vetoes the
+pinch on that hand and nothing else. When the list is done it trains, and in
+a running session the engine picks the new model up on the spot.
+
+**It keeps learning.** Say *"learn my pinch again"* (or
+`--gestures pinch`) and the new clips are **added** to what it already knows,
+not swapped for it — a second take at a different hour, in different light,
+with the laptop at a different angle is exactly the variety the classifier is
+short of. So the archive only grows, and every take makes it better.
+
+What does *not* grow is the cost of using it. The classifier scans its whole
+reference set for every hand in every frame, on the camera thread — which
+shares an interpreter with the audio callback, so letting it grow without
+limit would eventually stutter the voice. Measured on an M5 Air: 27k reference
+vectors cost 0.24 ms per hand, 218k cost 3.17 ms and scan 77 MB. Training
+therefore keeps the newest 700 frames per pose and scales augmentation down as
+real frames accumulate — 6 synthetic copies each when data is thin, 2 when it
+is plentiful. The reference set stays near 45k vectors whether the archive
+holds 4,000 frames or 120,000, and the quality *rises* as it grows, because a
+real frame beats a jittered one. If a take was genuinely bad,
+`--replace` throws that pose's frames away instead.
+
+For a keyboard-driven session with a preview window and the full sheet,
+including the global idle poses, there is the trainer:
+
+```bash
+python tools/gesture_trainer.py capture      # guided session, ~20 minutes
+python tools/gesture_trainer.py train        # fit the model
+python tools/gesture_trainer.py live         # watch it decide, in real time
+```
+
+`capture` walks you through the poses, one at a time, printing the prompt
+and the variations on screen while it records: hold the pose, turn your wrist
+through its range, tilt toward and away from the camera, near and far, both
+hands. Five of the poses are the commands. **Ten of them are the poses that
+must do nothing** — hand on your chin, hand at your side, scratching your
+head, typing, holding a mug, talking with your hands, half out of frame,
+mid-transition between commands. That half of the sheet is what teaches the
+system to sit still, and a model trained without it will keep reaching for the
+nearest command, because reaching for the nearest command is all a classifier
+can do when "nothing" is not in its vocabulary. The trainer refuses to fit a
+model with more command frames than idle frames unless you force it.
+
+Every recorded frame keeps its raw landmarks, and one frame in six is saved as
+a JPEG under `config/gestures/reference/<pose>/`, so the reference set is
+yours to look through, prune and re-shoot. Already have images or video of
+hands? Sort them into folders named after the poses and feed them straight in:
+
+```bash
+python tools/gesture_trainer.py ingest ~/hand-photos     # folder name = label
+python tools/gesture_trainer.py ingest clip.mov --label none_talking
+```
+
+Each captured frame is stretched into seven during training — turned in the
+plane, turned about the vertical axis using MediaPipe's depth, moved nearer and
+further, and jittered the way the tracker jitters — so a couple of hundred real
+frames per pose is enough. Poses are matched in a canonical space that is
+wrist-centred, palm-scaled and mirrored to a single hand, so left and right,
+near and far, and large and small hands all land in the same place. Anything
+that lands far from every recorded pose is reported as unrecognised rather than
+forced into the nearest command, and a pose has to win three frames out of five
+before it is believed.
+
+`train` prints a per-pose breakdown and names the pairs it still confuses; go
+record more of both sides of any pair marked weak, and train again.
+
+**3. A face zone.** A hand sitting inside the detected face box is held back —
+that is the chin-rest case — unless the pose model positively recognises a
+command there.
+
+Each layer can be switched off in `config/api_keys.json`:
+`gesture_canned_prior`, `gesture_pose_model`, `gesture_face_guard`, and
+`gesture_pose_confidence` (how sure the model must be before it is believed).
+
+---
+
 ## 🗺️ Mark Roadmap
 
 | Mark | Focus |
@@ -252,7 +491,6 @@ Mark LII/
 │   ├── file_processor.py     # Document reading and summarization
 │   ├── send_message.py       # Messaging integration
 │   ├── weather_report.py     # Live weather data
-│   ├── flight_finder.py      # Flight search
 │   ├── youtube_video.py      # YouTube playback control
 │   ├── game_updater.py       # Game update management (Steam / Epic)
 │   ├── code_helper.py        # Code review and generation
@@ -262,14 +500,26 @@ Mark LII/
 │   ├── memory_manager.py     # Load/save long_term.json — sessions, monitors, identity
 │   ├── config_manager.py     # api_keys.json access — key, OS, name, voice, colour, plugin toggles
 │   └── long_term.json        # Persistent store: identity, preferences, projects, sessions, monitors
+├── tools/
+│   ├── gesture_enroll.py     # "Learn my gestures" from the terminal — spoken, hands-free
+│   ├── gesture_trainer.py    # Record, ingest, train and verify your hand-pose reference set
+│   └── voice_enroll.py       # Enrol your voice print; watch the voice lock decide
 ├── core/
 │   ├── prompt.txt            # Assistant personality and tool-routing rules
+│   ├── gestures.py           # Bare-hand control — tracking, pose gate, gesture detection
+│   ├── gesture_poses.py      # The label sheet — five commands, their own don't-fire poses, global idle poses
+│   ├── gesture_model.py      # Landmark pose classifier trained on your own reference frames
+│   ├── guardian.py           # Start-up face scan, lock, ask the phone, unlock from the phone
+│   ├── gesture_enroll.py     # The spoken enrolment session: gesture, then its distractors, then train
+│   ├── voice_gate.py         # Voice lock — VAD + speaker verification on the microphone
+│   ├── speech_output.py      # Jitter-buffered speaker path for the assistant's voice
 │   ├── plugin_loader.py      # Plugin engine — discovery, validation, crash isolation
 │   ├── undo.py               # One shared undo stack — actions register how to reverse themselves
 │   ├── confirm.py            # Irreversible-action gate — the token is issued by the UI, not the model
 │   └── audio_devices.py      # Microphone / speaker list — filtered, measured, resolved by name
 └── config/
-    └── api_keys.json         # API key, OS setting, assistant name, user name, voice, UI colour, audio devices
+    ├── api_keys.json         # API key, OS setting, assistant name, user name, voice, UI colour, audio devices
+    └── gestures/             # Your recorded poses: dataset.jsonl, model.npz, reference/<pose>/*.jpg (local only)
 ```
 
 ---

@@ -253,6 +253,8 @@
             <label class="tool-btn" for="file-inp" title="Attach files" aria-label="Attach files">⌁</label><input type="file" id="file-inp" multiple style="display:none">
             <button class="tool-btn" id="mic-btn" type="button" title="Start voice relay" aria-label="Start voice relay">◉</button>
             <input id="inp" placeholder="Issue a command to __ASSISTANT_NAME__…" autocomplete="off" aria-label="Command input">
+            <button class="tool-btn" id="listen-btn" type="button" title="Hear the assistant on this phone" aria-label="Listen">♪</button>
+            <button class="tool-btn" id="lock-btn" type="button" title="Lock the Mac" aria-label="Lock the Mac">⌂</button>
             <button class="tool-btn" id="wake-btn" type="button" title="Wake assistant" aria-label="Wake assistant">⌁</button>
             <button class="send-btn" id="send-btn" type="button">SEND</button>
           </div>
@@ -335,7 +337,7 @@
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`); state.ws = ws;
       ws.onopen = () => { state.retries = 0; setStatus('active'); $('device-count').textContent = '1 NODE'; systemMessage('Secure command link established.'); toast('Command center online'); };
-      ws.onmessage = event => { try { const msg = JSON.parse(event.data); if (msg.type === 'log') appendMessage(msg.speaker, msg.text); if (msg.type === 'status') setStatus(msg.state); if (msg.type === 'wake') systemMessage('Wake signal acknowledged — initializing assistant.'); if (msg.type === 'sys') { systemMessage(msg.text); setActivity('System update', msg.text); } if (msg.type === 'file_received') addReceivedFile(msg); } catch (_) { /* malformed relay payloads are ignored */ } };
+      ws.onmessage = event => { try { const msg = JSON.parse(event.data); if (msg.type === 'log') appendMessage(msg.speaker, msg.text); if (msg.type === 'status') setStatus(msg.state); if (msg.type === 'wake') systemMessage('Wake signal acknowledged — initializing assistant.'); if (msg.type === 'sys') { systemMessage(msg.text); setActivity('System update', msg.text); } if (msg.type === 'file_received') addReceivedFile(msg); if (msg.type === 'guardian') onGuardian(msg); } catch (_) { /* malformed relay payloads are ignored */ } };
       ws.onerror = () => { setActivity('Link warning', 'Relay connection needs a moment to recover.'); };
       ws.onclose = () => { if (state.ws !== ws) return; setStatus('sleeping'); const delay = Math.min(12000, 750 * (2 ** state.retries++)); systemMessage(`Link paused — retrying in ${(delay / 1000).toFixed(1)}s.`); state.reconnectTimer = setTimeout(connectWs, delay); };
     }
@@ -388,6 +390,49 @@
     }
     function stopVoice() { if (state.audioNode) { try { state.audioNode.disconnect(); } catch (_) {} state.audioNode = null; } if (state.audioCtx) { try { state.audioCtx.close(); } catch (_) {} state.audioCtx = null; } if (state.micStream) { state.micStream.getTracks().forEach(track => track.stop()); state.micStream = null; } if (state.voiceWs) { const ws = state.voiceWs; state.voiceWs = null; if (ws.readyState < WebSocket.CLOSING) try { ws.close(); } catch (_) {} } setVoiceUi(false); }
     micBtn.addEventListener('click', () => state.voiceWs ? stopVoice() : startVoice());
+
+    // ── the assistant's voice, on this phone ────────────────────────────────
+    // 24 kHz int16 PCM arrives as it is played on the Mac; it is queued onto
+    // an AudioContext so gaps between bursts are silence rather than glitches.
+    const listenBtn = $('listen-btn');
+    let listen = { ws: null, ctx: null, at: 0 };
+    function setListenUi(on) { listenBtn.classList.toggle('recording', on); listenBtn.textContent = on ? '♪■' : '♪'; listenBtn.title = on ? 'Stop listening' : 'Hear the assistant on this phone'; }
+    async function startListen() {
+      let ctx; try { ctx = new AudioContext({ sampleRate: 24000 }); } catch (_) { ctx = new AudioContext(); } if (ctx.state === 'suspended') await ctx.resume();
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws'; const ws = new WebSocket(`${proto}://${location.host}/ws/phone-speaker?token=${encodeURIComponent(token)}`); ws.binaryType = 'arraybuffer';
+      ws.onopen = () => { listen = { ws, ctx, at: 0 }; setListenUi(true); systemMessage('Listening — the assistant\'s voice plays here now.'); listen.keep = setInterval(() => { if (ws.readyState === WebSocket.OPEN) ws.send('k'); }, 15000); };
+      ws.onmessage = event => {
+        const pcm = new Int16Array(event.data); if (!pcm.length) return;
+        const f32 = new Float32Array(pcm.length); for (let i = 0; i < pcm.length; i++) f32[i] = pcm[i] / 32768;
+        const buf = ctx.createBuffer(1, f32.length, 24000); buf.copyToChannel(f32, 0);
+        const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+        const now = ctx.currentTime; if (listen.at < now + 0.05) listen.at = now + 0.12;   // a little pre-buffer
+        src.start(listen.at); listen.at += buf.duration;
+      };
+      ws.onerror = () => { systemMessage('Could not open the voice feed.'); stopListen(); }; ws.onclose = () => { if (listen.ws === ws) stopListen(); };
+    }
+    function stopListen() { if (listen.keep) clearInterval(listen.keep); if (listen.ws) { const ws = listen.ws; listen.ws = null; if (ws.readyState < WebSocket.CLOSING) try { ws.close(); } catch (_) {} } if (listen.ctx) { try { listen.ctx.close(); } catch (_) {} } listen = { ws: null, ctx: null, at: 0 }; setListenUi(false); }
+    listenBtn.addEventListener('click', () => listen.ws ? stopListen() : startListen());
+    window.addEventListener('pagehide', stopListen);
+    setListenUi(false);
+
+    // ── guardian: lock / unlock from here ───────────────────────────────────
+    const lockBtn = $('lock-btn');
+    let locked = false;
+    function setLockUi(isLocked) { locked = isLocked; lockBtn.textContent = isLocked ? '⌂!' : '⌂'; lockBtn.classList.toggle('recording', isLocked); lockBtn.title = isLocked ? 'Unlock the Mac' : 'Lock the Mac'; }
+    async function guardianCall(path, label) { try { const r = await authFetch(path, { method: 'POST' }); const j = await r.json(); systemMessage(`${label}: ${j.result || j.error || 'done'}`); } catch (_) { systemMessage(`${label} failed.`); } }
+    lockBtn.addEventListener('click', () => { if (locked) { if (confirm('Unlock the Mac?')) guardianCall('/api/unlock', 'Unlock'); } else { if (confirm('Lock the Mac now?')) guardianCall('/api/lock', 'Lock'); } });
+    function onGuardian(msg) {
+      if (msg.state === 'locked') { setLockUi(true); systemMessage(`Mac locked${msg.reason ? ' — ' + msg.reason : ''}.`); }
+      if (msg.state === 'unlocked') { setLockUi(false); systemMessage(`Mac unlocked by ${msg.by || 'owner'}.`); }
+      if (msg.state === 'verified') { setLockUi(false); systemMessage('Guardian: owner verified at the Mac.'); }
+      if (msg.state === 'asking') {
+        setLockUi(true); toast('Someone is at your Mac');
+        if (confirm(`Guardian: I started up and saw ${msg.saw || 'nobody'} at the Mac. It is locked. Let them in?`)) guardianCall('/api/unlock', 'Unlock'); else systemMessage('Kept locked.');
+      }
+    }
+    authFetch('/api/guardian').then(r => r.json()).then(j => { if (j && typeof j.status === 'string') setLockUi(/^Locked/.test(j.status)); }).catch(() => {});
+    setLockUi(false);
     window.addEventListener('pagehide', stopVoice);
     setVoiceUi(false);
   </script>

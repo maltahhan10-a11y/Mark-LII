@@ -326,6 +326,40 @@ end tell
     return out
 
 
+def mail_send(to: str, subject: str, body: str) -> str:
+    """Send an email from Mail.app. This one DOES send.
+
+    Only `actions.improvise` calls it, and only after the draft has been read
+    back to the user and they have said yes. Every other path stays on
+    `mail_send_draft`.
+    """
+    err = _check_macos()
+    if err:
+        return err
+    if not to or "@" not in to:
+        return "I need a valid email address to send to."
+    if not subject:
+        subject = "(no subject)"
+
+    safe_to = _escape_applescript(to)
+    safe_subject = _escape_applescript(subject)
+    safe_body = _escape_applescript(body or "")
+    script = f'''
+tell application "Mail"
+    set newMessage to make new outgoing message with properties {{subject:"{safe_subject}", content:"{safe_body}", visible:false}}
+    tell newMessage
+        make new to recipient at end of to recipients with properties {{address:"{safe_to}"}}
+    end tell
+    send newMessage
+    return "Email sent to {safe_to} — {safe_subject}"
+end tell
+'''
+    ok, out = _run_applescript(script)
+    if not ok:
+        return f"Failed to send the email: {out}"
+    return out
+
+
 def mail_list_mailboxes() -> str:
     err = _check_macos()
     if err:

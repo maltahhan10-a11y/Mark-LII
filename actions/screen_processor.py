@@ -116,13 +116,25 @@ def _capture_screen() -> tuple[bytes, str]:
     if not _MSS:
         raise RuntimeError("mss is not installed. Run: pip install mss")
 
-    with mss.mss() as sct:
+    with getattr(mss, "MSS", mss.mss)() as sct:
         monitors = sct.monitors          # [0] = all combined, [1..n] = real screens
         target   = monitors[1] if len(monitors) > 1 else monitors[0]
         shot     = sct.grab(target)
-        png      = mss.tools.to_png(shot.rgb, shot.size)
 
-    return _compress(png, "PNG")
+    if _PIL:
+        # Raw pixels straight to the downscaled JPEG: the old path encoded a
+        # full Retina PNG only to decode it again (52 ms -> 27 ms per shot).
+        try:
+            img = PIL.Image.frombuffer("RGB", shot.size, shot.bgra, "raw", "BGRX", 0, 1)
+            if img.width >= 2 * _IMG_MAX_W:
+                img = img.reduce(2)
+            img.thumbnail((_IMG_MAX_W, _IMG_MAX_H), PIL.Image.BILINEAR)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=_JPEG_Q)
+            return buf.getvalue(), "image/jpeg"
+        except Exception as e:
+            print(f"[Vision] direct capture failed ({e}); using PNG path")
+    return _compress(mss.tools.to_png(shot.rgb, shot.size), "PNG")
 
 
 def _cv2_backend() -> int:

@@ -183,3 +183,77 @@ def test_releasing_and_regrabbing_does_not_jump():
     eng._detect_resize()
     _arm(eng, 0.80)                       # grab again, hands much wider apart
     assert sizes == [], "re-grabbing emitted a jump"
+
+
+# ── two-hand pinch is THE orb-size gesture: the one-hand pinch gestures stay out ──
+
+def _drag_engine():
+    drags, fired, sizes = [], [], []
+    eng = GestureEngine(on_gesture=lambda n, m: fired.append(n), on_drag=lambda dx, dy: drags.append((dx, dy)),
+                        on_resize=sizes.append)
+    return eng, drags, fired, sizes
+
+
+def _pinched_hand(x, t0=0.0):
+    # held well past the tap window, so a lone hand would be a drag
+    return _hand(pinched=True, x=x, y=0.0, sx=x, sy=0.0, pinch_t=t0, pinch_origin=(x, 0.0))
+
+
+def test_one_hand_pinch_drag_still_moves_the_orb():
+    eng, drags, _, _ = _drag_engine()
+    h = _pinched_hand(0.2)
+    eng._hands = {0: h}
+    now = 1000.0
+    for step in range(4):
+        h.x = h.sx = 0.2 + 0.05 * step
+        eng._detect_drag(h, now + step * 33)
+    assert drags, "a single pinch-drag must still move the orb"
+
+
+def test_no_drag_while_both_hands_pinch_or_after_until_let_go():
+    eng, drags, _, sizes = _drag_engine()
+    a, b = _pinched_hand(0.1), _pinched_hand(0.4)
+    eng._hands = {0: a, 1: b}
+    now = 1000.0
+    for step in range(RESIZE_ARM_FRAMES + 4):
+        a.x = a.sx = 0.1 - 0.02 * step          # pulling apart
+        b.x = b.sx = 0.4 + 0.02 * step
+        for h in (a, b):
+            eng._detect_drag(h, now + step * 33)
+        eng._detect_resize()
+    assert sizes and all(r > 1.0 for r in sizes), "apart must grow the orb"
+    assert drags == [], "a resize must never also drag the orb"
+    # one hand lets go; the other is still pinched and moving -- still no drag
+    del eng._hands[1]
+    for step in range(4):
+        a.x = a.sx = 0.0 + 0.05 * step
+        eng._detect_drag(a, now + 1000 + step * 33)
+    assert drags == [], "the leftover pinch must not yank the orb"
+
+
+def test_releasing_a_resize_pinch_is_not_a_wake_tap():
+    eng, _, fired, _ = _drag_engine()
+    a, b = _pinched_hand(0.1, t0=950.0), _pinched_hand(0.4, t0=950.0)
+    eng._hands = {0: a, 1: b}
+    for _ in range(RESIZE_ARM_FRAMES + 1):
+        eng._detect_resize()
+    for h in (a, b):                            # quick release, inside the tap window
+        h.pinched = False
+        eng._detect_tap(h, 1100.0)
+    assert "wake" not in fired
+    assert not a.resized and not b.resized      # cleared, so the next pinch can tap again
+
+
+def test_a_dropped_frame_does_not_end_or_jump_the_resize():
+    eng, _, _, sizes = _drag_engine()
+    _arm(eng, 0.30)
+    sizes.clear()
+    eng._hands = {0: _hand(pinched=True, x=0.0), 1: _hand(pinched=False, x=0.30)}   # tracker blinks
+    eng._detect_resize()
+    assert eng._resize_frames >= RESIZE_ARM_FRAMES, "one blink must not disarm the resize"
+    eng._hands = _pinch_pair(0.0, 0.0, 0.36, 0.0)   # back, a little wider
+    eng._detect_resize()
+    assert sizes == [], "the frame after a blink re-anchors instead of jumping"
+    eng._hands = _pinch_pair(0.0, 0.0, 0.45, 0.0)
+    eng._detect_resize()
+    assert sizes and sizes[-1] > 1.0, "and keeps resizing without re-arming"

@@ -7,9 +7,8 @@ a timer, opening an app -- are commands, and putting them here would turn a
 short launcher into a menu of everything.
 
 Every import is done inside the runner rather than at module scope. This is
-loaded while the UI is drawing, and pulling Blender, face recognition and the
-Hermes bridge into memory to render six lines of text would stall the orb on a
-cold start.
+loaded while the UI is drawing, and pulling Blender and face recognition into
+memory to render six lines of text would stall the orb on a cold start.
 """
 
 from __future__ import annotations
@@ -39,15 +38,6 @@ def catalogue() -> list[Agent]:
                     "Local and free."),
         ),
         Agent(
-            key="hermes",
-            name="HERMES",
-            description="Deep research, many steps",
-            prompt="What should Hermes look into?",
-            detail=("A research agent that works in several steps — searching, "
-                    "reading and cross-checking. Rate limited so it cannot "
-                    "spend the whole quota."),
-        ),
-        Agent(
             key="blender",
             name="BUILDER",
             description="Model something in Blender",
@@ -64,8 +54,7 @@ def catalogue() -> list[Agent]:
             key="monitor",
             name="WATCH",
             description="Topics being followed",
-            detail=("The topics being watched in the background. New "
-                    "developments are briefed by Hermes."),
+            detail="The topics being watched in the background for news.",
         ),
         Agent(
             key="dev",
@@ -113,10 +102,6 @@ def run(key: str, text: str = "", player=None) -> str:
             # through the live session object, which only the voice loop owns.
             # Returning the goal lets the loop call run_plan with it.
             return f"Working through: {text}"
-        if agent.key == "hermes":
-            from actions import hermes_agent
-            ok, answer = hermes_agent.ask(text, log=_logger(player))
-            return answer
         if agent.key == "blender":
             from actions import blender_control
             return blender_control.blender_control(

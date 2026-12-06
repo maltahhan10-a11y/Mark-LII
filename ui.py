@@ -19,7 +19,7 @@ else:
     _WIN_HIDE: dict = {}
 
 from PyQt6.QtCore import (
-    QEasingCurve, QMimeData, QObject, QPointF, QRectF, QSize, Qt,
+    QEasingCurve, QMimeData, QObject, QPoint, QPointF, QRectF, QSize, Qt,
     QTimer, QUrl, pyqtSignal,
 )
 from PyQt6.QtGui import (
@@ -34,6 +34,8 @@ from PyQt6.QtWidgets import (
 )
 
 import overlay as _ov
+from hub_fonts import F as _F
+from hub_nav import CommandPalette, NavRail
 from overlay import FloatingOrb, ScreenGlow, ORB_SCALE_MIN, ORB_SCALE_MAX
 
 
@@ -70,7 +72,7 @@ def _write_config_key(key: str, value) -> None:
 _DEFAULT_W, _DEFAULT_H = 980, 700
 _MIN_W,     _MIN_H     = 820, 580
 _LEFT_W  = 148
-_RIGHT_W = 340
+_RIGHT_W = 320
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
@@ -360,10 +362,16 @@ class HudCanvas(QWidget):
         self.setMinimumSize(300, 300)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
-        self.muted    = False
-        self.speaking = False
-        self.state    = "INITIALISING"
-        self._assistant_name = assistant_name
+        self._muted    = False
+        self._speaking = False
+        self._state    = "INITIALISING"
+        self._assistant_name_v = assistant_name
+        self._hands_seen = 0
+        self._hand_pose  = ""
+        self._web = None
+        self._web_ready = False
+        self._web_level = 0.0
+        self._web_accent = ""
 
         self._tick       = 0
         self._scale      = 1.0
@@ -381,6 +389,11 @@ class HudCanvas(QWidget):
         self._face_px: QPixmap | None = None
         self._load_face(face_path)
 
+        # Energy field: faint drifting particles across the background. They
+        # are the HUD's version of the orb's reaction — the whole panel breathes
+        # with the room, not just the core. [x, y, vx, vy, life]
+        self._energy_field: list[list[float]] = []
+
         # Live audio reactivity: _live_amp is written from the audio threads
         # (0.0–1.0), _amp_disp is the smoothed value the paint code reads.
         self._live_amp  = 0.0
@@ -394,9 +407,127 @@ class HudCanvas(QWidget):
         self._base_scale = 1.0    # slow "breathing" target; amp is added per-frame
         self._base_halo  = 55.0
 
+        # The reactor lives in a WebEngine view when one is available (see
+        # orb3d/hub.html): Three.js on the GPU, its own frame loop, nothing
+        # rendered while the hub is hidden. The QPainter version below is
+        # the fallback -- it was the whole hub once, and it is what made a
+        # fanless laptop warm: gradients, 36 ticks, an aurora layer and a
+        # rescaled face pixmap, 30 times a second, on the CPU.
+        self._init_web()
         self._tmr = QTimer(self)
-        self._tmr.timeout.connect(self._step)
-        self._tmr.start(16)
+        if self._web is None:
+            self._tmr.timeout.connect(self._step)
+            self._tmr.start(33)   # 30 fps
+        else:
+            self._tmr.timeout.connect(self._web_tick)
+            self._tmr.start(50)   # 20 Hz: audio level + accent, nothing else
+
+    # ── 3D hub (WebEngine) ────────────────────────────────────────────────
+    def _init_web(self) -> None:
+        try:
+            from PyQt6.QtCore import QUrl
+            from PyQt6.QtWebEngineWidgets import QWebEngineView
+            html = Path(__file__).resolve().parent / "orb3d" / "hub.html"
+            if not html.exists():
+                return
+            v = QWebEngineView(self)
+            v.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            v.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+            lay = QVBoxLayout(self)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.addWidget(v)
+            v.loadFinished.connect(self._on_web_loaded)
+            v.setUrl(QUrl.fromLocalFile(str(html)))
+            self._web = v
+        except Exception as exc:
+            print(f"[Hub] 3D hub unavailable ({exc}); using 2D")
+            self._web = None
+
+    def _on_web_loaded(self, ok: bool) -> None:
+        self._web_ready = bool(ok)
+        if ok:
+            self._push_all()
+            from core import plugin_host
+            plugin_host.page_ready("hub", lambda code: self._web.page().runJavaScript(code))
+
+    def _js(self, code: str) -> None:
+        if self._web is not None and self._web_ready:
+            try:
+                self._web.page().runJavaScript(f"window.hub && ({code})")
+            except Exception:
+                pass
+
+    def assemble(self, text: str = "ONLINE") -> None:
+        """GUI thread: the hub's reactor comes apart, says `text`, and snaps back."""
+        import json as _json
+        self._js(f"window.hub.assemble({_json.dumps(str(text)[:28])})")
+
+    def _push_all(self) -> None:
+        self._js(f"window.hub.setName({self._assistant_name_v!r})")
+        self._js(f"window.hub.setMuted({str(bool(self._muted)).lower()})")
+        self._js(f"window.hub.setState({self._state.lower()!r})")
+        self._js(f"window.hub.setHands({int(self._hands_seen)}, {self._hand_pose!r})")
+        self._web_accent = ""
+
+    def _web_tick(self) -> None:
+        # audio: decay like the 2D path did, send only when it moved
+        self._live_amp *= 0.86
+        if abs(self._live_amp - self._web_level) > 0.01:
+            self._web_level = self._live_amp
+            self._js(f"window.hub.setLevel({self._web_level:.3f})")
+        if C.PRI != self._web_accent:
+            self._web_accent = C.PRI
+            self._js(f"window.hub.setAccent({C.PRI!r})")
+        parts = _ov.reactor_colors()
+        if parts != getattr(self, "_web_parts", None):
+            self._web_parts = parts
+            import json as _json
+            self._js(f"window.hub.setParts({_json.dumps(parts)})")
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._js("window.hub.setVisible(true)")
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        self._js("window.hub.setVisible(false)")
+
+    # Attributes the main window sets directly; each pushes to the 3D hub.
+    @property
+    def muted(self) -> bool: return self._muted
+    @muted.setter
+    def muted(self, v: bool) -> None:
+        self._muted = bool(v); self._js(f"window.hub.setMuted({str(self._muted).lower()})")
+
+    @property
+    def speaking(self) -> bool: return self._speaking
+    @speaking.setter
+    def speaking(self, v: bool) -> None:
+        self._speaking = bool(v)
+
+    @property
+    def state(self) -> str: return self._state
+    @state.setter
+    def state(self, v: str) -> None:
+        self._state = str(v or "IDLE"); self._js(f"window.hub.setState({self._state.lower()!r})")
+
+    @property
+    def _assistant_name(self) -> str: return self._assistant_name_v
+    @_assistant_name.setter
+    def _assistant_name(self, v: str) -> None:
+        self._assistant_name_v = v; self._js(f"window.hub.setName({v!r})")
+
+    @property
+    def hands_seen(self) -> int: return self._hands_seen
+    @hands_seen.setter
+    def hands_seen(self, v: int) -> None:
+        self._hands_seen = int(v or 0); self._js(f"window.hub.setHands({self._hands_seen}, {self._hand_pose!r})")
+
+    @property
+    def hand_pose(self) -> str: return self._hand_pose
+    @hand_pose.setter
+    def hand_pose(self, v: str) -> None:
+        self._hand_pose = str(v or ""); self._js(f"window.hub.setHands({self._hands_seen}, {self._hand_pose!r})")
 
     def set_audio_level(self, level: float) -> None:
         """Thread-safe entry point for the audio threads. Stores the louder of
@@ -508,9 +639,29 @@ class HudCanvas(QWidget):
             self._blink_tick = 0
         self.update()
 
+    def _ef_step(self, amp: float) -> None:
+        """Advance background energy field — hard cap at 15 particles."""
+        W, H = max(self.width(), 1), max(self.height(), 1)
+        want = min(15, int(8 + 12 * amp))   # was 22+55 — way too many
+        self._energy_field = [
+            e for e in (
+                [e[0] + e[2], e[1] + e[3], e[2], e[3], e[4] - 0.008]
+                for e in self._energy_field
+            ) if e[4] > 0 and -4 < e[0] < W + 4 and -4 < e[1] < H + 4
+        ]
+        # Spawn at most one per frame to avoid burst allocation
+        if len(self._energy_field) < want:
+            self._energy_field.append([
+                random.uniform(0, W), random.uniform(0, H),
+                random.uniform(-0.10, 0.10), random.uniform(-0.10, 0.10),
+                random.uniform(0.5, 1.0),
+            ])
+
     def paintEvent(self, _):
+        if self._web is not None:
+            return                                  # the web view paints
         p = QPainter(self)
-        if not p.isActive():      # device not ready (e.g. 0-size during layout) — skip cleanly
+        if not p.isActive():
             return
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), qcol(C.BG))
@@ -518,87 +669,97 @@ class HudCanvas(QWidget):
         W, H = self.width(), self.height()
         cx, cy = W / 2, H / 2
         fw = min(W, H)
+        amp = self._amp_disp
+        pri_col = C.MUTED_C if self.muted else C.PRI
 
-        # grid dots
+        # ── Background: simple dot grid (cheap, no per-cell math) ────────
         p.setPen(QPen(qcol(C.PRI_GHO), 1))
-        for x in range(0, W, 48):
-            for y in range(0, H, 48):
-                p.drawPoint(x, y)
+        for gx in range(0, W, 52):
+            for gy in range(0, H, 52):
+                p.drawPoint(gx, gy)
+
+        # ── Energy field (max 15 particles) ───────────────────────────────
+        self._ef_step(amp)
+        p.setPen(Qt.PenStyle.NoPen)
+        for ex, ey, _vx, _vy, life in self._energy_field:
+            p.setBrush(QBrush(qcol(pri_col, int(24 * life))))
+            p.drawEllipse(QPointF(ex, ey), 1.4, 1.4)
 
         r_face = fw * 0.31
 
-        # halo glow
-        for i in range(10):
-            r   = r_face * (1.8 - i * 0.08)
-            frc = 1.0 - i / 10
-            a   = max(0, min(255, int(self._halo * 0.085 * frc)))
-            col = qcol(C.MUTED_C if self.muted else C.PRI, a)
-            p.setPen(QPen(col, 1.5)); p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(QRectF(cx - r, cy - r, r * 2, r * 2))
+        # ── Halo: single radial gradient (replaces 3×8 circles) ──────────
+        halo_g = QRadialGradient(QPointF(cx, cy), r_face * 1.9)
+        halo_g.setColorAt(0.0, qcol(pri_col, int(self._halo * 0.22)))
+        halo_g.setColorAt(0.6, qcol(pri_col, int(self._halo * 0.07)))
+        halo_g.setColorAt(1.0, qcol(pri_col, 0))
+        p.setBrush(QBrush(halo_g))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(cx, cy), r_face * 1.9, r_face * 1.9)
 
-        # pulse rings
+        # ── Pulse rings (max 3) ────────────────────────────────────────────
+        p.setBrush(Qt.BrushStyle.NoBrush)
         for pr in self._pulses:
-            a   = max(0, int(230 * (1.0 - pr / (fw * 0.74))))
-            col = qcol(C.MUTED_C if self.muted else C.PRI, a)
-            p.setPen(QPen(col, 1.5)); p.setBrush(Qt.BrushStyle.NoBrush)
+            a = max(0, int(220 * (1.0 - pr / (fw * 0.74))))
+            p.setPen(QPen(qcol(pri_col, a), 1.3))
             p.drawEllipse(QRectF(cx - pr, cy - pr, pr * 2, pr * 2))
 
-        # spinning arc rings
+        # ── Spinning arc rings (2 instead of 3) ───────────────────────────
         for idx, (r_frac, w_r, arc_l, gap) in enumerate(
-            [(0.48, 3, 115, 78), (0.40, 2, 78, 55), (0.32, 1, 56, 40)]
+            [(0.48, 2.2, 115, 80), (0.40, 1.5, 78, 56)]
         ):
             ring_r = fw * r_frac
             base   = self._rings[idx]
-            a_val  = max(0, min(255, int(self._halo * (1.0 - idx * 0.18))))
-            col    = qcol(C.MUTED_C if self.muted else C.PRI, a_val)
-            p.setPen(QPen(col, w_r)); p.setBrush(Qt.BrushStyle.NoBrush)
-            angle = base
-            rect  = QRectF(cx - ring_r, cy - ring_r, ring_r * 2, ring_r * 2)
+            a_val  = max(0, min(255, int(self._halo * (1.0 - idx * 0.25))))
+            p.setPen(QPen(qcol(pri_col, a_val), w_r))
+            angle  = base
+            rect   = QRectF(cx - ring_r, cy - ring_r, ring_r * 2, ring_r * 2)
             while angle < base + 360:
                 p.drawArc(rect, int(angle * 16), int(arc_l * 16))
                 angle += arc_l + gap
 
-        # scanners
+        # ── Dual scanners ─────────────────────────────────────────────────
         sr = fw * 0.50
         sa = min(255, int(self._halo * 1.5))
-        ex = 75 if self.speaking else 44
-        p.setPen(QPen(qcol(C.MUTED_C if self.muted else C.PRI, sa), 2.5))
-        p.setBrush(Qt.BrushStyle.NoBrush)
+        arc_ext = 75 if self.speaking else 46
         srect = QRectF(cx - sr, cy - sr, sr * 2, sr * 2)
-        p.drawArc(srect, int(self._scan * 16), int(ex * 16))
-        p.setPen(QPen(qcol(C.ACC, sa // 2), 1.5))
-        p.drawArc(srect, int(self._scan2 * 16), int(ex * 16))
+        p.setPen(QPen(qcol(pri_col, sa), 2.2))
+        p.drawArc(srect, int(self._scan * 16), int(arc_ext * 16))
+        p.setPen(QPen(qcol(C.ACC, sa // 2), 1.4))
+        p.drawArc(srect, int(self._scan2 * 16), int(arc_ext * 16))
 
-        # tick marks
-        t_out, t_in = fw * 0.497, fw * 0.474
-        p.setPen(QPen(qcol(C.PRI, 140), 1))
+        # ── Tick marks: 36 (10° steps, two sizes only) ────────────────────
+        t_out, t_in_maj, t_in_min = fw * 0.497, fw * 0.474, fw * 0.487
         for deg in range(0, 360, 10):
-            rad = math.radians(deg)
-            inn = t_in if deg % 30 == 0 else t_in + 6
+            major = deg % 30 == 0
+            rr    = math.radians(deg)
+            inn   = t_in_maj if major else t_in_min
+            a_t   = 150 if major else 70
+            p.setPen(QPen(qcol(pri_col, a_t), 1.1 if major else 0.7))
             p.drawLine(
-                QPointF(cx + t_out * math.cos(rad), cy - t_out * math.sin(rad)),
-                QPointF(cx + inn  * math.cos(rad), cy - inn  * math.sin(rad)),
+                QPointF(cx + t_out * math.cos(rr), cy - t_out * math.sin(rr)),
+                QPointF(cx + inn  * math.cos(rr), cy - inn  * math.sin(rr)),
             )
 
-        # crosshair
-        ch_r, gap_h = fw * 0.51, fw * 0.16
-        p.setPen(QPen(qcol(C.PRI, int(self._halo * 0.5)), 1))
+        # ── Crosshair ─────────────────────────────────────────────────────
+        ch_r, gap_h = fw * 0.52, fw * 0.17
+        ch_a = int(self._halo * 0.50)
+        p.setPen(QPen(qcol(pri_col, ch_a), 1))
         p.drawLine(QPointF(cx - ch_r, cy), QPointF(cx - gap_h, cy))
         p.drawLine(QPointF(cx + gap_h, cy), QPointF(cx + ch_r, cy))
         p.drawLine(QPointF(cx, cy - ch_r), QPointF(cx, cy - gap_h))
         p.drawLine(QPointF(cx, cy + gap_h), QPointF(cx, cy + ch_r))
 
-        # corner brackets
-        bl = 24
+        # ── Corner brackets ───────────────────────────────────────────────
+        bl = 26
         bc = qcol(C.PRI, 210)
         hl, hr = cx - fw // 2, cx + fw // 2
         ht, hb = cy - fw // 2, cy + fw // 2
-        p.setPen(QPen(bc, 2))
+        p.setPen(QPen(bc, 2.0))
         for bx, by, dx, dy in [(hl,ht,1,1),(hr,ht,-1,1),(hl,hb,1,-1),(hr,hb,-1,-1)]:
             p.drawLine(QPointF(bx, by), QPointF(bx + dx * bl, by))
             p.drawLine(QPointF(bx, by), QPointF(bx, by + dy * bl))
 
-        # face
+        # ── Face / fallback core ──────────────────────────────────────────
         if self._face_px:
             fsz    = int(fw * 0.62 * self._scale)
             scaled = self._face_px.scaled(
@@ -610,73 +771,78 @@ class HudCanvas(QWidget):
         else:
             orb_r = int(fw * 0.27 * self._scale)
             oc    = (200, 0, 50) if self.muted else (0, 60, 110)
-            for i in range(8, 0, -1):
-                r2  = int(orb_r * i / 8)
-                frc = i / 8
+            for i in range(6, 0, -1):   # was 8 layers
+                r2  = int(orb_r * i / 6)
+                frc = i / 6
                 a   = max(0, min(255, int(self._halo * 1.1 * frc)))
-                p.setBrush(QBrush(QColor(int(oc[0]*frc), int(oc[1]*frc), int(oc[2]*frc), a)))
+                p.setBrush(QBrush(QColor(
+                    int(oc[0]*frc), int(oc[1]*frc), int(oc[2]*frc), a)))
                 p.setPen(Qt.PenStyle.NoPen)
                 p.drawEllipse(QRectF(cx - r2, cy - r2, r2 * 2, r2 * 2))
             p.setPen(QPen(qcol(C.PRI, min(255, int(self._halo * 2))), 1))
-            p.setFont(QFont("Courier New", 13, QFont.Weight.Bold))
+            p.setFont(_F(13, QFont.Weight.Bold))
             p.drawText(QRectF(cx - 80, cy - 14, 160, 28),
                        Qt.AlignmentFlag.AlignCenter, self._assistant_name)
 
-        # particles
-        for pt in self._particles:
+        # ── Particles (cap 8) ─────────────────────────────────────────────
+        p.setPen(Qt.PenStyle.NoPen)
+        for pt in self._particles[:8]:
             a = max(0, min(255, int(pt[4] * 255)))
-            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QBrush(qcol(C.PRI, a)))
-            p.drawEllipse(QPointF(pt[0], pt[1]), 2.5, 2.5)
+            p.drawEllipse(QPointF(pt[0], pt[1]), 2.2, 2.2)
 
-        # status text
+        # ── Status badge ──────────────────────────────────────────────────
         sy = cy + fw * 0.40
         if self.muted:
-            txt, col = "⊘  MUTED",     qcol(C.MUTED_C)
+            txt, col = "⊘  MUTED",      qcol(C.MUTED_C)
         elif self.speaking:
-            txt, col = "●  SPEAKING",  qcol(C.ACC)
+            txt, col = "●  SPEAKING",   qcol(C.ACC)
         elif self.state == "THINKING":
             sym = "◈" if self._blink else "◇"
-            txt, col = f"{sym}  THINKING",   qcol(C.ACC2)
+            txt, col = f"{sym}  THINKING",    qcol(C.ACC2)
         elif self.state == "PROCESSING":
             sym = "▷" if self._blink else "▶"
-            txt, col = f"{sym}  PROCESSING", qcol(C.ACC2)
+            txt, col = f"{sym}  PROCESSING",  qcol(C.ACC2)
         elif self.state == "LISTENING":
             sym = "●" if self._blink else "○"
-            txt, col = f"{sym}  LISTENING",  qcol(C.GREEN)
+            txt, col = f"{sym}  LISTENING",   qcol(C.GREEN)
         else:
             sym = "●" if self._blink else "○"
             txt, col = f"{sym}  {self.state}", qcol(C.PRI)
+        p.setBrush(QBrush(qcol(C.PANEL, 195)))
+        p.setPen(QPen(col, 1.0))
+        p.drawRoundedRect(QRectF(cx - 90, sy, 180, 22), 5, 5)
+        p.setFont(_F(10, QFont.Weight.Bold))
+        p.drawText(QRectF(cx - 90, sy, 180, 22), Qt.AlignmentFlag.AlignCenter, txt)
 
-        p.setPen(QPen(col, 1))
-        p.setFont(QFont("Courier New", 11, QFont.Weight.Bold))
-        p.drawText(QRectF(0, sy, W, 26), Qt.AlignmentFlag.AlignCenter, txt)
-
-        # waveform — reacts to the real audio level (mic while listening,
-        # JARVIS's own voice while speaking). Falls back to a gentle idle
-        # ripple when there's no sound. _amp_disp is the smoothed 0–1 level.
-        wy = sy + 30
-        N, bw = 36, 8
+        # ── Waveform: 32 bars, cached ribbon, pre-computed trig ───────────
+        wy  = sy + 28
+        N   = 32
+        bw  = 8
         wx0 = (W - N * bw) / 2
-        amp = self._amp_disp
         mid = (N - 1) / 2.0
+        from overlay import aurora_ribbon as _aurora_ribbon
+        ribbon = _aurora_ribbon(C.PRI)
+        rl     = len(ribbon) - 1
+        t_off  = self._tick * 0.003
         for i in range(N):
             if self.muted:
-                hgt, cl = 2, qcol(C.MUTED_C)
+                hgt = 2
+                cl  = qcol(C.MUTED_C, 100)
             else:
-                env     = (1.0 - abs(i - mid) / mid) ** 0.7      # center-weighted hump
-                shimmer = 0.55 + 0.45 * math.sin(self._tick * 0.18 + i * 0.7)
-                idle    = 3.0 + 2.0 * math.sin(self._tick * 0.09 + i * 0.6)
-                hgt     = int(max(2, min(24, idle + amp * 22.0 * env * shimmer)))
-                if amp > 0.05:
-                    cl = qcol(C.PRI) if hgt > 12 else qcol(C.PRI_DIM)
-                else:
-                    cl = qcol(C.BORDER_B)
-            p.fillRect(QRectF(wx0 + i * bw, wy + 20 - hgt, bw - 1, hgt), cl)
+                env     = (1.0 - abs(i - mid) / mid) ** 0.65
+                idle    = 3.0 + 2.0 * math.sin(self._tick * 0.07 + i * 0.5)
+                hgt     = int(max(2, min(26,
+                            idle + amp * 24.0 * env *
+                            (0.55 + 0.45 * math.sin(self._tick * 0.14 + i * 0.6)))))
+                ri  = int(((i / N + t_off) % 1.0) * rl)
+                bar_c = ribbon[ri]
+                cl  = QColor(bar_c.red(), bar_c.green(), bar_c.blue(),
+                             int(85 + 160 * min(hgt / 26, 1.0)))
+            p.fillRect(QRectF(wx0 + i * bw, wy + 26 - hgt, bw - 1, hgt), cl)
 
         self._paint_frame(p, W, H)
-
-        p.end()   # end deterministically so the backing store never flushes an active painter
+        p.end()
 
     def _paint_frame(self, p: QPainter, W: int, H: int) -> None:
         """Corner brackets, and the same aurora that rims the floating orb.
@@ -733,7 +899,7 @@ class HudCanvas(QWidget):
         if self._hand_tint > 0.02:
             label = (self.hand_pose or "hand ready").upper()
             p.setPen(qcol(C.PRI, int(230 * min(self._hand_tint, 1.0))))
-            p.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+            p.setFont(_F(7, QFont.Weight.Bold))
             p.drawText(QRectF(off + 4, H - off - 20, 220, 14),
                        Qt.AlignmentFlag.AlignLeft, f"✋ {label}")
 
@@ -742,16 +908,19 @@ class MetricBar(QWidget):
 
     def __init__(self, label: str, color: str = C.PRI, parent=None):
         super().__init__(parent)
-        self._label = label
-        self._color = color
-        self._value = 0.0       # 0–100
-        self._text  = "--"
-        self.setFixedHeight(38)
+        self._label  = label
+        self._color  = color
+        self._value  = 0.0       # 0–100
+        self._text   = "--"
+        self._history: list[float] = []   # rolling sparkline, last 24 samples
+        self.setFixedHeight(40)
         self.setMinimumWidth(80)
 
     def set_value(self, pct: float, text: str):
         self._value = max(0.0, min(100.0, pct))
         self._text  = text
+        self._history.append(self._value)
+        del self._history[:-24]
         self.update()
 
     def paintEvent(self, _):
@@ -761,20 +930,15 @@ class MetricBar(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W, H = self.width(), self.height()
 
-        p.setBrush(QBrush(qcol(C.PANEL2)))
+        # Panel background with subtle border
+        bg_path = QPainterPath()
+        bg_path.addRoundedRect(QRectF(0.5, 0.5, W - 1, H - 1), 4, 4)
+        p.fillPath(bg_path, qcol(C.PANEL2, 255))
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(qcol(C.BORDER_A), 1))
-        p.drawRoundedRect(QRectF(1, 1, W - 2, H - 2), 4, 4)
+        p.drawPath(bg_path)
 
-        bar_h   = 4
-        bar_y   = H - bar_h - 5
-        bar_w   = W - 12
-        bar_x   = 6
-        fill_w  = int(bar_w * self._value / 100)
-
-        p.setBrush(QBrush(qcol(C.BAR_BG)))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawRoundedRect(QRectF(bar_x, bar_y, bar_w, bar_h), 2, 2)
-
+        # Colour logic
         if self._value > 85:
             bar_col = qcol(C.RED)
         elif self._value > 65:
@@ -782,27 +946,86 @@ class MetricBar(QWidget):
         else:
             bar_col = qcol(self._color)
 
+        # ── Sparkline mini-graph in the background ────────────────────────
+        if len(self._history) >= 2:
+            sp_x0, sp_x1 = 4, W - 4
+            sp_y0, sp_y1 = H - 7, 3
+            sp_w = sp_x1 - sp_x0
+            sp_h = sp_y0 - sp_y1
+            sp_path = QPainterPath()
+            step  = sp_w / (len(self._history) - 1)
+            for si, sv in enumerate(self._history):
+                sx = sp_x0 + si * step
+                sy = sp_y0 - (sv / 100.0) * sp_h
+                if si == 0:
+                    sp_path.moveTo(QPointF(sx, sy))
+                else:
+                    sp_path.lineTo(QPointF(sx, sy))
+            # Closed fill area under the sparkline
+            sp_fill = QPainterPath(sp_path)
+            sp_fill.lineTo(QPointF(sp_x0 + (len(self._history)-1)*step, sp_y0))
+            sp_fill.lineTo(QPointF(sp_x0, sp_y0))
+            sp_fill.closeSubpath()
+            col_c = QColor(bar_col)
+            col_c.setAlpha(18)
+            p.fillPath(sp_fill, col_c)
+            pen = QPen(bar_col); pen.setWidthF(0.9); pen.setCosmetic(True)
+            col_line = QColor(bar_col); col_line.setAlpha(65)
+            pen.setColor(col_line)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(sp_path)
+
+        # ── Progress bar ──────────────────────────────────────────────────
+        bar_h  = 3
+        bar_y  = H - bar_h - 3
+        bar_w  = W - 10
+        bar_x  = 5
+        fill_w = int(bar_w * self._value / 100)
+
+        p.setBrush(QBrush(qcol(C.BAR_BG)))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawRoundedRect(QRectF(bar_x, bar_y, bar_w, bar_h), 1.5, 1.5)
+
         if fill_w > 0:
-            p.setBrush(QBrush(bar_col))
-            p.drawRoundedRect(QRectF(bar_x, bar_y, fill_w, bar_h), 2, 2)
+            # Glowing fill: a gradient from dim to bright along the bar
+            grad = QLinearGradient(QPointF(bar_x, 0), QPointF(bar_x + fill_w, 0))
+            grad.setColorAt(0.0, QColor(bar_col.red(), bar_col.green(),
+                                        bar_col.blue(), 80))
+            grad.setColorAt(0.7, bar_col)
+            grad.setColorAt(1.0, QColor(255, 255, 255, 200))
+            p.setBrush(QBrush(grad))
+            p.drawRoundedRect(QRectF(bar_x, bar_y, fill_w, bar_h), 1.5, 1.5)
 
-        p.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        # ── Labels ────────────────────────────────────────────────────────
+        p.setFont(_F(7, QFont.Weight.Bold))
         p.setPen(QPen(qcol(C.TEXT_DIM), 1))
-        p.drawText(QRectF(8, 5, 50, 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._label)
+        p.drawText(QRectF(6, 4, 44, 14),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   self._label)
 
-        p.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        p.setFont(_F(9, QFont.Weight.Bold))
         p.setPen(QPen(bar_col if self._text != "--" else qcol(C.TEXT_DIM), 1))
-        p.drawText(QRectF(0, 4, W - 6, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self._text)
-
+        p.drawText(QRectF(0, 3, W - 5, 16),
+                   Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                   self._text)
         p.end()
 
 class LogWidget(QTextEdit):
     _sig = pyqtSignal(str)
 
+    # A session runs for days and every line stayed in the document, so the
+    # widget's memory grew without bound and each repaint had more to lay
+    # out. The oldest blocks are dropped instead: 600 entries is far more
+    # than anyone scrolls back through, and the file on disk keeps the rest.
+    MAX_BLOCKS = 600
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setReadOnly(True)
-        self.setFont(QFont("Courier New", 9))
+        self.document().setMaximumBlockCount(self.MAX_BLOCKS)
+        self.setFont(_F(9))
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.setStyleSheet(f"""
             QTextEdit {{
                 background: {C.PANEL};
@@ -841,48 +1064,88 @@ class LogWidget(QTextEdit):
         if not self._typing:
             self._next()
 
+    _CHIPS = {"you": "YOU", "ai": None, "file": "FILE", "err": "ERROR", "sys": "SYS"}
+
     def _next(self):
         if not self._queue:
             self._typing = False
             return
         self._typing = True
-        self._text   = self._queue.pop(0)
-        self._pos    = 0
-        tl = self._text.lower()
+        raw = self._queue.pop(0)
+        tl = raw.lower()
         _ai_pfx = f"{self._ai_name_lc}:"
-        if   tl.startswith("you:"):                              self._tag = "you"
-        elif tl.startswith(_ai_pfx) or tl.startswith("jarvis:"): self._tag = "ai"
-        elif tl.startswith("file:"):                             self._tag = "file"
-        elif "err" in tl:                                        self._tag = "err"
-        else:                                                    self._tag = "sys"
-        self._tmr.start(6)
+        if   tl.startswith("you:"):                              self._tag, cut = "you", 4
+        elif tl.startswith(_ai_pfx):                             self._tag, cut = "ai", len(_ai_pfx)
+        elif tl.startswith("jarvis:"):                           self._tag, cut = "ai", 7
+        elif tl.startswith("file:"):                             self._tag, cut = "file", 5
+        elif tl.startswith("sys:"):                              self._tag, cut = "sys", 4
+        elif tl.startswith("err:") or tl.startswith("error:"):   self._tag, cut = "err", tl.index(":") + 1
+        elif "err" in tl:                                        self._tag, cut = "err", 0
+        else:                                                    self._tag, cut = "sys", 0
+        self._text = raw[cut:].strip()
+        self._pos  = 0
+
+        # Each entry is its own block: a coloured chip naming the speaker,
+        # then the words. The chip is inserted whole; only the words type.
+        from PyQt6.QtGui import QTextBlockFormat, QTextCharFormat, QTextCursor
+        # A detached cursor: moving the widget's own cursor while the block
+        # limit trims the top is what spewed "setPosition out of range".
+        cur = QTextCursor(self.document())
+        cur.movePosition(cur.MoveOperation.End)
+        bf = QTextBlockFormat()
+        bf.setTopMargin(5)
+        bf.setLeftMargin(2)
+        if self.document().isEmpty() or not cur.atBlockStart():
+            cur.insertBlock(bf)
+        else:
+            cur.setBlockFormat(bf)
+        col = self._colour()
+        chip = QTextCharFormat()
+        chip_name = self._CHIPS.get(self._tag) or self._ai_name_lc.upper()
+        chip.setForeground(QBrush(qcol(C.BG)))
+        chip.setBackground(QBrush(col))
+        chip.setFontWeight(QFont.Weight.Bold)
+        chip.setFontPointSize(7.5)
+        cur.insertText(f" {chip_name} ", chip)
+        plain = QTextCharFormat()
+        plain.setForeground(QBrush(qcol(C.TEXT) if self._tag == "ai" else col))
+        cur.insertText("  ", plain)
+        self._body_fmt = plain
+        self._stick_bottom()
+        # Speech types; system noise appears whole. Long answers type in
+        # bigger steps so a paragraph does not take longer to read than to say.
+        n = len(self._text)
+        self._chunk = 1 if n < 40 else (3 if n < 220 else 8)
+        if self._tag in ("sys", "file", "err"):
+            self._chunk = max(self._chunk, 12)
+        self._tmr.start(14)
+
+    def _colour(self):
+        return {
+            "you":  qcol(C.WHITE),
+            "ai":   qcol(C.PRI),
+            "err":  qcol(C.RED),
+            "file": qcol(C.GREEN),
+            "sys":  qcol(C.ACC2),
+        }.get(self._tag, qcol(C.TEXT))
 
     def _step(self):
         if self._pos < len(self._text):
-            ch  = self._text[self._pos]
-            cur = self.textCursor()
-            fmt = cur.charFormat()
-            col = {
-                "you":  qcol(C.WHITE),
-                "ai":   qcol(C.PRI),
-                "err":  qcol(C.RED),
-                "file": qcol(C.GREEN),
-                "sys":  qcol(C.ACC2),
-            }.get(self._tag, qcol(C.TEXT))
-            fmt.setForeground(QBrush(col))
+            from PyQt6.QtGui import QTextCursor
+            piece = self._text[self._pos:self._pos + self._chunk]
+            cur = QTextCursor(self.document())
             cur.movePosition(cur.MoveOperation.End)
-            cur.insertText(ch, fmt)
-            self.setTextCursor(cur)
-            self.ensureCursorVisible()
-            self._pos += 1
+            cur.insertText(piece, self._body_fmt)
+            self._stick_bottom()
+            self._pos += len(piece)
         else:
             self._tmr.stop()
-            cur = self.textCursor()
-            cur.movePosition(cur.MoveOperation.End)
-            cur.insertText("\n")
-            self.setTextCursor(cur)
-            self.ensureCursorVisible()
+            self._stick_bottom()
             QTimer.singleShot(20, self._next)
+
+    def _stick_bottom(self) -> None:
+        sb = self.verticalScrollBar()
+        sb.setValue(sb.maximum())
 
 _FILE_ICONS = {
     "image":   ("🖼", "#00d4ff"), "video":   ("🎬", "#ff6b00"),
@@ -909,6 +1172,125 @@ _EXT_TO_CAT = {
 
 def _file_category(path: Path) -> str:
     return _EXT_TO_CAT.get(path.suffix.lower().lstrip("."), "unknown")
+
+
+class TelemetryMatrix(QWidget):
+    """A futuristic live telemetry readout: a scrolling matrix of the machine's
+    vitals, rendered as glowing columns of data rather than bars.
+
+    This is the hub's "cooler" face — the same CPU / RAM / net data the monitor
+    panel shows, but presented as the kind of readout a sci-fi operations deck
+    would have. It is fed by the same _SysMetrics instance the rest of the UI
+    uses, so the numbers are always real.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._metrics = None
+        self._tick = 0
+        self._hist: dict[str, list[float]] = {}
+        self._tmr = QTimer(self)
+        self._tmr.timeout.connect(self._step)
+        self._tmr.start(500)
+
+    def set_metrics(self, metrics) -> None:
+        self._metrics = metrics
+
+    def _step(self) -> None:
+        if self._metrics is None or not self.isVisible():
+            return
+        with self._metrics._lock:
+            vals = {"cpu": self._metrics.cpu, "mem": self._metrics.mem, "net": self._metrics.net,
+                    "gpu": self._metrics.gpu, "tmp": self._metrics.tmp}
+        try:
+            vals["proc"] = float(len(psutil.pids()))
+        except Exception:
+            vals["proc"] = 0.0
+        self._vals = vals
+        for k, v in vals.items():
+            h = self._hist.setdefault(k, [])
+            h.append(max(0.0, float(v)))
+            del h[:-90]
+        self._tick += 1
+        self.update()
+
+    # (key, label, colour attr or hex, max for the gauge, formatter)
+    _CARDS = (
+        ("cpu", "PROCESSOR", "PRI", 100, lambda v: (f"{v:.0f}", "%")),
+        ("mem", "MEMORY", "ACC2", 100, lambda v: (f"{v:.0f}", "%")),
+        ("gpu", "GRAPHICS", "ACC", 100, lambda v: (f"{v:.0f}", "%") if v >= 0 else ("—", "")),
+        ("net", "NETWORK", "GREEN", 10, lambda v: (f"{v*1024:.0f}", "KB/s") if v < 1 else (f"{v:.1f}", "MB/s")),
+        ("tmp", "THERMAL", "#ff6688", 100, lambda v: (f"{v:.0f}", "°C") if v >= 0 else ("—", "")),
+        ("proc", "PROCESSES", "TEXT", 900, lambda v: (f"{v:.0f}", "")),
+    )
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        W, H = self.width(), self.height()
+        g = QRadialGradient(W / 2, H / 2, max(W, H) * 0.7)
+        g.setColorAt(0, qcol(C.PANEL)); g.setColorAt(1, qcol(C.BG))
+        p.fillRect(self.rect(), g)
+        p.setFont(_F(9, QFont.Weight.Bold)); p.setPen(qcol(C.PRI))
+        p.drawText(QRectF(18, 12, W - 36, 20), Qt.AlignmentFlag.AlignLeft, "◈  LIVE TELEMETRY")
+        p.setFont(_F(7.5, mono=True)); p.setPen(qcol(C.TEXT_DIM))
+        p.drawText(QRectF(18, 12, W - 36, 20), Qt.AlignmentFlag.AlignRight,
+                   f"{platform.node().split('.')[0].upper()}  ·  T+{self._tick * 0.5:,.0f}s")
+        vals = getattr(self, "_vals", None)
+        if not vals:
+            p.setPen(qcol(C.TEXT_DIM)); p.setFont(_F(9))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Linking telemetry…")
+            p.end(); return
+        cols = 3 if W > 560 else 2
+        rows = (len(self._CARDS) + cols - 1) // cols
+        gap, top = 12, 42
+        cw = (W - 36 - gap * (cols - 1)) / cols
+        ch = min(170.0, (H - top - 18 - gap * (rows - 1)) / rows)
+        for i, (key, label, col, vmax, fmt) in enumerate(self._CARDS):
+            x = 18 + (i % cols) * (cw + gap); y = top + (i // cols) * (ch + gap)
+            color = getattr(C, col, col)
+            r = QRectF(x, y, cw, ch)
+            p.setPen(QPen(qcol(C.BORDER_A), 1)); p.setBrush(qcol(C.PANEL2, 210)); p.drawRoundedRect(r, 10, 10)
+            p.setPen(QPen(qcol(color, 200), 2)); p.drawLine(QPointF(x + 14, y + 1), QPointF(x + 44, y + 1))
+            v = vals.get(key, 0.0)
+            frac = 0.0 if v < 0 else min(1.0, v / vmax)
+            gs = min(ch - 34, cw * 0.36)                    # gauge
+            gr = QRectF(x + 14, y + 26, gs, gs)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(_round_pen(qcol(C.BAR_BG), 6)); p.drawArc(gr, 225 * 16, -270 * 16)
+            p.setPen(_round_pen(qcol(color, 60), 11)); p.drawArc(gr, 225 * 16, int(-270 * 16 * frac))
+            p.setPen(_round_pen(qcol(color), 5)); p.drawArc(gr, 225 * 16, int(-270 * 16 * frac))
+            num, unit = fmt(v)
+            p.setPen(qcol(C.WHITE)); p.setFont(_F(max(9.0, gs / 5.2), QFont.Weight.Bold))
+            p.drawText(gr.adjusted(0, -4, 0, -4), Qt.AlignmentFlag.AlignCenter, num)
+            p.setPen(qcol(C.TEXT_DIM)); p.setFont(_F(6.5, mono=True))
+            p.drawText(gr.adjusted(0, gs * 0.38, 0, 0), Qt.AlignmentFlag.AlignCenter, unit)
+            tx = gr.right() + 14
+            p.setFont(_F(8, QFont.Weight.Bold)); p.setPen(qcol(color))
+            p.drawText(QRectF(tx, y + 12, cw - (tx - x) - 12, 18), Qt.AlignmentFlag.AlignLeft, label)
+            hist = self._hist.get(key, [])
+            sp = QRectF(tx, y + 38, x + cw - tx - 14, ch - 56)
+            if len(hist) > 1 and sp.width() > 20:
+                top_v = max(max(hist), vmax * 0.25, 1e-6)
+                path = QPainterPath()
+                for j, hv in enumerate(hist):
+                    pt = QPointF(sp.left() + sp.width() * j / (len(hist) - 1), sp.bottom() - sp.height() * min(1.0, hv / top_v))
+                    if j == 0: path.moveTo(pt)
+                    else: path.lineTo(pt)
+                fill = QPainterPath(path); fill.lineTo(sp.right(), sp.bottom()); fill.lineTo(sp.left(), sp.bottom()); fill.closeSubpath()
+                lg = QLinearGradient(0, sp.top(), 0, sp.bottom()); lg.setColorAt(0, qcol(color, 80)); lg.setColorAt(1, qcol(color, 0))
+                p.setPen(Qt.PenStyle.NoPen); p.setBrush(lg); p.drawPath(fill)
+                p.setPen(QPen(qcol(color), 1.4)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawPath(path)
+                p.setFont(_F(6.5, mono=True)); p.setPen(qcol(C.TEXT_DIM))
+                p.drawText(QRectF(sp.left(), sp.bottom() + 2, sp.width(), 12), Qt.AlignmentFlag.AlignRight,
+                           f"peak {fmt(max(hist))[0]}{fmt(max(hist))[1]}")
+        p.end()
+
+def _round_pen(color, width) -> QPen:
+    pen = QPen(color, width)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    return pen
+
 
 def _fmt_size(size: int) -> str:
     if   size < 1024:    return f"{size} B"
@@ -941,6 +1323,16 @@ class FileDropZone(QWidget):
     def _animate(self):
         self._dash_offset = (self._dash_offset + 0.8) % 20
         self._canvas.update()
+
+    # The marching dashes only run while the zone is on screen: the hub
+    # spends most of its life hidden behind the orb.
+    def showEvent(self, e):
+        self._anim_tmr.start(40)
+        super().showEvent(e)
+
+    def hideEvent(self, e):
+        self._anim_tmr.stop()
+        super().hideEvent(e)
 
     def dragEnterEvent(self, e: QDragEnterEvent):
         if e.mimeData().hasUrls():
@@ -1039,21 +1431,21 @@ class _DropCanvas(QWidget):
         p.drawLine(QPointF(cx - 8, cy - 6), QPointF(cx, cy - 14))
         p.drawLine(QPointF(cx + 8, cy - 6), QPointF(cx, cy - 14))
         p.drawLine(QPointF(cx - 14, cy + 4), QPointF(cx + 14, cy + 4))
-        p.setFont(QFont("Courier New", 8))
+        p.setFont(_F(8))
         p.setPen(QPen(qcol(C.PRI_DIM if not hover else C.TEXT), 1))
         p.drawText(QRectF(0, cy + 8, W, 16), Qt.AlignmentFlag.AlignCenter,
                    "Drop file here  or  Click to Browse")
-        p.setFont(QFont("Courier New", 7))
+        p.setFont(_F(7))
         p.setPen(QPen(qcol("#1a4a5a"), 1))
         p.drawText(QRectF(0, cy + 24, W, 14), Qt.AlignmentFlag.AlignCenter,
                    "Images · Video · Audio · PDF · Docs · Code · Data")
 
     def _paint_drag_over(self, p, W, H):
         cx, cy = W / 2, H / 2
-        p.setFont(QFont("Courier New", 20))
+        p.setFont(_F(20))
         p.setPen(QPen(qcol(C.PRI), 1))
         p.drawText(QRectF(0, cy - 24, W, 32), Qt.AlignmentFlag.AlignCenter, "⬇")
-        p.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        p.setFont(_F(8, QFont.Weight.Bold))
         p.setPen(QPen(qcol(C.PRI), 1))
         p.drawText(QRectF(0, cy + 12, W, 16), Qt.AlignmentFlag.AlignCenter, "Release to load")
 
@@ -1072,26 +1464,26 @@ class _DropCanvas(QWidget):
         tx = block_x + block_w + 6
         tw = W - tx - 38
 
-        p.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        p.setFont(_F(8, QFont.Weight.Bold))
         p.setPen(QPen(qcol(C.WHITE), 1))
         name = path.name if len(path.name) <= 34 else path.name[:31] + "..."
         p.drawText(QRectF(tx, H * 0.18, tw, 16),
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name)
 
-        p.setFont(QFont("Courier New", 7))
+        p.setFont(_F(7))
         p.setPen(QPen(qcol(C.TEXT_DIM), 1))
         p.drawText(QRectF(tx, H * 0.18 + 18, tw, 14),
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                    f"{ext_str}  ·  {size_str}")
 
-        p.setFont(QFont("Courier New", 6))
+        p.setFont(_F(6))
         p.setPen(QPen(qcol("#1e5c6a"), 1))
         par = str(path.parent)
         if len(par) > 42: par = "…" + par[-41:]
         p.drawText(QRectF(tx, H * 0.18 + 34, tw, 12),
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, par)
 
-        p.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        p.setFont(_F(9, QFont.Weight.Bold))
         p.setPen(QPen(qcol(C.RED, 180), 1))
         p.drawText(QRectF(W - 34, 0, 28, H), Qt.AlignmentFlag.AlignCenter, "✕")
 
@@ -1126,13 +1518,13 @@ class _CameraPreview(QWidget):
 
         hdr = QHBoxLayout()
         title = QLabel("◈  VISUAL INPUT")
-        title.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        title.setFont(_F(7, QFont.Weight.Bold))
         title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         hdr.addWidget(title)
         hdr.addStretch()
         close_btn = QPushButton("✕")
         close_btn.setFixedSize(16, 16)
-        close_btn.setFont(QFont("Courier New", 8))
+        close_btn.setFont(_F(8))
         close_btn.setStyleSheet(
             f"color: {C.TEXT_DIM}; background: transparent; border: none;"
         )
@@ -1197,7 +1589,7 @@ class SetupOverlay(QWidget):
                  align=Qt.AlignmentFlag.AlignCenter):
             w = QLabel(txt)
             w.setAlignment(align)
-            w.setFont(QFont("Courier New", font_size,
+            w.setFont(_F(font_size,
                             QFont.Weight.Bold if bold else QFont.Weight.Normal))
             w.setStyleSheet(f"color: {color}; background: transparent;")
             return w
@@ -1215,7 +1607,7 @@ class SetupOverlay(QWidget):
         self._key_input = QLineEdit()
         self._key_input.setEchoMode(QLineEdit.EchoMode.Password)
         self._key_input.setPlaceholderText("AIza…")
-        self._key_input.setFont(QFont("Courier New", 10))
+        self._key_input.setFont(_F(10))
         self._key_input.setFixedHeight(32)
         self._key_input.setStyleSheet(f"""
             QLineEdit {{
@@ -1241,7 +1633,7 @@ class SetupOverlay(QWidget):
         self._os_btns: dict[str, QPushButton] = {}
         for key, label in [("windows","⊞  Windows"),("mac","  macOS"),("linux","🐧  Linux")]:
             btn = QPushButton(label)
-            btn.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+            btn.setFont(_F(9, QFont.Weight.Bold))
             btn.setFixedHeight(32)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _, k=key: self._sel(k))
@@ -1252,7 +1644,7 @@ class SetupOverlay(QWidget):
         layout.addSpacing(12)
 
         init_btn = QPushButton("▸  INITIALISE SYSTEMS")
-        init_btn.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
+        init_btn.setFont(_F(10, QFont.Weight.Bold))
         init_btn.setFixedHeight(36)
         init_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         init_btn.setStyleSheet(f"""
@@ -1397,7 +1789,7 @@ class CustomizeOverlay(QWidget):
     """Floating overlay — change assistant name, user name, UI colour and voice."""
 
     saved = pyqtSignal(str, str, str, str)   # assistant_name, user_name, ui_color, voice
-    _OW, _OH = 400, 588
+    _OW, _OH = 400, 700
 
     def __init__(self, assistant_name="JARVIS", user_name="",
                  ui_color=DEFAULT_UI_COLOR, voice="", parent=None):
@@ -1410,13 +1802,24 @@ class CustomizeOverlay(QWidget):
                 border-radius: 6px;
             }}
         """)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 18, 24, 18)
+        # Two tabs: GENERAL (name, voice, colours) and CONTROLS (hotkeys and
+        # switches, built on first open -- see hub_controls).
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(24, 18, 24, 18)
+        outer.setSpacing(8)
+        self.on_controls_change = None   # callable(key, value) -- MainWindow binds
+        self.on_controls_record = None   # callable(bool) -- suspend hotkeys while recording
+        self._controls = None
+        self._tab_stack = QStackedWidget()
+        _general = QWidget()
+        _general.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(_general)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(8)
 
         def _lbl(txt, fs=9, bold=False, color=C.PRI, align=Qt.AlignmentFlag.AlignCenter):
             w = QLabel(txt); w.setAlignment(align)
-            w.setFont(QFont("Courier New", fs,
+            w.setFont(_F(fs,
                             QFont.Weight.Bold if bold else QFont.Weight.Normal))
             w.setStyleSheet(f"color: {color}; background: transparent;")
             return w
@@ -1425,15 +1828,27 @@ class CustomizeOverlay(QWidget):
                f"border: 1px solid {C.BORDER}; border-radius: 3px; padding: 4px 8px; }}"
                f"QLineEdit:focus {{ border: 1px solid {C.PRI}; }}")
 
-        lay.addWidget(_lbl("⚙  CUSTOMISE ASSISTANT", 12, True))
+        outer.addWidget(_lbl("⚙  SETTINGS", 12, True))
+        tabs = QHBoxLayout(); tabs.setSpacing(0)
+        self._tab_btns: list[QPushButton] = []
+        for _i, _name in enumerate(("GENERAL", "CONTROLS && HOTKEYS")):
+            _b = QPushButton(_name)
+            _b.setFixedHeight(28)
+            _b.setFont(_F(8, QFont.Weight.Bold))
+            _b.setCursor(Qt.CursorShape.PointingHandCursor)
+            _b.clicked.connect(lambda _=False, i=_i: self._show_tab(i))
+            tabs.addWidget(_b); self._tab_btns.append(_b)
+        outer.addLayout(tabs)
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
         sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        lay.addWidget(sep)
+        outer.addWidget(sep)
+        self._tab_stack.addWidget(_general)
+        outer.addWidget(self._tab_stack, 1)
 
         lay.addWidget(_lbl("ASSISTANT NAME", 8, color=C.TEXT_DIM,
                             align=Qt.AlignmentFlag.AlignLeft))
         self._name_input = QLineEdit(assistant_name)
-        self._name_input.setFont(QFont("Courier New", 10))
+        self._name_input.setFont(_F(10))
         self._name_input.setFixedHeight(32)
         self._name_input.setStyleSheet(_fs)
         lay.addWidget(self._name_input)
@@ -1443,7 +1858,7 @@ class CustomizeOverlay(QWidget):
                             color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
         self._user_input = QLineEdit(user_name)
         self._user_input.setPlaceholderText("e.g.  Tony   (leave blank for auto)")
-        self._user_input.setFont(QFont("Courier New", 10))
+        self._user_input.setFont(_F(10))
         self._user_input.setFixedHeight(32)
         self._user_input.setStyleSheet(_fs)
         lay.addWidget(self._user_input)
@@ -1451,7 +1866,8 @@ class CustomizeOverlay(QWidget):
         # ── Assistant voice — Gemini prebuilt voices ─────────────────────────
         # Names are language-neutral proper nouns, so the row reads the same in
         # every locale. Selecting one and applying rebuilds the Live session.
-        from memory.config_manager import AVAILABLE_VOICES, DEFAULT_VOICE
+        from memory.config_manager import (AVAILABLE_VOICES, DEFAULT_VOICE,
+                                            JARVIS_VOICES, OTHER_VOICES)
         lay.addSpacing(4)
         lay.addWidget(_lbl("ASSISTANT VOICE", 8, color=C.TEXT_DIM,
                             align=Qt.AlignmentFlag.AlignLeft))
@@ -1459,18 +1875,29 @@ class CustomizeOverlay(QWidget):
         if self._sel_voice not in AVAILABLE_VOICES:
             self._sel_voice = DEFAULT_VOICE
         self._voice_btns: dict[str, QPushButton] = {}
-        voice_row = QHBoxLayout(); voice_row.setSpacing(4)
-        for _v in AVAILABLE_VOICES:
-            b = QPushButton(_v)
-            b.setCheckable(True)
-            b.setFixedHeight(28)
-            b.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.clicked.connect(lambda _=False, name=_v: self._on_voice_pick(name))
-            self._voice_btns[_v] = b
-            voice_row.addWidget(b)
-        lay.addLayout(voice_row)
+
+        # Two rows, because eleven buttons in one leaves each of them too
+        # narrow to read. The first row is the set that carries the JARVIS
+        # delivery, the second the general-purpose voices.
+        def _voice_row(names, caption):
+            lay.addWidget(_lbl(caption, 7, color=C.TEXT_DIM,
+                               align=Qt.AlignmentFlag.AlignLeft))
+            row = QHBoxLayout(); row.setSpacing(4)
+            for _v in names:
+                b = QPushButton(_v)
+                b.setCheckable(True)
+                b.setFixedHeight(26)
+                b.setFont(_F(7, QFont.Weight.Bold))
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.clicked.connect(lambda _=False, name=_v: self._on_voice_pick(name))
+                self._voice_btns[_v] = b
+                row.addWidget(b)
+            lay.addLayout(row)
+
+        _voice_row(JARVIS_VOICES, "jarvis — calm, british delivery")
+        _voice_row(OTHER_VOICES, "other")
         self._refresh_voice_btns()
+        self._build_voice_style(lay, _lbl)
 
         # ── UI colour — renk çarkı ───────────────────────────────────────────
         lay.addSpacing(4)
@@ -1480,7 +1907,7 @@ class CustomizeOverlay(QWidget):
         clr_hdr.addStretch()
         df_btn = QPushButton("DEFAULT")
         df_btn.setFixedSize(64, 20)
-        df_btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        df_btn.setFont(_F(7, QFont.Weight.Bold))
         df_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         df_btn.setStyleSheet(f"""
             QPushButton {{
@@ -1506,18 +1933,48 @@ class CustomizeOverlay(QWidget):
 
         self._hex_input = QLineEdit(self._sel_color)
         self._hex_input.setPlaceholderText("#00d4ff   (custom hex colour)")
-        self._hex_input.setFont(QFont("Courier New", 10))
+        self._hex_input.setFont(_F(10))
         self._hex_input.setFixedHeight(28)
         self._hex_input.setStyleSheet(_fs)
         self._hex_input.textEdited.connect(self._on_hex_edited)
         lay.addWidget(self._hex_input)
+
+        # ── the reactor's parts: copper, brass, steel, drum ───────────────
+        from memory.config_manager import REACTOR_DEFAULTS, REACTOR_PARTS, get_reactor_colors
+        self._parts_initial = get_reactor_colors()
+        self._parts = dict(self._parts_initial)
+        parts_lbl = QLabel("REACTOR PARTS  —  click a swatch")
+        parts_lbl.setFont(_F(7, QFont.Weight.Bold))
+        parts_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; letter-spacing: 1px;")
+        lay.addSpacing(8)
+        lay.addWidget(parts_lbl)
+        prow = QHBoxLayout(); prow.setSpacing(8)
+        self._part_btns: dict[str, QPushButton] = {}
+        for part in REACTOR_PARTS:
+            b = QPushButton(part.upper())
+            b.setFixedHeight(26)
+            b.setFont(_F(7, QFont.Weight.Bold))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _c, k=part: self._pick_part(k))
+            prow.addWidget(b)
+            self._part_btns[part] = b
+        reset = QPushButton("RESET")
+        reset.setFixedHeight(26)
+        reset.setFont(_F(7))
+        reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        reset.setStyleSheet(f"QPushButton {{ background: transparent; color: {C.TEXT_DIM}; border: 1px solid {C.BORDER}; border-radius: 3px; padding: 0 8px; }}"
+                            f"QPushButton:hover {{ color: {C.PRI}; border-color: {C.PRI_DIM}; }}")
+        reset.clicked.connect(lambda: self._set_parts(dict(REACTOR_DEFAULTS)))
+        prow.addWidget(reset)
+        lay.addLayout(prow)
+        self._paint_part_btns()
 
         lay.addSpacing(6)
         btn_row = QHBoxLayout(); btn_row.setSpacing(8)
 
         save_btn = QPushButton("▸  APPLY CHANGES")
         save_btn.setFixedHeight(34)
-        save_btn.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        save_btn.setFont(_F(9, QFont.Weight.Bold))
         save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         save_btn.setStyleSheet(f"""
             QPushButton {{
@@ -1531,7 +1988,7 @@ class CustomizeOverlay(QWidget):
 
         cancel_btn = QPushButton("CANCEL")
         cancel_btn.setFixedHeight(34)
-        cancel_btn.setFont(QFont("Courier New", 9))
+        cancel_btn.setFont(_F(9))
         cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         cancel_btn.setStyleSheet(f"""
             QPushButton {{
@@ -1542,7 +1999,26 @@ class CustomizeOverlay(QWidget):
         """)
         cancel_btn.clicked.connect(self._cancel)
         btn_row.addWidget(cancel_btn)
-        lay.addLayout(btn_row)
+        self._btn_row = QWidget()
+        self._btn_row.setStyleSheet("background: transparent;")
+        self._btn_row.setLayout(btn_row)
+        outer.addWidget(self._btn_row)
+        self._show_tab(0)
+
+    # ── tabs ────────────────────────────────────────────────────────────────
+    def _show_tab(self, i: int) -> None:
+        if i == 1 and self._controls is None:
+            from hub_controls import ControlsPage
+            self._controls = ControlsPage(_read_full_config(),
+                                          on_change=lambda k, v: self.on_controls_change and self.on_controls_change(k, v),
+                                          on_record=lambda on: self.on_controls_record and self.on_controls_record(on))
+            self._tab_stack.addWidget(self._controls)
+        self._tab_stack.setCurrentIndex(i)
+        for j, b in enumerate(self._tab_btns):
+            on = j == i
+            b.setStyleSheet(f"QPushButton {{ background: {C.PRI_GHO if on else 'transparent'}; color: {C.PRI if on else C.TEXT_DIM};"
+                            f" border: none; border-bottom: 2px solid {C.PRI if on else C.BORDER}; }}"
+                            f"QPushButton:hover {{ color: {C.PRI}; }}")
 
     # ── ses seçimi ───────────────────────────────────────────────────────────
     def _on_voice_pick(self, name: str):
@@ -1598,15 +2074,123 @@ class CustomizeOverlay(QWidget):
                 return
             self._set_color(t, update_wheel=True, preview=True)
 
+    # ── reactor parts ──────────────────────────────────────────────────
+    def _paint_part_btns(self) -> None:
+        for part, b in self._part_btns.items():
+            hexc = self._parts.get(part, "#888888")
+            q = QColor(hexc)
+            text = "#ffffff" if q.lightness() < 140 else "#000000"
+            b.setStyleSheet(f"QPushButton {{ background: {hexc}; color: {text}; border: 1px solid {C.BORDER_B};"
+                            f" border-radius: 3px; padding: 0 10px; }} QPushButton:hover {{ border-color: {C.PRI}; }}")
+
+    def _set_parts(self, parts: dict) -> None:
+        self._parts = dict(parts)
+        self._paint_part_btns()
+        _ov.set_reactor_colors_live(self._parts)     # both surfaces pick it up
+
+    def _pick_part(self, part: str) -> None:
+        from PyQt6.QtWidgets import QColorDialog
+        start = QColor(self._parts.get(part, "#888888"))
+        chosen = QColorDialog.getColor(start, self, f"{part.title()} colour")
+        if chosen.isValid():
+            self._parts[part] = chosen.name().lower()
+            self._set_parts(self._parts)
+
+    # ── voice style: four compact sliders ─────────────────────────────────
+    # Speed and robotic change the audio on its way to the speaker, so they
+    # are live the moment the slider moves. Passion and accent are direction
+    # to the voice model and apply when the session is rebuilt on Apply.
+    _STYLE = (
+        ("speed", "SPEED", 75, 140, lambda v: f"{v / 100:.2f}×"),
+        ("passion", "PASSION", 0, 100, lambda v: ("Deadpan" if v <= 15 else "Calm" if v <= 40
+                                                  else "Warm" if v <= 70 else "Passionate")),
+        ("robotic", "CHARACTER", 0, 100, lambda v: "Human" if v <= 1 else f"Robotic {v}%"),
+        ("accent", "BRITISH ACCENT", 0, 100, lambda v: ("Neutral" if v <= 10 else "Light" if v <= 40
+                                                        else "RP" if v <= 80 else "Strong")),
+    )
+
+    def _build_voice_style(self, lay, _lbl) -> None:
+        from PyQt6.QtWidgets import QGridLayout, QSlider
+        from core import voice_style as vs
+        self._style0 = vs.get()
+        hdr = QHBoxLayout()
+        hdr.addWidget(_lbl("VOICE STYLE", 8, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
+        hdr.addStretch()
+        small = (f"QPushButton {{ background: transparent; color: {C.TEXT_MED}; border: 1px solid {C.BORDER};"
+                 f" border-radius: 3px; padding: 0 8px; }} QPushButton:hover {{ color: {C.PRI}; border-color: {C.PRI_DIM}; }}")
+        for text, fn in (("▶ TEST", self._test_voice), ("RESET", self._reset_style)):
+            b = QPushButton(text); b.setFixedHeight(20); b.setFont(_F(7, QFont.Weight.Bold))
+            b.setCursor(Qt.CursorShape.PointingHandCursor); b.setStyleSheet(small); b.clicked.connect(fn)
+            hdr.addWidget(b)
+        lay.addLayout(hdr)
+        grid = QGridLayout(); grid.setHorizontalSpacing(14); grid.setVerticalSpacing(2)
+        self._style_sliders: dict = {}
+        qss = (f"QSlider::groove:horizontal {{ height: 3px; background: {C.BORDER}; border-radius: 1px; }}"
+               f"QSlider::sub-page:horizontal {{ background: {C.PRI}; border-radius: 1px; }}"
+               f"QSlider::handle:horizontal {{ width: 12px; height: 12px; margin: -5px 0; border-radius: 6px;"
+               f" background: {C.PRI}; border: 2px solid {C.BG}; }}")
+        for i, (key, name, lo, hi, fmt) in enumerate(self._STYLE):
+            cell = QVBoxLayout(); cell.setSpacing(0)
+            top = QHBoxLayout()
+            top.addWidget(_lbl(name, 7, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
+            val = _lbl("", 7, True, align=Qt.AlignmentFlag.AlignRight)
+            top.addWidget(val)
+            cell.addLayout(top)
+            sl = QSlider(Qt.Orientation.Horizontal); sl.setRange(lo, hi); sl.setFixedHeight(18); sl.setStyleSheet(qss)
+            v0 = self._style0[key] * (100 if key == "speed" else 1)
+            sl.setValue(int(round(v0)))
+            val.setText(fmt(sl.value()))
+            sl.valueChanged.connect(lambda v, k=key, lab=val, f=fmt: self._style_moved(k, v, lab, f))
+            cell.addWidget(sl)
+            grid.addLayout(cell, i // 2, i % 2)
+            self._style_sliders[key] = sl
+        lay.addLayout(grid)
+
+    def _style_values(self) -> dict:
+        return {k: (sl.value() / 100 if k == "speed" else sl.value()) for k, sl in self._style_sliders.items()}
+
+    def _style_moved(self, key: str, v: int, lab, fmt) -> None:
+        lab.setText(fmt(v))
+        if key in ("speed", "robotic"):              # signal-side: live immediately
+            from core import voice_style as vs
+            vs.set_live(**{key: v / 100 if key == "speed" else v})
+
+    def _reset_style(self) -> None:
+        from core import voice_style as vs
+        for key, sl in self._style_sliders.items():
+            sl.setValue(int(round(vs.DEFAULTS[key] * (100 if key == "speed" else 1))))
+
+    def _test_voice(self) -> None:
+        """Hear speed/character now; passion/accent are heard after Apply."""
+        win = self.window()
+        cmd = getattr(win, "on_text_command", None)
+        if cmd:
+            threading.Thread(target=cmd, args=(
+                "Say exactly this one sentence and nothing else: 'Good evening, sir. All systems are "
+                "online, and I must say, it is a pleasure to be of service.'",), daemon=True).start()
+
     def _cancel(self):
+        from core import voice_style as vs
+        vs.set_live(**self._style0)                  # undo the live preview
         # Önizleme uygulandıysa açılıştaki renge geri dön
         if self.on_preview and self._sel_color != self._initial_color:
             self.on_preview(self._initial_color)
+        if self._parts != self._parts_initial:
+            self._set_parts(self._parts_initial)
         self.hide()
 
     def _save(self):
+        from core import voice_style as vs
+        style = vs.save(self._style_values())
+        self.style_needs_session = any(
+            abs(style[k] - self._style0[k]) > 0.5 for k in ("passion", "accent"))
+        self._style0 = dict(style)
         name = self._name_input.text().strip() or "JARVIS"
         user = self._user_input.text().strip()
+        if self._parts != self._parts_initial:
+            from memory.config_manager import save_reactor_colors
+            save_reactor_colors(self._parts)
+            self._parts_initial = dict(self._parts)
         self.saved.emit(name, user, self._sel_color or DEFAULT_UI_COLOR, self._sel_voice)
         self.hide()
 
@@ -1633,7 +2217,7 @@ class PluginManagerOverlay(QWidget):
         lay.setSpacing(6)
 
         hdr = QLabel("🧩  PLUGIN MANAGER")
-        hdr.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
+        hdr.setFont(_F(12, QFont.Weight.Bold))
         hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         lay.addWidget(hdr)
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
@@ -1642,7 +2226,7 @@ class PluginManagerOverlay(QWidget):
 
         if not plugins:
             empty = QLabel("No plugins found in /plugins.")
-            empty.setFont(QFont("Courier New", 8))
+            empty.setFont(_F(8))
             empty.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
             lay.addWidget(empty)
 
@@ -1652,7 +2236,7 @@ class PluginManagerOverlay(QWidget):
         lay.addSpacing(4)
         close_btn = QPushButton("CLOSE")
         close_btn.setFixedHeight(30)
-        close_btn.setFont(QFont("Courier New", 9))
+        close_btn.setFont(_F(9))
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.setStyleSheet(f"""
             QPushButton {{
@@ -1670,7 +2254,7 @@ class PluginManagerOverlay(QWidget):
 
         label_text = p["name"] if p["valid"] else f"{p['name']}  (⚠ {p['file']})"
         lbl = QLabel(label_text)
-        lbl.setFont(QFont("Courier New", 8))
+        lbl.setFont(_F(8))
         lbl.setStyleSheet(f"color: {C.TEXT if p['valid'] else C.TEXT_DIM}; background: transparent;")
         lbl.setToolTip(p["description"] if p["valid"] else p["error"])
         lbl.setWordWrap(False)
@@ -1678,7 +2262,7 @@ class PluginManagerOverlay(QWidget):
 
         btn = QPushButton()
         btn.setFixedSize(72, 24)
-        btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        btn.setFont(_F(7, QFont.Weight.Bold))
         if not p["valid"]:
             btn.setText("BROKEN")
             btn.setEnabled(False)
@@ -1720,6 +2304,9 @@ class PluginManagerOverlay(QWidget):
         new_val = not get_plugin_enabled(name)
         save_plugin_enabled(name, new_val)
         self._style_toggle(btn, new_val)
+        from core import plugin_host
+        if plugin_host.HOST is not None:          # pages, displays and services follow at once
+            plugin_host.HOST.set_enabled(name, new_val)
 
 
 class _HudOverlay(QWidget):
@@ -1774,20 +2361,20 @@ class ConfirmBanner(_HudOverlay):
         lay.setSpacing(8)
 
         hdr = QLabel("⚠  CONFIRM")
-        hdr.setFont(QFont("Courier New", 11, QFont.Weight.Bold))
+        hdr.setFont(_F(11, QFont.Weight.Bold))
         hdr.setStyleSheet(f"color: {C.ACC}; background: transparent;")
         lay.addWidget(hdr)
 
         ttl = QLabel(title)
         ttl.setWordWrap(True)
-        ttl.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
+        ttl.setFont(_F(10, QFont.Weight.Bold))
         ttl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
         lay.addWidget(ttl)
 
         if detail:
             dtl = QLabel(detail)
             dtl.setWordWrap(True)
-            dtl.setFont(QFont("Courier New", 8))
+            dtl.setFont(_F(8))
             dtl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
             lay.addWidget(dtl)
 
@@ -1795,7 +2382,7 @@ class ConfirmBanner(_HudOverlay):
 
         yes = QPushButton("▸  CONFIRM")
         yes.setFixedHeight(32)
-        yes.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        yes.setFont(_F(9, QFont.Weight.Bold))
         yes.setCursor(Qt.CursorShape.PointingHandCursor)
         yes.setStyleSheet(f"""
             QPushButton {{ background: transparent; color: {C.ACC};
@@ -1807,7 +2394,7 @@ class ConfirmBanner(_HudOverlay):
 
         no = QPushButton("CANCEL")
         no.setFixedHeight(32)
-        no.setFont(QFont("Courier New", 9))
+        no.setFont(_F(9))
         no.setCursor(Qt.CursorShape.PointingHandCursor)
         no.setStyleSheet(f"""
             QPushButton {{ background: transparent; color: {C.TEXT_MED};
@@ -1855,7 +2442,7 @@ class AudioDeviceOverlay(_HudOverlay):
         lay.setSpacing(6)
 
         hdr = QLabel("🎧  AUDIO DEVICES")
-        hdr.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
+        hdr.setFont(_F(12, QFont.Weight.Bold))
         hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         lay.addWidget(hdr)
 
@@ -1873,12 +2460,12 @@ class AudioDeviceOverlay(_HudOverlay):
 
         def _row(label: str, kind: str, current: str) -> QComboBox:
             cap = QLabel(label)
-            cap.setFont(QFont("Courier New", 8))
+            cap.setFont(_F(8))
             cap.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
             lay.addWidget(cap)
 
             box = QComboBox()
-            box.setFont(QFont("Courier New", 9))
+            box.setFont(_F(9))
             box.setFixedHeight(30)
             box.setStyleSheet(_combo_css)
             # The list is served from a cache warmed on a background thread at
@@ -1905,7 +2492,7 @@ class AudioDeviceOverlay(_HudOverlay):
 
         note = QLabel("Applying reconnects the session. Your conversation is kept.")
         note.setWordWrap(True)
-        note.setFont(QFont("Courier New", 7))
+        note.setFont(_F(7))
         note.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         lay.addSpacing(6)
         lay.addWidget(note)
@@ -1913,7 +2500,7 @@ class AudioDeviceOverlay(_HudOverlay):
         row = QHBoxLayout(); row.setSpacing(8)
         ok = QPushButton("▸  APPLY")
         ok.setFixedHeight(32)
-        ok.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        ok.setFont(_F(9, QFont.Weight.Bold))
         ok.setCursor(Qt.CursorShape.PointingHandCursor)
         ok.setStyleSheet(f"""
             QPushButton {{ background: transparent; color: {C.PRI};
@@ -1925,7 +2512,7 @@ class AudioDeviceOverlay(_HudOverlay):
 
         cancel = QPushButton("CLOSE")
         cancel.setFixedHeight(32)
-        cancel.setFont(QFont("Courier New", 9))
+        cancel.setFont(_F(9))
         cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         cancel.setStyleSheet(f"""
             QPushButton {{ background: transparent; color: {C.TEXT_MED};
@@ -2049,13 +2636,29 @@ class MemoryOverlay(_HudOverlay):
         from memory.memory_manager import all_entries_for_ui
 
         hdr = QLabel("🧠  WHAT JARVIS REMEMBERS")
-        hdr.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
+        hdr.setFont(_F(12, QFont.Weight.Bold))
         hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         self._lay.addWidget(hdr)
 
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        self._lay.addWidget(sep)
+        # FACTS (what it knows about you) | JOURNAL (what you did, by day)
+        mode = getattr(self, "_mode", "facts")
+        tabs = QHBoxLayout(); tabs.setSpacing(0)
+        for key, text in (("facts", "FACTS"), ("journal", "JOURNAL")):
+            b = QPushButton(text)
+            b.setFixedHeight(26)
+            b.setFont(_F(8, QFont.Weight.Bold))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            on = key == mode
+            b.setStyleSheet(f"QPushButton {{ background: {C.PRI_GHO if on else 'transparent'}; color: {C.PRI if on else C.TEXT_DIM};"
+                            f" border: none; border-bottom: 2px solid {C.PRI if on else C.BORDER}; }}"
+                            f"QPushButton:hover {{ color: {C.PRI}; }}")
+            b.clicked.connect(lambda _=False, k=key: (setattr(self, "_mode", k), QTimer.singleShot(0, self._rebuild)))
+            tabs.addWidget(b)
+        holder_tabs = QWidget(); holder_tabs.setLayout(tabs)
+        self._lay.addWidget(holder_tabs)
+        if mode == "journal":
+            self._build_journal()
+            return
 
         rows = all_entries_for_ui()
 
@@ -2063,13 +2666,13 @@ class MemoryOverlay(_HudOverlay):
                      f"Nothing here is sent anywhere; it lives in "
                      f"memory/long_term.json on this machine.")
         cap.setWordWrap(True)
-        cap.setFont(QFont("Courier New", 7))
+        cap.setFont(_F(7))
         cap.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         self._lay.addWidget(cap)
 
         if not rows:
             empty = QLabel("Nothing stored yet.")
-            empty.setFont(QFont("Courier New", 9))
+            empty.setFont(_F(9))
             empty.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
             self._lay.addWidget(empty)
         else:
@@ -2090,18 +2693,18 @@ class MemoryOverlay(_HudOverlay):
                 txt = QLabel(f"<b>{r['key'].replace('_', ' ')}</b> "
                              f"<span style='color:{C.TEXT_MED}'>— {r['value']}</span>")
                 txt.setWordWrap(True)
-                txt.setFont(QFont("Courier New", 8))
+                txt.setFont(_F(8))
                 txt.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
                 line.addWidget(txt, 1)
 
                 meta = QLabel(f"{r['category'][:4]} · {r['updated'] or '—'}")
-                meta.setFont(QFont("Courier New", 7))
+                meta.setFont(_F(7))
                 meta.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
                 line.addWidget(meta)
 
                 rm = QPushButton("✕")
                 rm.setFixedSize(20, 20)
-                rm.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+                rm.setFont(_F(8, QFont.Weight.Bold))
                 rm.setCursor(Qt.CursorShape.PointingHandCursor)
                 rm.setToolTip("Forget this")
                 rm.setStyleSheet(f"""
@@ -2123,7 +2726,7 @@ class MemoryOverlay(_HudOverlay):
 
         close = QPushButton("CLOSE")
         close.setFixedHeight(30)
-        close.setFont(QFont("Courier New", 9))
+        close.setFont(_F(9))
         close.setCursor(Qt.CursorShape.PointingHandCursor)
         close.setStyleSheet(f"""
             QPushButton {{ background: transparent; color: {C.TEXT_MED};
@@ -2139,6 +2742,64 @@ class MemoryOverlay(_HudOverlay):
         # got it right: _settle is idempotent.
         QTimer.singleShot(0, lambda g=before: self._settle(g))
 
+    def _build_journal(self) -> None:
+        before = self.geometry()
+        import html
+        from datetime import datetime
+        from memory import journal as _journal
+        days = _journal.days_for_ui(60)
+        cap = QLabel(f"{len(days)} days filed — a short summary of each conversation, written quietly in the "
+                     "background. JARVIS only reads it when you ask about the past (“what did we do on Oct 5?”).")
+        cap.setWordWrap(True)
+        cap.setFont(_F(7))
+        cap.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        self._lay.addWidget(cap)
+        if not days:
+            empty = QLabel("Nothing filed yet — the first entry appears a few minutes after a conversation.")
+            empty.setWordWrap(True)
+            empty.setFont(_F(9))
+            empty.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+            self._lay.addWidget(empty)
+        else:
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFixedHeight(420)
+            scroll.setStyleSheet(f"QScrollArea {{ border: 1px solid {C.BORDER}; border-radius: 3px; background: {C.PANEL}; }}")
+            scroll.viewport().setStyleSheet(f"background: {C.PANEL};")
+            inner = QWidget(); ilay = QVBoxLayout(inner)
+            inner.setStyleSheet(f"background: {C.PANEL};")
+            ilay.setContentsMargins(8, 8, 8, 8); ilay.setSpacing(10)
+            for iso, day in days:
+                try:
+                    when = datetime.strptime(iso, "%Y-%m-%d").strftime("%A %-d %B %Y")
+                except ValueError:
+                    when = iso
+                eps = "".join(f"<br><span style='color:{C.TEXT_DIM}'>{e.get('time', '')}</span> "
+                              f"<span style='color:{C.TEXT_MED}'>{html.escape(e.get('summary', ''))}</span>"
+                              for e in day.get("episodes", [])[-6:])
+                tags = " · ".join(day.get("topics", [])[:5])
+                t = QLabel(f"<b style='color:{C.PRI}'>{when}</b>"
+                           + (f" <span style='color:{C.TEXT_DIM}'>— {html.escape(tags)}</span>" if tags else "")
+                           + f"<br>{html.escape(day.get('summary', ''))}{eps}")
+                t.setWordWrap(True)
+                t.setTextFormat(Qt.TextFormat.RichText)
+                t.setFont(_F(8))
+                t.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+                ilay.addWidget(t)
+            ilay.addStretch()
+            scroll.setWidget(inner)
+            self._lay.addWidget(scroll)
+        close = QPushButton("CLOSE")
+        close.setFixedHeight(30)
+        close.setFont(_F(9))
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.setStyleSheet(f"QPushButton {{ background: transparent; color: {C.TEXT_MED}; border: 1px solid {C.BORDER};"
+                            f" border-radius: 3px; }} QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}")
+        close.clicked.connect(self.hide)
+        self._lay.addWidget(close)
+        self._settle(before)
+        QTimer.singleShot(0, lambda g=before: self._settle(g))
+
     def _forget(self, category: str, key: str):
         from memory.memory_manager import forget
         forget(key, category)
@@ -2147,92 +2808,6 @@ class MemoryOverlay(_HudOverlay):
         # Qt is entitled to touch the sender after a slot returns; tearing it
         # down mid-emission is how a widget ends up half-alive on screen.
         QTimer.singleShot(0, self._rebuild)
-
-
-class ClipboardPanel(QWidget):
-    """Floating panel shown when text is copied — offers quick Jarvis actions."""
-
-    action_requested = pyqtSignal(str)
-    _W, _H = 326, 112
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            ClipboardPanel {{
-                background: rgba(0, 8, 14, 248);
-                border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
-            }}
-        """)
-        self.setFixedWidth(self._W)
-        self._clip_text = ""
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 6, 8, 7)
-        lay.setSpacing(4)
-
-        hdr = QHBoxLayout(); hdr.setSpacing(4)
-        icon_lbl = QLabel("◈  CLIPBOARD DETECTED")
-        icon_lbl.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-        icon_lbl.setStyleSheet(f"color: {C.ACC2}; background: transparent;")
-        hdr.addWidget(icon_lbl); hdr.addStretch()
-        x_btn = QPushButton("✕")
-        x_btn.setFixedSize(16, 16)
-        x_btn.setFont(QFont("Courier New", 8))
-        x_btn.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
-        x_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        x_btn.clicked.connect(self.hide)
-        hdr.addWidget(x_btn)
-        lay.addLayout(hdr)
-
-        self._preview = QLabel()
-        self._preview.setFont(QFont("Courier New", 8))
-        self._preview.setStyleSheet(f"""
-            color: {C.TEXT}; background: {C.PANEL2};
-            border: 1px solid {C.BORDER}; border-radius: 3px; padding: 4px 6px;
-        """)
-        self._preview.setWordWrap(False)
-        self._preview.setFixedHeight(28)
-        lay.addWidget(self._preview)
-
-        btn_row = QHBoxLayout(); btn_row.setSpacing(4)
-        _bs = (f"QPushButton {{ background: {C.PANEL2}; color: {C.TEXT_MED}; "
-               f"border: 1px solid {C.BORDER}; border-radius: 2px; }}"
-               f"QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B}; }}")
-        for label, cmd_fmt in [
-            ("TRANSLATE", "Translate this text to English: {text}"),
-            ("SUMMARISE", "Summarise this: {text}"),
-            ("EXPLAIN",   "Explain this: {text}"),
-            ("FIX",       "Fix grammar and spelling: {text}"),
-        ]:
-            b = QPushButton(label)
-            b.setFixedHeight(22)
-            b.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setStyleSheet(_bs)
-            b.clicked.connect(lambda _, c=cmd_fmt: self._trigger(c))
-            btn_row.addWidget(b)
-        lay.addLayout(btn_row)
-
-        self._dismiss_timer = QTimer(self)
-        self._dismiss_timer.setSingleShot(True)
-        self._dismiss_timer.timeout.connect(self.hide)
-        self.hide()
-
-    def _trigger(self, cmd_fmt: str):
-        if self._clip_text:
-            self.action_requested.emit(cmd_fmt.format(text=self._clip_text[:800]))
-        self.hide()
-
-    def show_clipboard(self, text: str):
-        self._clip_text = text
-        preview = text[:58].replace('\n', ' ')
-        if len(text) > 58:
-            preview += "…"
-        self._preview.setText(f'"{preview}"')
-        self.show(); self.raise_()
-        self._dismiss_timer.start(8000)
 
 
 class RemoteKeyOverlay(QWidget):
@@ -2266,7 +2841,7 @@ class RemoteKeyOverlay(QWidget):
                  align=Qt.AlignmentFlag.AlignCenter):
             w = QLabel(txt)
             w.setAlignment(align)
-            w.setFont(QFont("Courier New", fs,
+            w.setFont(_F(fs,
                             QFont.Weight.Bold if bold else QFont.Weight.Normal))
             w.setStyleSheet(f"color: {color}; background: transparent;")
             w.setWordWrap(True)
@@ -2292,7 +2867,7 @@ class RemoteKeyOverlay(QWidget):
 
         self._update_qr(auto_login_url)
 
-        lay.addWidget(_lbl("Scan with phone camera to connect instantly", 8, color=C.TEXT_DIM))
+        lay.addWidget(_lbl("Scan with your iPhone camera — then approve the pairing here (Touch ID)", 8, color=C.TEXT_DIM))
 
         sep2 = QFrame(); sep2.setFrameShape(QFrame.Shape.HLine)
         sep2.setStyleSheet(f"color: {C.BORDER}; margin: 1px 0;")
@@ -2302,7 +2877,7 @@ class RemoteKeyOverlay(QWidget):
                            align=Qt.AlignmentFlag.AlignLeft))
 
         self._url_lbl = QLabel(self._manual_url)
-        self._url_lbl.setFont(QFont("Courier New", 8))
+        self._url_lbl.setFont(_F(8))
         self._url_lbl.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
         self._url_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._url_lbl.setTextInteractionFlags(
@@ -2310,7 +2885,7 @@ class RemoteKeyOverlay(QWidget):
         lay.addWidget(self._url_lbl)
 
         self._key_lbl = QLabel(key)
-        self._key_lbl.setFont(QFont("Courier New", 28, QFont.Weight.Bold))
+        self._key_lbl.setFont(_F(28, QFont.Weight.Bold))
         self._key_lbl.setStyleSheet(f"""
             color: {C.ACC};
             background: {C.PANEL2};
@@ -2323,7 +2898,7 @@ class RemoteKeyOverlay(QWidget):
         lay.addWidget(self._key_lbl)
 
         self._timer_lbl = QLabel()
-        self._timer_lbl.setFont(QFont("Courier New", 8))
+        self._timer_lbl.setFont(_F(8))
         self._timer_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
         self._timer_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self._timer_lbl)
@@ -2331,7 +2906,7 @@ class RemoteKeyOverlay(QWidget):
         btn_row = QHBoxLayout(); btn_row.setSpacing(8)
         new_btn = QPushButton("NEW KEY")
         new_btn.setFixedHeight(32)
-        new_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        new_btn.setFont(_F(8, QFont.Weight.Bold))
         new_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         new_btn.setStyleSheet(f"""
             QPushButton {{
@@ -2345,7 +2920,7 @@ class RemoteKeyOverlay(QWidget):
 
         close_btn = QPushButton("DISMISS")
         close_btn.setFixedHeight(32)
-        close_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        close_btn.setFont(_F(8, QFont.Weight.Bold))
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.setStyleSheet(f"""
             QPushButton {{
@@ -2391,13 +2966,13 @@ class RemoteKeyOverlay(QWidget):
             )
         except ImportError:
             self._qr_label.setText("pip install\nqrcode[pil]")
-            self._qr_label.setFont(QFont("Courier New", 8))
+            self._qr_label.setFont(_F(8))
             self._qr_label.setStyleSheet(
                 "color: #888; background: white; border-radius: 10px; padding: 4px;"
             )
         except Exception:
             self._qr_label.setText(url[:28])
-            self._qr_label.setFont(QFont("Courier New", 7))
+            self._qr_label.setFont(_F(7))
             self._qr_label.setStyleSheet(
                 f"color: {C.PRI}; background: white; border-radius: 10px; padding: 4px;"
             )
@@ -2422,7 +2997,7 @@ class RemoteKeyOverlay(QWidget):
             letter-spacing: 4px;
         """)
         self._qr_label.setText("✓")
-        self._qr_label.setFont(QFont("Courier New", 54, QFont.Weight.Bold))
+        self._qr_label.setFont(_F(54, QFont.Weight.Bold))
         self._qr_label.setStyleSheet(
             "color: #00ff88; background: #001a0d; border-radius: 10px;"
         )
@@ -2621,12 +3196,83 @@ class _Spotlight(QWidget):
             )
         if self._label:
             p.setOpacity(fade)
-            p.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+            p.setFont(_F(7, QFont.Weight.Bold))
             p.setPen(qcol(C.PRI, 235))
             p.drawText(QRectF(8, 2, W - 16, 14),
                        Qt.AlignmentFlag.AlignLeft, f"◈ {self._label}")
         p.setOpacity(1.0)
         p.end()
+
+
+class _SignalBars(QWidget):
+    """Tiny painted signal-strength indicator (like a mobile signal icon).
+
+    `bars`    — total number of bars (default 4)
+    `strength`— how many bars are lit (0 = no signal, bars = full)
+    Each bar is slightly taller than the previous, left-to-right.
+    """
+
+    def __init__(self, bars: int = 4, parent=None):
+        super().__init__(parent)
+        self._bars     = bars
+        self._strength = bars     # default: fully lit
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+    def set_strength(self, n: int) -> None:
+        self._strength = max(0, min(self._bars, n))
+        self.update()
+
+    def paintEvent(self, _) -> None:
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        W, H = self.width(), self.height()
+        n = self._bars
+        if n < 1:
+            return
+        gap   = max(1, W // (n * 5))
+        bar_w = max(1, (W - gap * (n - 1)) // n)
+        for i in range(n):
+            bh   = int(H * (i + 1) / n)
+            bx   = i * (bar_w + gap)
+            by   = H - bh
+            lit  = i < self._strength
+            col  = qcol(C.PRI if lit else C.BORDER_A, 220 if lit else 80)
+            p.setBrush(QBrush(col))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(QRectF(bx, by, bar_w, bh), 1, 1)
+        p.end()
+
+
+def _base_qss() -> str:
+    return f"""
+        QPushButton {{
+            background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {C.PANEL2}, stop:1 {C.BG});
+            color: {C.TEXT_MED}; border: 1px solid {C.BORDER_B}; border-radius: 4px;
+            padding: 3px 10px; font-family: 'Rajdhani'; font-weight: bold;
+        }}
+        QPushButton:hover {{ color: {C.PRI}; border-color: {C.PRI}; background: {C.PRI_GHO}; }}
+        QPushButton:pressed {{ background: {C.PRI_DIM}; color: {C.BG}; }}
+        QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; }}
+        QLineEdit, QTextEdit, QPlainTextEdit {{
+            selection-background-color: {C.PRI_DIM}; selection-color: {C.BG};
+        }}
+        QLineEdit:focus {{ border: 1px solid {C.PRI}; }}
+        QScrollBar:vertical {{ background: transparent; width: 7px; margin: 2px; }}
+        QScrollBar::handle:vertical {{ background: {C.BORDER_B}; border-radius: 3px; min-height: 24px; }}
+        QScrollBar::handle:vertical:hover {{ background: {C.PRI_DIM}; }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+        QScrollBar:horizontal {{ background: transparent; height: 7px; margin: 2px; }}
+        QScrollBar::handle:horizontal {{ background: {C.BORDER_B}; border-radius: 3px; min-width: 24px; }}
+        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
+        QToolTip {{
+            background: {C.PANEL}; color: {C.PRI}; border: 1px solid {C.PRI_DIM};
+            font-family: 'Rajdhani'; font-size: 10px; padding: 4px 6px;
+        }}
+        QSplitter::handle {{ background: {C.BORDER}; }}
+        QSplitter::handle:hover {{ background: {C.PRI_DIM}; }}
+    """
 
 
 class MainWindow(QMainWindow):
@@ -2648,9 +3294,14 @@ class MainWindow(QMainWindow):
     _dial_sig       = pyqtSignal(str, int)   # (volume|brightness, +1/-1)
     _dial_fb_sig    = pyqtSignal(str)        # dial feedback, from its worker
     _hand_sig       = pyqtSignal(int, str)   # (hands seen, pose) — gesture readiness
+    _marks_sig      = pyqtSignal(list)       # annotations to draw on screen — from a tool thread
     _hold_sig       = pyqtSignal(str, bool)  # (held gesture, active) — e.g. fist-mute
     _resize_sig     = pyqtSignal(float)      # two-hand pinch: orb size ratio
     _sleep_sig      = pyqtSignal(bool)       # True = sleep, False = wake
+    _ask_sig        = pyqtSignal(str, str, int)  # (highlighted text, app, pid) -- from the hotkey thread
+    _hotkey_sig     = pyqtSignal(str, bool)  # (action, key down) -- from the event tap
+    _notify_sig     = pyqtSignal(dict)       # heads-up card -- from any thread
+    _sched_sig      = pyqtSignal(dict, dict) # (item, event) -- a timer/alarm/focus fired
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -2679,6 +3330,7 @@ class MainWindow(QMainWindow):
         self.on_text_command   = None
         self.on_remote_clicked = None   # callable: () -> (url, key) | None
         self.on_interrupt      = None   # callable: () -> None — stop JARVIS mid-speech
+        self.on_stop_task      = None   # callable: (call_id | None) -> int — STOP in the TASKS view
         self.on_voice_change   = None   # callable: () -> None — rebuild session with new voice
         self.on_audio_device_change = None  # callable: () -> None — reopen audio streams
         self._confirm_overlay  = None   # live ConfirmBanner, if one is on screen
@@ -2695,6 +3347,10 @@ class MainWindow(QMainWindow):
 
         central = QWidget()
         central.setStyleSheet(f"background: {C.BG};")
+        # Base look for everything that does not style itself: buttons with
+        # a machined gradient and an accent glow on hover, thin scrollbars,
+        # tooltips in the hub's own type. Pure stylesheet -- no paint cost.
+        self.setStyleSheet(_base_qss())
         self.setCentralWidget(central)
 
         root = QVBoxLayout(central)
@@ -2707,7 +3363,10 @@ class MainWindow(QMainWindow):
         body.setSpacing(0)
 
         self._left_panel = self._build_left_panel()
-        body.addWidget(self._left_panel, stretch=0)
+        self._rail = NavRail()
+        self._rail.section_requested.connect(self._open_section)
+        self._rail.palette_requested.connect(self._open_palette)
+        body.addWidget(self._rail, stretch=0)
 
         # Center column: HUD + resizable content panel via QSplitter
         self.hud = HudCanvas(face_path, _display)
@@ -2723,12 +3382,12 @@ class MainWindow(QMainWindow):
         _cam_hdr = QHBoxLayout()
         _cam_hdr.setContentsMargins(8, 5, 8, 5)
         _cam_title = QLabel("◈  CAMERA FEED")
-        _cam_title.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        _cam_title.setFont(_F(8, QFont.Weight.Bold))
         _cam_title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         _cam_hdr.addWidget(_cam_title)
         _cam_hdr.addStretch()
         _cam_x = QPushButton("✕  CLOSE")
-        _cam_x.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        _cam_x.setFont(_F(8, QFont.Weight.Bold))
         _cam_x.setCursor(Qt.CursorShape.PointingHandCursor)
         _cam_x.setStyleSheet(f"""
             QPushButton {{
@@ -2748,10 +3407,61 @@ class MainWindow(QMainWindow):
         )
         _cam_v.addWidget(self._cam_live_lbl, stretch=1)
 
-        # Stack: 0 = animated HUD, 1 = live camera
+        # Stack: 0 = reactor, 1 = live camera stream (tool), then the VIEW
+        # strip's panels: 2 = screen as the agent sees it, 3 = the gesture
+        # engine's camera, 4 = running tasks.
+        from hub_views import CameraView, ScreenView, TasksView
         self._hud_cam_stack = QStackedWidget()
         self._hud_cam_stack.addWidget(self.hud)
         self._hud_cam_stack.addWidget(_cam_cont)
+        self._screen_view = ScreenView()
+        # 3 = HOLO DESK (the old camera view, rebuilt): kept as _camera_view so
+        # set_engine() and every "camera" section/voice path still land here.
+        from hub_holodesk import HoloDeskView
+        self._camera_view = HoloDeskView(providers=self._holo_providers())
+        self._tasks_view = TasksView()
+        self._tasks_view.stop_requested.connect(self._stop_tasks)
+        for v in (self._screen_view, self._camera_view, self._tasks_view):
+            self._hud_cam_stack.addWidget(v)
+        # 5 = SYSTEMS: the telemetry matrix beside the monitor column
+        self._telemetry = TelemetryMatrix()
+        self._telemetry.set_metrics(_metrics)
+        _sys_page = QWidget()
+        _sys_page.setStyleSheet(f"background: {C.BG};")
+        _sys_lay = QHBoxLayout(_sys_page)
+        _sys_lay.setContentsMargins(0, 0, 0, 0)
+        _sys_lay.setSpacing(0)
+        _sys_lay.addWidget(self._telemetry, stretch=1)
+        _sys_lay.addWidget(self._left_panel, stretch=0)
+        self._hud_cam_stack.addWidget(_sys_page)
+        # 6 = GLOBE: live Earth with aircraft, earthquakes and the ISS
+        from hub_globe import GlobeView
+        self._globe_view = GlobeView()
+        self._hud_cam_stack.addWidget(self._globe_view)
+        # Map mode takes the whole hub: chat, files and mic panels fold away,
+        # the menu rail collapses (still expandable), all restored on leaving.
+        self._globe_mode = "3d"
+        self._map_layout_on = False
+        self._globe_view.mode_changed.connect(self._on_globe_mode)
+        self._globe_view.fullscreen_requested.connect(self._toggle_fullscreen)
+        # 7 = SKETCHLAB: a shared page -- draw, paste, import the screen, solve
+        from hub_sketch import SketchView
+        self._sketch_view = SketchView()
+        self._hud_cam_stack.addWidget(self._sketch_view)
+        # 8 = PLANNER, 9 = SKILLS (both build their contents on first show)
+        from hub_planner import PlannerView
+        from hub_skills import SkillsView
+        self._planner_view = PlannerView(
+            run_text=lambda t: self.on_text_command and threading.Thread(
+                target=self.on_text_command, args=(t,), daemon=True).start())
+        self._hud_cam_stack.addWidget(self._planner_view)
+        self._skills_view = SkillsView(
+            on_put=self._put_command, on_run=self._palette_ask,
+            plugins=lambda: (self.get_plugins() if callable(self.get_plugins) else []))
+        self._hud_cam_stack.addWidget(self._skills_view)
+        self._tasks_running = 0
+        self._view_index = 0
+        self._center_stack_wrap = self._build_view_strip(self._hud_cam_stack)
 
         self._center_split = QSplitter(Qt.Orientation.Vertical)
         self._center_split.setStyleSheet(f"""
@@ -2763,7 +3473,7 @@ class MainWindow(QMainWindow):
                 background: {C.PRI_DIM};
             }}
         """)
-        self._center_split.addWidget(self._hud_cam_stack)
+        self._center_split.addWidget(self._center_stack_wrap)
         self._center_split.addWidget(self._content_panel)
         self._center_split.setStretchFactor(0, 3)
         self._center_split.setStretchFactor(1, 1)
@@ -2778,6 +3488,7 @@ class MainWindow(QMainWindow):
 
         # Quick-access drawer (floating overlay, built after central widget layout is done)
         self._quick_drawer = self._build_quick_drawer()
+        self._build_panel_tab()
         self._update_autostart_btn(self._check_autostart())
         from memory.config_manager import get_brief_enabled as _gbe
         self._update_brief_btn(_gbe())
@@ -2799,6 +3510,7 @@ class MainWindow(QMainWindow):
         self._agent_done_sig.connect(self._on_agent_done)
         self._orb_sig.connect(self._apply_orb)
         self._gesture_sig.connect(self._on_gesture)
+        self._marks_sig.connect(self._on_marks)
         self._drag_sig.connect(self._on_gesture_drag)
         self._dial_sig.connect(self._on_gesture_dial)
         self._dial_fb_sig.connect(self._on_dial_feedback)
@@ -2823,9 +3535,7 @@ class MainWindow(QMainWindow):
         self._spotlight = _Spotlight(self.centralWidget())
         self._sync_section_rail()
 
-        # Clipboard panel (child of central widget, bottom-center)
-        self._clipboard_panel = ClipboardPanel(self.centralWidget())
-        self._clipboard_panel.action_requested.connect(self._on_clipboard_action)
+        # Copying text raises the orb's Ask panel (a quiet peek), not a hub strip.
         QApplication.clipboard().dataChanged.connect(self._on_clipboard_changed)
 
         self._overlay: SetupOverlay | None = None
@@ -2839,6 +3549,16 @@ class MainWindow(QMainWindow):
         sc_full.activated.connect(self._toggle_fullscreen)
         sc_intr = QShortcut(QKeySequence("Escape"), self)
         sc_intr.activated.connect(self._do_interrupt)
+        self._palette = CommandPalette(self._palette_entries(), self.centralWidget())
+        self._palette.chosen.connect(self._palette_run)
+        self._palette.ask.connect(self._palette_ask)
+        QShortcut(QKeySequence("Ctrl+K"), self).activated.connect(self._open_palette)
+        QShortcut(QKeySequence("Ctrl+\\"), self).activated.connect(self._rail.toggle)
+        QShortcut(QKeySequence("Ctrl+]"), self).activated.connect(lambda: self.toggle_side_panels())
+        _order = [k for _g, items in __import__("hub_nav").GROUPS for k, _gl, _l in items]
+        for _i, _key in enumerate(_order[:9]):
+            QShortcut(QKeySequence(f"Ctrl+{_i + 1}"), self).activated.connect(
+                lambda k=_key: self._open_section(k))
 
         # ── The floating layer ────────────────────────────────────────────
         # MARK LII lives as an orb, not as a window. The hub (this window) is
@@ -2852,6 +3572,19 @@ class MainWindow(QMainWindow):
         self._awake_until = 0.0
         self.orb = FloatingOrb(self._assistant_name)
         self.glow = ScreenGlow()
+        # The marker JARVIS draws answers with. Registered with the screen
+        # agent so a tool running on a worker thread can hand marks over;
+        # the signal hop is what keeps the drawing on the GUI thread.
+        try:
+            from core.screen_marker import ScreenMarker
+            from actions.screen_agent import set_marker
+            self.marker = ScreenMarker()
+            set_marker(lambda marks: self._marks_sig.emit(list(marks)))
+            from actions.screen_agent import set_viewer
+            set_viewer(self._screen_view.viewer())
+        except Exception as _exc:
+            self.marker = None
+            print(f"[Marker] unavailable: {_exc}")
         self.orb.hub_toggled.connect(lambda: self._apply_hub("toggle", ""))
         self.orb.wake_requested.connect(self._do_wake)
         self.orb.mute_toggled.connect(self._toggle_mute)
@@ -2886,6 +3619,21 @@ class MainWindow(QMainWindow):
             lambda: _write_config_key("orb_scale", round(self.orb.scale(), 3))
         )
 
+        # Power: one eco/paused decision for the orb, the hub and the globe.
+        from hub_power import PowerWatch
+        self._meeting = False
+        self._meeting_prev_muted = False
+        self._power = PowerWatch(_read_full_config().get("graphics_mode", "auto"), self)
+        self._power.changed.connect(self._apply_power)
+        self.orb.graphics_mode = self._power.mode
+        self.orb.meeting_toggled.connect(lambda: self.set_meeting_mode(not self._meeting))
+        self.orb.graphics_cycle.connect(self._cycle_graphics)
+        self.orb.gestures_toggled.connect(self._toggle_gestures)
+        QShortcut(QKeySequence("Ctrl+Shift+M"), self).activated.connect(
+            lambda: self.set_meeting_mode(not self._meeting))
+        for _ms in (2500, 9000):                 # the web pages load after the widgets
+            QTimer.singleShot(_ms, lambda: self._power.emit_now(force=True))
+
         self._awake_tmr = QTimer(self)
         self._awake_tmr.timeout.connect(self._check_awake)
         self._awake_tmr.start(500)
@@ -2893,6 +3641,48 @@ class MainWindow(QMainWindow):
         self._gesture_engine = None
         self._dial: _SettingsDial | None = None   # built on the first dial step
         QTimer.singleShot(1200, self._start_gestures)
+
+        # Highlight anything, press the ask hotkey (Option+Space by default).
+        self._ask_bubble = None
+        self._ask_sig.connect(self._show_ask)
+
+        # Global hotkeys + the CONTROLS switches (Settings -> Controls & Hotkeys).
+        from core import shortcuts as _sc
+        from core.hotkey import HotkeyHub
+        self._glow_enabled = _sc.switch(_cfg, "glow_enabled")
+        self._mute_mode = _sc.mute_mode(_cfg)
+        self._key_muted = False                  # the mute key owns the current mute (hold modes)
+        self._hotkey_sig.connect(self._on_hotkey)
+        self._hotkeys = HotkeyHub(lambda n: self._hotkey_sig.emit(n, True),
+                                  lambda n: self._hotkey_sig.emit(n, False))
+        self._rebind_hotkeys(_cfg)
+        self._hotkeys.start()
+        if not _sc.switch(_cfg, "orb_enabled"):
+            self.orb.set_hidden(True)
+        if _sc.switch(_cfg, "start_muted") or self._mute_mode == "hold_talk":
+            QTimer.singleShot(900, lambda: self._set_muted(True))
+
+        # Location: ask macOS once (permission), then keep a fresh fix for the
+        # map, "near me" and routes. The last fix is remembered across launches.
+        def _start_geo():
+            try:
+                from core import geo
+                geo.locator().start()
+            except Exception as exc:
+                print(f"[Geo] not started: {exc}")
+        QTimer.singleShot(3000, _start_geo)
+
+        # Heads-up cards beside the orb, and the countdown ring on it.
+        from hub_headsup import HeadsUp
+        self._headsup = HeadsUp(anchor=lambda: self.orb.frameGeometry() if self.orb.isVisible() else None,
+                                parent=self)
+        self._headsup.quiet = lambda: self._meeting
+        self._notify_sig.connect(lambda d: self._headsup.show(**d))
+        self._sched_sig.connect(self._on_sched)
+        self._countdown_key = None
+        self._countdown_tmr = QTimer(self)
+        self._countdown_tmr.timeout.connect(self._tick_countdown)
+        self._countdown_tmr.start(1000)
 
     # ------------------------------------------------------------------
     # Floating layer: hub visibility, gestures, wake
@@ -2917,16 +3707,24 @@ class MainWindow(QMainWindow):
     # rail and the orb all go through this one table, so there is a single
     # definition of what a section is.
     SECTIONS = (
-        ("overview", "OVERVIEW", "The whole hub"),
-        ("monitor",  "MONITOR",  "CPU, memory, network, links"),
-        ("logs",     "LOGS",     "Activity log"),
-        ("files",    "FILES",    "Drop and process a file"),
-        ("content",  "CONTENT",  "Briefings and results"),
-        ("memory",   "MEMORY",   "What the assistant remembers"),
-        ("plugins",  "PLUGINS",  "Installed plugins"),
-        ("audio",    "AUDIO",    "Input and output devices"),
-        ("settings", "SETTINGS", "Name, voice, colour"),
-        ("remote",   "REMOTE",   "Phone pairing"),
+        ("overview",  "OVERVIEW",  "The whole hub"),
+        ("tasks",     "TASKS",     "Tool calls as they run"),
+        ("screen",    "SCREEN",    "The desktop as the agent sees it, marks and all"),
+        ("camera",    "HOLO DESK", "You as a hologram: hands, faces, and displays you summon with gestures"),
+        ("globe",     "GLOBE",     "Live Earth: aircraft, earthquakes, the ISS"),
+        ("skills",    "SKILLS",    "Everything JARVIS can do, with phrases to try"),
+        ("planner",   "PLANNER",   "Timers, alarms, focus, stopwatch and routines"),
+        ("telemetry", "SYSTEMS",   "CPU, memory, network, the live system matrix"),
+        ("logs",      "LOGS",      "Activity log"),
+        ("files",     "FILES",     "Drop and process a file"),
+        ("sketch",    "SKETCHLAB", "Draw, paste, import the screen and solve problems together"),
+        ("content",   "CONTENT",   "Briefings and results"),
+        ("memory",    "MEMORY",    "What the assistant remembers"),
+        ("plugins",   "PLUGINS",   "Installed plugins"),
+        ("audio",     "AUDIO",     "Input and output devices"),
+        ("settings",  "SETTINGS",  "Name, voice, colour"),
+        ("remote",    "REMOTE",    "Phone pairing"),
+        ("controls",  "CONTROLS",  "Auto-start, morning brief, shortcut, fullscreen"),
     )
 
     @classmethod
@@ -2941,6 +3739,7 @@ class MainWindow(QMainWindow):
         this runs.
         """
         name = (name or "overview").strip().lower()
+        name = self.SECTION_ALIASES.get(name, name)
         labels = {k: l for k, l, _d in self.SECTIONS}
         if name not in labels:
             # Never adopt a name that is not a section — the rail and
@@ -2958,8 +3757,18 @@ class MainWindow(QMainWindow):
         # first — otherwise it sits over the panel we are about to point at.
         self._close_section_overlays()
 
+        if name in ("screen", "camera", "tasks", "telemetry", "globe", "sketch", "planner", "skills"):
+            self.show_view(name)
+            self._spotlight.point_at(self._center_stack_wrap, label)
+            return
+        if name == "controls":
+            self._drawer_btn.setChecked(not self._quick_drawer.isVisible())
+            self._toggle_drawer(self._drawer_btn.isChecked())
+            return
+        if name == "overview":
+            self.show_view("reactor")
+
         panels = {
-            "monitor": self._left_panel,
             "logs":    self._log,
             "files":   self._drop_zone,
             "content": self._content_panel,
@@ -3013,17 +3822,20 @@ class MainWindow(QMainWindow):
                     child.hide()
 
     def _build_section_rail(self) -> QWidget:
-        """The row of subsection tabs in the header."""
+        """Neon pill tab rail. Active tab gets a filled accent background;
+        inactive tabs are ghost outlines that light up on hover."""
         w = QWidget()
         w.setStyleSheet("background: transparent;")
         lay = QHBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(3)
+        lay.setSpacing(2)
         self._section_btns = {}
         for key, label, desc in self.SECTIONS:
+            if key in ("screen", "camera", "tasks"):
+                continue                      # on the VIEW strip, not the rail
             b = QPushButton(label)
-            b.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-            b.setFixedHeight(20)
+            b.setFont(_F(7, QFont.Weight.Bold))
+            b.setFixedHeight(22)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setToolTip(desc)
             b.clicked.connect(lambda _=False, k=key: self._open_section(k))
@@ -3032,19 +3844,435 @@ class MainWindow(QMainWindow):
         return w
 
     def _sync_section_rail(self) -> None:
-        """Restyle the rail so the live section reads as selected."""
+        """Restyle rail so the active section glows; others are ghost pills."""
+        if getattr(self, "_rail", None) is not None:
+            self._rail.set_active(self._active_section)
+            return
         for key, btn in getattr(self, "_section_btns", {}).items():
             on = key == self._active_section
-            btn.setStyleSheet(f"""
-                QPushButton {{
-                    color: {C.PRI if on else C.TEXT_DIM};
-                    background: {C.PRI_GHO if on else 'transparent'};
-                    border: 1px solid {C.PRI_DIM if on else C.BORDER};
-                    border-radius: 3px; padding: 0 6px;
-                }}
-                QPushButton:hover {{ color: {C.PRI}; border-color: {C.PRI_DIM}; }}
-            """)
+            if on:
+                btn.setStyleSheet(f"""
+                    QPushButton {{
+                        color: {C.BG};
+                        background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                            stop:0 {C.PRI_DIM}, stop:1 {C.PRI});
+                        border: 1px solid {C.PRI};
+                        border-radius: 4px; padding: 0 7px;
+                    }}
+                """)
+            else:
+                btn.setStyleSheet(f"""
+                    QPushButton {{
+                        color: {C.TEXT_DIM};
+                        background: transparent;
+                        border: 1px solid {C.BORDER};
+                        border-radius: 4px; padding: 0 7px;
+                    }}
+                    QPushButton:hover {{
+                        color: {C.PRI}; border-color: {C.PRI_DIM};
+                        background: {C.PRI_GHO};
+                    }}
+                """)
 
+
+    _ACTIONS = (
+        ("mute",       "🎙", "Mute / unmute microphone", "F4"),
+        ("interrupt",  "✋", "Interrupt",                 "esc"),
+        ("fullscreen", "⛶", "Toggle fullscreen",         "F11"),
+        ("autostart",  "⏻", "Toggle auto-start at login", "action"),
+        ("brief",      "☀", "Toggle morning brief",      "action"),
+        ("shortcut",   "⊞", "Create desktop shortcut",   "action"),
+        ("rail",       "⇤", "Collapse / expand the rail", "⌘\\"),
+        ("hide",       "▾", "Close the hub (keep the orb)", "action"),
+        ("meeting",    "🎧", "Meeting mode on / off",     "⌘⇧M"),
+        ("graphics",   "🔋", "Graphics: auto / eco / full", "action"),
+        ("gestures",   "✋", "Pause / resume gestures",   "action"),
+        ("logs",       "🗒", "Open the log file",         "action"),
+        ("ask",        "✦", "Ask about highlighted text", "⌥space"),
+        ("focus",      "◎", "Focus session on / off",    "⌃⌥F"),
+        ("agenda",     "⏱", "Timers & alarms",           "⌃⌥T"),
+        ("stop_tasks", "■", "Stop running tasks",        "⌃⌥⌫"),
+    )
+
+    def _palette_entries(self) -> list[tuple]:
+        glyphs = {k: g for _grp, items in __import__("hub_nav").GROUPS for k, g, _l in items}
+        out = [(key, glyphs.get(key, "◦"), label.title(), desc) for key, label, desc in self.SECTIONS]
+        out += [(f"act:{k}", g, t, h) for k, g, t, h in self._ACTIONS]
+        # Every example phrase from the Skills tab: type "timer" in ⌘K, run it.
+        from hub_skills import CATALOGUE
+        out += [(f"say:{ex}", glyph, ex, name) for _t, name, glyph, _c, _b, exs in CATALOGUE for ex in exs]
+        return out
+
+    def _open_palette(self) -> None:
+        if not self.isVisible():
+            self._apply_hub("show")
+        self._palette.open()
+
+    def _palette_run(self, key: str) -> None:
+        if key.startswith("say:"):
+            self._palette_ask(key[4:])
+            return
+        if not key.startswith("act:"):
+            self._open_section(key)
+            return
+        {
+            "mute": self._toggle_mute, "interrupt": self._do_interrupt,
+            "fullscreen": self._toggle_fullscreen, "autostart": self._toggle_autostart,
+            "brief": self._toggle_brief, "shortcut": self._create_desktop_shortcut,
+            "rail": self._rail.toggle, "hide": lambda: self._apply_hub("hide"),
+            "meeting": lambda: self.set_meeting_mode(not self._meeting),
+            "graphics": self._cycle_graphics, "gestures": self._toggle_gestures,
+            "logs": lambda: subprocess.Popen(["open", str(Path.home() / "Library" / "Logs" / "Jarvis.log")]),
+            "ask": self.ask_about_selection,
+            "focus": self._toggle_focus, "agenda": self._show_agenda,
+            "stop_tasks": self._stop_tasks,
+        }.get(key[4:], lambda: None)()
+
+    def _stop_tasks(self, key: str = "*") -> None:
+        """STOP from the TASKS view, the palette or the hotkey. GUI thread."""
+        cb = self.on_stop_task
+        n = cb(None if key in ("*", "", None) else key) if cb else 0
+        if n:
+            self._log.append_log(f"SYS: Stopped {n} task{'s' * (n != 1)}.")
+            self.orb.flash_gesture("task stopped" if n == 1 else f"{n} tasks stopped")
+        elif key in ("*", "", None):
+            self.orb.flash_gesture("nothing running")
+
+    def _put_command(self, text: str) -> None:
+        """Drop a phrase in the command bar, ready to edit or send."""
+        self._input.setText(text)
+        self._input.setFocus()
+        self._input.selectAll()
+
+    def _palette_ask(self, text: str) -> None:
+        self._input.setText(text)
+        self._send()
+
+    # ── timers, alarms, focus: the countdown ring and the heads-up cards ────
+    def _tick_countdown(self) -> None:
+        """Once a second: what the orb's ring and footer should say."""
+        from core import scheduler as sch
+        s = sch.get()
+        it = s.countdown()
+        if it is None:
+            if self._countdown_key is not None:
+                self._countdown_key = None
+                self.orb._js("window.orb && window.orb.setTimer(null)")
+                self.orb.set_timer_text("")
+            return
+        now = s.clock()
+        rem = it.remaining(now)
+        name = ("FOCUS" if it.data.get("phase") == "work" else "BREAK") if it.kind == "focus" else it.label.upper()
+        paused = it.paused_left is not None
+        self.orb.set_timer_text(f"{name[:18]} · {'❚❚ ' if paused else ''}{sch.clock_text(rem)}")
+        key = (it.id, round(it.due), paused, round(it.duration))
+        if key != self._countdown_key:
+            self._countdown_key = key
+            if paused:
+                arg = {"paused": 1 - rem / max(it.duration, 1)}
+            else:
+                arg = {"start": (it.due - it.duration) * 1000, "end": it.due * 1000}
+            self.orb._js(f"window.orb && window.orb.setTimer({json.dumps(arg)})")
+
+    def _toggle_focus(self) -> None:
+        from core import scheduler as sch
+        s = sch.get()
+        if s.cancel(kind="focus"):
+            self._headsup.show("Focus session ended", "", "focus", timeout=4, key="focus")
+        else:
+            it = s.start_focus()
+            self._headsup.show("Focus session", f"{it.data['work']} minutes on, {it.data['break']} off, "
+                               f"{it.data['cycles']} rounds. I'll keep quiet until the break.", "focus",
+                               timeout=6, sound="Tink", key="focus")
+        self._countdown_key = None
+        self._tick_countdown()
+
+    def _show_agenda(self) -> None:
+        """One card: what is counting down or coming up."""
+        from core import scheduler as sch
+        s = sch.get()
+        now = s.clock()
+        lines = []
+        for it in s.items()[:6]:
+            if it.kind in ("timer", "focus"):
+                name = "Focus" if it.kind == "focus" else it.label
+                lines.append(f"{name} — {sch.clock_text(it.remaining(now))}{' (paused)' if it.paused_left is not None else ''}")
+            else:
+                rep = f" · {it.repeat}" if it.repeat else ""
+                lines.append(f"{it.label} — {time.strftime('%a %H:%M', time.localtime(it.due))}{rep}")
+        if s.stopwatch["start"] or s.stopwatch["elapsed"]:
+            lines.append(f"Stopwatch — {sch.clock_text(s.stopwatch_elapsed())}")
+        self._headsup.show("Timers & alarms", "\n".join(lines) or "Nothing scheduled. Try “set a timer for 10 minutes”.",
+                           "timer", timeout=8, key="agenda")
+
+    def _on_sched(self, item: dict, ev: dict) -> None:
+        """A scheduled thing fired: card, chime, and the orb's shockwave. GUI thread."""
+        from core import scheduler as sch
+        s = sch.get()
+        kind, label, et = item.get("kind"), item.get("label") or "Timer", ev.get("type")
+        key = f"sched:{item.get('id')}"
+        self.orb._js("window.orb && window.orb.timerDone()")
+        self._countdown_key = None
+        self._tick_countdown()
+        late = ev.get("late")
+        when = time.strftime("%H:%M", time.localtime(item.get("due") or time.time()))
+
+        def focus_frac():
+            f = s.countdown()
+            return 1 - f.remaining(s.clock()) / max(f.duration, 1) if f and f.kind == "focus" else 1.0
+
+        if kind == "timer":
+            body = (f"Finished at {when} while I was offline." if late
+                    else f"Time's up — {sch.fmt_duration(item.get('duration') or 0)}.")
+            self._headsup.show(label, body, "timer", sticky=True, sound="Glass", repeat_sound=3, key=key,
+                               buttons=[("Snooze 5m", lambda: s.snooze(label, 5)),
+                                        ("+1 min", lambda: s.add_timer(60, label)), ("Stop", None)])
+        elif kind == "alarm":
+            body = f"It's {when}." + (" (missed while I was offline)" if late else "")
+            self._headsup.show(label, body, "alarm", sticky=True, sound="Hero", repeat_sound=4, key=key,
+                               buttons=[("Snooze 9m", lambda: s.snooze(label, 9)), ("Stop", None)])
+        elif et == "focus_phase":
+            ph, cyc, cycles, mins = ev.get("phase"), ev.get("cycle"), ev.get("cycles"), ev.get("minutes")
+            if ph == "work":
+                self._headsup.show("Back to it", f"Round {cyc} of {cycles} — {mins} minutes. I'll keep things quiet.",
+                                   "focus", timeout=10, sound="Tink", key="focus", progress=focus_frac,
+                                   buttons=[("End session", lambda: s.cancel(kind="focus"))])
+            else:
+                rest = "Long break" if ph == "long_break" else "Break time"
+                self._headsup.show(rest, f"Round {cyc} of {cycles} done. {mins} minutes off — stand up, "
+                                   "drink some water, rest your eyes.", "break", timeout=14, sound="Purr", key="focus",
+                                   progress=focus_frac,
+                                   buttons=[("Skip break", s.skip_phase), ("End session", lambda: s.cancel(kind="focus"))])
+        elif et == "focus_complete":
+            self._headsup.show("Focus session complete", f"{ev.get('cycles')} rounds done. Good work.", "done",
+                               timeout=12, sound="Glass", key="focus")
+
+    # ── global hotkeys and control switches ─────────────────────────────────
+    def _rebind_hotkeys(self, cfg: dict | None = None) -> None:
+        from core import shortcuts as sc
+        cfg = _read_full_config() if cfg is None else cfg
+        self._hotkeys.rebind(sc.bindings(cfg) if sc.switch(cfg, "hotkeys_enabled") else {})
+
+    def _set_muted(self, on: bool) -> None:
+        if bool(on) != self._muted:
+            self._toggle_mute()
+
+    def _on_hotkey(self, name: str, down: bool) -> None:
+        """A global hotkey went down (or, for hold modes, came back up). GUI thread."""
+        if name == "mute":
+            mode = self._mute_mode
+            if mode == "toggle":
+                if down:
+                    self._key_muted = False
+                    self._toggle_mute()
+            elif mode == "hold_mute":
+                if down and not self._muted:
+                    self._key_muted = True
+                    self._set_muted(True)
+                elif not down and self._key_muted:
+                    self._key_muted = False
+                    self._set_muted(False)
+            else:                                            # push to talk
+                if down and self._muted:
+                    self._key_muted = True
+                    self._set_muted(False)
+                    self._set_awake(True)
+                elif not down and self._key_muted:
+                    self._key_muted = False
+                    self._set_muted(True)
+            return
+        if not down:
+            return
+        if name == "ask":
+            self.ask_about_selection()
+        elif name == "interrupt":
+            self._do_interrupt()
+        elif name == "look":
+            if self.on_text_command:
+                threading.Thread(target=self.on_text_command,
+                                 args=("Look at my screen and briefly tell me what you see.",), daemon=True).start()
+        elif name == "palette":
+            self._open_palette()
+        elif name == "hub":
+            self._apply_hub("toggle")
+        elif name in ("sketch", "globe"):
+            self._apply_hub("show", name)
+        elif name == "orb":
+            self._apply_control("orb_enabled", self.orb.isHidden())
+        elif name == "glow":
+            self._apply_control("glow_enabled", not self._glow_enabled)
+        elif name == "graphics":
+            self._cycle_graphics()
+        elif name == "camera":
+            eng = self._gesture_engine
+            self._apply_control("gestures_enabled", eng is None or eng.paused)
+        elif name == "meeting":
+            self.set_meeting_mode(not self._meeting)
+        elif name == "focus":
+            self._toggle_focus()
+        elif name == "agenda":
+            self._show_agenda()
+        elif name == "stop_tasks":
+            self._stop_tasks()
+
+    def _apply_control(self, key: str, value) -> None:
+        """One switch or hotkey change from the CONTROLS page (or a hotkey): save, then apply live."""
+        from core import shortcuts as sc
+        _write_config_key(key, value)
+        flash = getattr(self.orb, "flash_gesture", lambda _t: None)
+        if key in ("hotkeys", "hotkeys_enabled"):
+            self._rebind_hotkeys()
+        elif key == "orb_enabled":
+            self.orb.set_hidden(not value)
+            if value:
+                flash("orb on")
+        elif key == "glow_enabled":
+            self._glow_enabled = bool(value)
+            self._sync_glow()
+            flash("glow on" if value else "glow off")
+        elif key == "gestures_enabled":
+            if value and self._gesture_engine is None:
+                self._start_gestures(force=True)
+            else:
+                self._toggle_gestures(not value)
+            flash("camera on" if value else "camera off")
+            self._log.append_log("SYS: Camera + gestures on." if value else "SYS: Camera + gestures off -- camera released.")
+        elif key == "mute_mode":
+            self._mute_mode = str(value)
+            self._key_muted = False
+            self._set_muted(self._mute_mode == "hold_talk")
+        elif key == "graphics_mode":
+            self._power.set_mode(value)
+            self.orb.graphics_mode = value
+        elif key in sc.AUDIO_KEYS:
+            if self.on_audio_device_change:              # reopen the mic with the new setting
+                threading.Thread(target=self.on_audio_device_change, daemon=True).start()
+        # start_muted only matters at launch: saving it is enough
+
+    # ── ask about the highlighted text ──────────────────────────────────────
+    def ask_about_selection(self) -> None:
+        """Read what is highlighted in the front app (off the GUI thread: the copy
+        fallback waits on the pasteboard), then raise the Ask bubble."""
+        def work():
+            from core.selection import front_app, read_selection
+            pid, _name = front_app()
+            text, app = read_selection()
+            self._ask_sig.emit(text, app, pid)
+        threading.Thread(target=work, daemon=True, name="ask-select").start()
+
+    def _ask_panel(self):
+        """The orb's Ask panel, built on first use."""
+        if self._ask_bubble is None:
+            from hub_ask import OrbAskPanel
+            self._ask_bubble = OrbAskPanel(
+                on_speak=self._ask_speak,
+                anchor=lambda: self.orb.frameGeometry() if self.orb.isVisible() else None,
+                on_thinking=self._ask_thinking)
+        return self._ask_bubble
+
+    def _ask_thinking(self, busy: bool) -> None:
+        """The orb thinks along with the panel."""
+        state = "thinking" if busy else (self.orb.state or "listening").lower()
+        self.orb._js(f"window.orb && window.orb.setState({json.dumps(state)})")
+        if not busy:
+            self.orb._js("window.orb && window.orb.pulse()")
+
+    def _show_ask(self, text: str, app: str, pid: int) -> None:
+        if app.upper().startswith(("JARVIS", "PYTHON")):
+            app, pid = "", 0                          # our own window: nothing to paste back into
+        source = "highlight"
+        if not text.strip():                          # nothing highlighted: offer the clipboard instead
+            text = (QApplication.clipboard().text() or "").strip()[:20000]
+            source, pid = "clipboard", 0
+        self._ask_panel().open_for(text, app if source == "highlight" else "", pid, source=source)
+
+    def _ask_speak(self, text: str) -> None:
+        if self.on_text_command and text:
+            msg = f"Read this aloud exactly as written, adding nothing: {text[:3000]}"
+            threading.Thread(target=self.on_text_command, args=(msg,), daemon=True).start()
+
+    # ── power, meeting mode, gestures ───────────────────────────────────────
+    def _apply_power(self, s: dict) -> None:
+        arg = json.dumps({"eco": s["eco"], "paused": s["paused"]})
+        self.orb._js(f"window.orb && window.orb.setPower({arg})")
+        self.hud._js(f"window.hub.setPower({arg})")
+        gv = getattr(self, "_globe_view", None)
+        if gv is not None:
+            gv._js(f"globe.setPower({arg})")
+        # Locked/asleep -> awake after a real break: a quiet welcome-back card.
+        was = getattr(self, "_paused_since", None)
+        if s["paused"] and was is None:
+            self._paused_since = time.time()
+        elif not s["paused"] and was is not None:
+            self._paused_since = None
+            if time.time() - was >= self.WELCOME_AFTER:
+                QTimer.singleShot(1500, self._welcome_back)
+
+    WELCOME_AFTER = 15 * 60          # seconds locked before unlocking earns a welcome-back
+
+    def _welcome_back(self) -> None:
+        from core import scheduler as sch
+        from core import shortcuts as sc
+        cfg = _read_full_config()
+        if not sc.switch(cfg, "welcome_back") or self._meeting:
+            return
+        h = time.localtime().tm_hour
+        part = "morning" if 5 <= h < 12 else "afternoon" if h < 17 else "evening" if h < 22 else "night"
+        name = (cfg.get("user_name") or "").strip()
+        s = sch.get()
+        now = s.clock()
+        nxt = []
+        for it in s.items()[:3]:
+            if it.kind in ("timer", "focus"):
+                nxt.append(f"{'Focus' if it.kind == 'focus' else it.label} — {sch.clock_text(it.remaining(now))} left")
+            else:
+                nxt.append(f"{it.label} — {time.strftime('%a %H:%M', time.localtime(it.due))}")
+        body = (f"It's {time.strftime('%H:%M')}. " + ("Coming up: " + " · ".join(nxt) if nxt else "Nothing scheduled."))
+        title = f"Good {part}" + (f", {name}" if name else "") if part != "night" else f"Welcome back{', ' + name if name else ''}"
+        self._headsup.show(title, body, "info", timeout=8, key="welcome")
+        self.orb._js("window.orb && window.orb.pulse()")
+
+    def _cycle_graphics(self) -> None:
+        from hub_power import MODES
+        mode = MODES[(MODES.index(self._power.mode) + 1) % len(MODES)]
+        self._power.set_mode(mode)
+        self.orb.graphics_mode = mode
+        _write_config_key("graphics_mode", mode)
+        self._log.append_log(f"SYS: {self._power.summary()}.")
+        self.orb.flash_gesture(f"graphics {mode}")
+
+    def _toggle_gestures(self, force: bool | None = None) -> None:
+        eng = self._gesture_engine
+        if eng is None:
+            return
+        pause = (not eng.paused) if force is None else force
+        # pause() blocks until the camera is released; never on the GUI thread
+        threading.Thread(target=eng.pause if pause else eng.resume, daemon=True).start()
+        self.orb.gestures_paused = pause
+        if force is None:
+            self._log.append_log("SYS: Gestures paused -- camera off." if pause else "SYS: Gestures resumed.")
+
+    def set_meeting_mode(self, on: bool) -> None:
+        """Mic muted, camera off, graphics calm -- one switch, undone exactly."""
+        on = bool(on)
+        if on == self._meeting:
+            return
+        self._meeting = on
+        self.orb.meeting = on
+        if on:
+            self._meeting_prev_muted = self._muted
+            if not self._muted:
+                self._toggle_mute()
+            self._toggle_gestures(True)
+            self._log.append_log("SYS: Meeting mode on -- mic muted, camera off, graphics calm. "
+                                 "Click the orb or press Cmd+Shift+M to end it.")
+        else:
+            if self._muted and not self._meeting_prev_muted:
+                self._toggle_mute()
+            self._toggle_gestures(False)
+            self._log.append_log("SYS: Meeting mode off.")
+        self._power.set_meeting(on)
+        self.orb.flash_gesture("meeting mode" if on else "meeting over")
 
     def _set_awake(self, awake: bool) -> None:
         """Arm or disarm the engagement aurora."""
@@ -3066,7 +4294,7 @@ class MainWindow(QMainWindow):
         if glow is None:
             return
         glow.set_active(
-            self._awake and not self._muted,
+            self._awake and not self._muted and getattr(self, "_glow_enabled", True),
             speaking=(self.hud.state == "SPEAKING"),
         )
 
@@ -3161,6 +4389,8 @@ class MainWindow(QMainWindow):
             self.raise_()
             self.activateWindow()
             self._open_section(section or self._active_section)
+            self._tick_clock()           # these skip while hidden: catch up at once
+            self._update_metrics()
         else:
             self.hide()
         self.orb.hub_open = want
@@ -3212,6 +4442,8 @@ class MainWindow(QMainWindow):
         )
 
     def _do_wake(self) -> None:
+        if getattr(self, "_meeting", False):
+            self.set_meeting_mode(False)
         if self._muted:
             self._toggle_mute()
         self._apply_state("LISTENING")
@@ -3253,9 +4485,14 @@ class MainWindow(QMainWindow):
                 except Exception:
                     pass
 
-    def _start_gestures(self) -> None:
+    def _start_gestures(self, force: bool = False) -> None:
         """Arm bare-hand control. Failure here is never fatal — the orb, the
         hub and every integration work exactly the same without a camera."""
+        if not force:
+            from core import shortcuts as _sc
+            if not _sc.switch(_read_full_config(), "gestures_enabled"):
+                self._log.append_log("SYS: Camera + gestures are off (Settings → Controls).")
+                return
         try:
             from core.gestures import GestureEngine, set_engine
         except Exception as exc:
@@ -3288,6 +4525,7 @@ class MainWindow(QMainWindow):
         )
         if eng.start():
             self._gesture_engine = eng
+            self._camera_view.set_engine(eng)
             set_engine(eng)
             self._log.append_log(
                 "SYS: Bare-hand control armed — clap: wake / hub, palm swipe: "
@@ -3306,8 +4544,78 @@ class MainWindow(QMainWindow):
             "SLEEPING", "MUTED", "INITIALISING",
         )
 
+    def _on_marks(self, marks: list) -> None:
+        """Draw (or clear) the screen annotations. GUI thread."""
+        if getattr(self, "marker", None) is None:
+            return
+        from core.screen_marker import marks_from
+        parsed = marks_from(marks) if marks else []
+        self._screen_view.set_marks(parsed)
+        if not marks:
+            self.marker.clear()
+        else:
+            self.marker.show_marks(parsed)
+
+    def _holo_active(self) -> bool:
+        v = getattr(self, "_camera_view", None)
+        return bool(v is not None and self.isVisible() and self.current_view() == "camera" and getattr(v, "active", False))
+
+    def _holo_providers(self) -> dict:
+        """Live data for the Holo Desk's displays (cheap, called at paint time)."""
+        def system():
+            s = _metrics.snapshot()
+            rows = [("CPU", s["cpu"], f"{s['cpu']:.0f}%"), ("MEMORY", s["mem"], f"{s['mem']:.0f}%")]
+            if s.get("gpu", -1) >= 0:
+                rows.append(("GPU", s["gpu"], f"{s['gpu']:.0f}%"))
+            rows.append(("NETWORK", min(100, s["net"] * 10), f"{s['net']:.1f} MB/s"))
+            return rows
+
+        def planner():
+            from core import scheduler as sch
+            sc = sch.get(); now = sc.clock()
+            out = []
+            for it in sc.items()[:5]:
+                if it.kind in ("timer", "focus"):
+                    out.append(f"{'Focus' if it.kind == 'focus' else it.label} — {sch.clock_text(it.remaining(now))}")
+                else:
+                    out.append(f"{it.label} — {time.strftime('%a %H:%M', time.localtime(it.due))}")
+            return out or ["Nothing scheduled"]
+
+        def tasks():
+            rows = list(getattr(self._tasks_view, "_rows", []))[:5]
+            return [f"{'● ' if r['t1'] is None else '✓ '}{r['name'].replace('_', ' ')}" for r in rows] or ["Idle"]
+
+        def today():
+            try:
+                from datetime import date
+                from memory import journal
+                d = journal.get_day(date.today()) or {}
+                s = d.get("summary") or "Nothing filed yet today."
+            except Exception:
+                s = "Journal unavailable."
+            words, lines, cur = s.split(), [], ""
+            for w in words:
+                if len(cur) + len(w) > 36:
+                    lines.append(cur); cur = w
+                else:
+                    cur = f"{cur} {w}".strip()
+            return (lines + [cur])[:5]
+
+        def people():
+            faces = getattr(self._camera_view, "_faces", []) if hasattr(self, "_camera_view") else []
+            here = [f"{f['name']} — here now" for f in faces if f.get("name")]
+            try:
+                from actions import face_id
+                rest = [n for n in face_id._load_faces() if n not in {f.get('name') for f in faces}]
+            except Exception:
+                rest = []
+            return (here + rest)[:5] or ["Nobody enrolled yet"]
+        return {"system": system, "planner": planner, "tasks": tasks, "today": today, "people": people}
+
     def _on_gesture(self, name: str, detail: str) -> None:
         """Map a detected gesture onto an action. GUI thread."""
+        if self._holo_active() and self._camera_view.on_gesture(name, detail):
+            return                                   # on the Holo Desk, gestures drive the desk
         if name == "summon":
             # A clap means "attend to me". If the assistant is asleep or muted
             # that means wake it; if it is already listening there is nothing
@@ -3364,10 +4672,15 @@ class MainWindow(QMainWindow):
             self._apply_hub("hide")
 
     def _on_gesture_drag(self, dx: int, dy: int) -> None:
+        if self._holo_active():
+            return                                   # the desk reads pinches itself; the orb stays put
         self.orb.nudge(dx, dy)
 
     def _on_gesture_resize(self, ratio: float) -> None:
         """Two pinched hands moving apart or together resize the orb."""
+        if self._holo_active():
+            self._camera_view.resize_focused(ratio)
+            return
         orb = getattr(self, "orb", None)
         if orb is None:
             return
@@ -3379,6 +4692,8 @@ class MainWindow(QMainWindow):
             return
         if after in (ORB_SCALE_MIN, ORB_SCALE_MAX):
             orb.flash_gesture("smallest" if after == ORB_SCALE_MIN else "largest")
+        else:
+            orb.flash_gesture(f"orb {after:.0%}")
         saver = getattr(self, "_orb_scale_save", None)
         if saver is not None:
             saver.start()
@@ -3417,6 +4732,10 @@ class MainWindow(QMainWindow):
         self.orb.set_hand_state(hands, pose)
         self.hud.hands_seen = hands
         self.hud.hand_pose = pose
+        key = (int(hands), bool(pose))
+        if key != getattr(self, "_reticle_key", None):          # only on change: no JS per camera frame
+            self._reticle_key = key
+            self.orb._js(f"window.orb && window.orb.setHands({key[0]}, {json.dumps(bool(pose))})")
 
     def _on_gesture_dial(self, kind: str, direction: int) -> None:
         """A finger-dial step. Hand it to the worker and return immediately —
@@ -3442,12 +4761,162 @@ class MainWindow(QMainWindow):
             pw, ph,
         )
 
+    # --- The VIEW strip: reactor / screen / camera / tasks -----------------
+    VIEWS = (("reactor", "◉  REACTOR", 0), ("screen", "▣  SCREEN", 2),
+             ("camera", "◎  HOLO DESK", 3), ("tasks", "≡  TASKS", 4),
+             ("telemetry", "◈  SYSTEMS", 5), ("globe", "◍  GLOBE", 6),
+             ("sketch", "✎  SKETCHLAB", 7), ("planner", "⏱  PLANNER", 8),
+             ("skills", "✦  SKILLS", 9))
+    # Old or spoken names that land on a current tab.
+    SECTION_ALIASES = {"holodesk": "camera", "holo": "camera", "desk": "camera", "holo desk": "camera",
+                       "monitor": "telemetry", "systems": "telemetry", "timers": "planner", "alarms": "planner",
+                       "routines": "planner", "schedule": "planner", "help": "skills", "abilities": "skills"}
+
+    def _build_view_strip(self, stack: QWidget) -> QWidget:
+        wrap = QWidget()
+        wrap.setStyleSheet(f"background: {C.BG};")
+        v = QVBoxLayout(wrap)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        strip = QWidget()
+        strip.setFixedHeight(30)
+        strip.setStyleSheet(f"background: {C.PANEL}; border-bottom: 1px solid {C.BORDER};")
+        h = QHBoxLayout(strip)
+        h.setContentsMargins(10, 3, 10, 3)
+        h.setSpacing(6)
+        lbl = QLabel("VIEW")
+        lbl.setFont(_F(7, QFont.Weight.Bold))
+        lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; letter-spacing: 2px;")
+        h.addWidget(lbl)
+        self._view_btns: dict[str, QPushButton] = {}
+        for key, label, _idx in self.VIEWS:
+            b = QPushButton(label)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFont(_F(8, QFont.Weight.Bold))
+            b.setCheckable(True)
+            b.clicked.connect(lambda _c, k=key: self.show_view(k))
+            h.addWidget(b)
+            self._view_btns[key] = b
+        h.addStretch()
+        strip.hide()
+        v.addWidget(strip)
+        v.addWidget(stack, stretch=1)
+        self._restyle_view_strip()
+        return wrap
+
+    def _restyle_view_strip(self) -> None:
+        for key, b in self._view_btns.items():
+            on = b.isChecked()
+            b.setStyleSheet(
+                f"QPushButton {{ background: {C.PRI_GHO if on else 'transparent'}; color: {C.PRI if on else C.TEXT_DIM};"
+                f" border: 1px solid {C.PRI if on else C.BORDER}; border-radius: 3px; padding: 2px 10px; }}"
+                f"QPushButton:hover {{ color: {C.PRI}; border-color: {C.PRI_DIM}; }}")
+        if "reactor" in self._view_btns and not any(b.isChecked() for b in self._view_btns.values()):
+            self._view_btns["reactor"].setChecked(True)
+            self._restyle_view_strip()
+
+    def _on_globe_mode(self, mode: str) -> None:
+        self._globe_mode = mode
+        self._map_layout(mode == "2d" and self.current_view() == "globe")
+
+    def _holo_fullscreen(self, on: bool) -> None:
+        """The Holo Desk takes the whole screen; leaving it puts the window back."""
+        if on and not self.isFullScreen() and self.isVisible():
+            self._holo_fs = True
+            self.showFullScreen()
+        elif not on and getattr(self, "_holo_fs", False):
+            self._holo_fs = False
+            if self.isFullScreen():
+                self.showNormal()
+
+    def _map_layout(self, on: bool) -> None:
+        """Give the map the whole hub (on), or put the panels back (off)."""
+        if on == self._map_layout_on:
+            return
+        self._map_layout_on = on
+        if on:
+            self._map_restore = {"right": self._right_panel.isVisible(), "content": self._content_panel.isVisible(),
+                                 "rail_wide": getattr(self._rail, "_wide", True)}
+            self._right_panel.hide()
+            self._content_panel.hide()
+            if self._map_restore["rail_wide"]:
+                self._rail.toggle()
+        else:
+            r = getattr(self, "_map_restore", {})
+            self._right_panel.setVisible(r.get("right", True))
+            self._content_panel.setVisible(r.get("content", False))
+            if r.get("rail_wide", True) and not getattr(self._rail, "_wide", True):
+                self._rail.toggle()
+        QTimer.singleShot(0, self._place_panel_tab)
+
+    # ── the side panels (files, chat, mic): fold them away any time ──────────
+    def _build_panel_tab(self) -> None:
+        """A slim tab on the panels' edge: click (or Ctrl+]) to hide / show them."""
+        b = QPushButton(self.centralWidget())
+        b.setFixedSize(16, 58)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setToolTip("Hide / show files, chat & mic   (Ctrl+])")
+        b.setStyleSheet(f"QPushButton {{ background: {C.PANEL}; color: {C.PRI}; border: 1px solid {C.BORDER}; border-right: 0;"
+                        f" border-top-left-radius: 7px; border-bottom-left-radius: 7px; font-size: 13px; padding: 0; }}"
+                        f"QPushButton:hover {{ background: {C.PRI_DIM}; color: #ffffff; }}")
+        b.clicked.connect(lambda: self.toggle_side_panels())
+        self._panel_tab = b
+        try:
+            from PyQt6.QtCore import QSettings
+            if QSettings("MarkLII", "hub").value("side_hidden", False, type=bool):
+                self._right_panel.hide()
+        except Exception:
+            pass
+        QTimer.singleShot(0, self._place_panel_tab)
+
+    def toggle_side_panels(self, show: bool | None = None) -> None:
+        """GUI thread: fold the right-hand panels away, or bring them back."""
+        show = (not self._right_panel.isVisible()) if show is None else bool(show)
+        self._right_panel.setVisible(show)
+        if getattr(self, "_map_layout_on", False):
+            self._map_restore["right"] = show                       # leaving the map / desk keeps this choice
+        try:
+            from PyQt6.QtCore import QSettings
+            QSettings("MarkLII", "hub").setValue("side_hidden", not show)
+        except Exception:
+            pass
+        QTimer.singleShot(0, self._place_panel_tab)
+
+    def _place_panel_tab(self) -> None:
+        b = getattr(self, "_panel_tab", None)
+        if b is None:
+            return
+        cw = self.centralWidget()
+        shown = self._right_panel.isVisible()
+        x = self._right_panel.mapTo(cw, QPoint(0, 0)).x() - b.width() if shown else cw.width() - b.width()
+        b.move(max(0, x), max(0, cw.height() // 2 - b.height() // 2))
+        b.setText("›" if shown else "‹")
+        b.raise_()
+
+    def show_view(self, name: str) -> None:
+        """Switch the centre of the hub. GUI thread only."""
+        name = (name or "reactor").strip().lower()
+        idx = {k: i for k, _l, i in self.VIEWS}.get(name)
+        if idx is None:
+            return
+        self._map_layout((name == "globe" and getattr(self, "_globe_mode", "3d") == "2d") or name == "camera")
+        self._holo_fullscreen(name == "camera")
+        self._view_index = idx
+        for k, b in self._view_btns.items():
+            b.setChecked(k == name)
+        self._restyle_view_strip()
+        if self._hud_cam_stack.currentIndex() != 1:        # a camera stream owns the stack
+            self._hud_cam_stack.setCurrentIndex(idx)
+
+    def current_view(self) -> str:
+        return {i: k for k, _l, i in self.VIEWS}.get(self._view_index, "reactor")
+
     # --- Live camera stream in HUD area ------------------------------------
     def _on_cam_stream(self, start: bool) -> None:
         if start:
             self._hud_cam_stack.setCurrentIndex(1)
         else:
-            self._hud_cam_stack.setCurrentIndex(0)
+            self._hud_cam_stack.setCurrentIndex(self._view_index)
             self._cam_live_lbl.clear()
 
     def _on_cam_frame(self, data: bytes) -> None:
@@ -3869,6 +5338,8 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if getattr(self, "_panel_tab", None) is not None:
+            QTimer.singleShot(0, self._place_panel_tab)
         cw = self.centralWidget()
         if self._overlay and self._overlay.isVisible():
             ow, oh = 460, 390
@@ -3899,15 +5370,27 @@ class MainWindow(QMainWindow):
             cw.height() - ph - 28,
             pw, ph,
         )
-        # Clipboard panel — bottom-center
-        if hasattr(self, '_clipboard_panel') and self._clipboard_panel.isVisible():
-            self._position_clipboard_panel()
         # Quick drawer — reposition if open
         if hasattr(self, '_quick_drawer') and self._quick_drawer.isVisible():
             self._position_quick_drawer()
+        if hasattr(self, '_palette') and self._palette.isVisible():
+            self._palette.setGeometry(cw.rect())
 
     def _update_metrics(self):
+        if not self.isVisible():
+            return                      # nothing on screen to update; the next tick after showing catches up
         snap = _metrics.snapshot()
+        self._rail.set_vitals(snap["cpu"], snap["mem"])
+        n = max(0, int(getattr(self, "_tasks_running", 0)))
+        self._rail.set_badge("tasks", str(n) if n else "")
+        if self.isVisible():
+            rows = [["CPU", f"{snap['cpu']:3.0f}%", snap["cpu"]], ["MEM", f"{snap['mem']:3.0f}%", snap["mem"]]]
+            if snap["gpu"] >= 0:
+                rows.append(["GPU", f"{snap['gpu']:3.0f}%", snap["gpu"]])
+            net = snap["net"]
+            rows.append(["NET", f"{net*1024:.0f}KB/s" if net < 1 else f"{net:.1f}MB/s", min(100, net*10)])
+            rows.append(["TASKS", str(n), None])
+            self.hud._js(f"window.hub.setTelemetry({json.dumps(rows)})")
 
         # CPU
         cpu = snap["cpu"]
@@ -3959,89 +5442,133 @@ class MainWindow(QMainWindow):
 
     def _build_header(self) -> QWidget:
         w = QWidget()
-        w.setFixedHeight(54)
-        w.setStyleSheet(f"background: {C.DARK}; border-bottom: 1px solid {C.BORDER_B};")
+        w.setFixedHeight(52)
+        w.setStyleSheet(
+            f"background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+            f"stop:0 {C.PANEL}, stop:1 {C.DARK});"
+            f"border-bottom: 1px solid {C.BORDER_B};"
+        )
         lay = QHBoxLayout(w)
-        lay.setContentsMargins(16, 0, 16, 0)
+        lay.setContentsMargins(14, 0, 14, 0)
 
-        def _badge(txt, color=C.TEXT_MED):
-            l = QLabel(txt)
-            l.setFont(QFont("Courier New", 8))
-            l.setStyleSheet(f"color: {color}; background: transparent;")
-            return l
+        # ── Left: wordmark + settings drawer ─────────────────────────────
+        left_col = QVBoxLayout(); left_col.setSpacing(1)
+        mark_lbl = QLabel("MARK  LII")
+        mark_lbl.setFont(_F(8, QFont.Weight.Bold))
+        mark_lbl.setStyleSheet(
+            f"color: {C.PRI}; background: transparent; letter-spacing: 2px;"
+        )
+        left_col.addWidget(mark_lbl)
 
-        lay.addWidget(_badge("MARK LII", C.PRI_DIM))
-        lay.addSpacing(8)
+        # Tiny live-status strip under the wordmark
+        self._hdr_status_lbl = QLabel("◉ ONLINE  ·  AI CORE ACTIVE")
+        self._hdr_status_lbl.setFont(_F(6))
+        self._hdr_status_lbl.setStyleSheet(
+            f"color: {C.GREEN}; background: transparent;"
+        )
+        left_col.addWidget(self._hdr_status_lbl)
+        lay.addLayout(left_col)
+        lay.addSpacing(6)
+
         self._drawer_btn = QPushButton("⚙")
-        self._drawer_btn.setFixedSize(26, 26)
-        self._drawer_btn.setFont(QFont("Courier New", 11))
+        self._drawer_btn.setFixedSize(28, 28)
+        self._drawer_btn.setFont(_F(12))
         self._drawer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._drawer_btn.setToolTip("Settings & Controls")
         self._drawer_btn.setStyleSheet(f"""
             QPushButton {{
                 background: transparent; color: {C.TEXT_DIM};
-                border: 1px solid {C.BORDER}; border-radius: 4px;
+                border: 1px solid {C.BORDER}; border-radius: 5px;
             }}
-            QPushButton:hover {{ color: {C.PRI}; border-color: {C.PRI_DIM}; }}
-            QPushButton:checked {{ color: {C.PRI}; border-color: {C.PRI}; background: {C.PRI_GHO}; }}
+            QPushButton:hover {{ color: {C.PRI}; border-color: {C.PRI_DIM};
+                                 background: {C.PRI_GHO}; }}
+            QPushButton:checked {{ color: {C.PRI}; border-color: {C.PRI};
+                                   background: {C.PRI_GHO}; }}
         """)
         self._drawer_btn.setCheckable(True)
         self._drawer_btn.clicked.connect(self._toggle_drawer)
-        lay.addWidget(self._drawer_btn)
-        lay.addSpacing(10)
-        lay.addWidget(self._build_section_rail())
+        self._drawer_btn.hide()
         lay.addStretch()
 
-        mid = QVBoxLayout(); mid.setSpacing(1)
+        # ── Centre: name + subtitle ───────────────────────────────────────
+        mid = QVBoxLayout(); mid.setSpacing(2)
         _disp = self._assistant_name.upper()
         self._title_lbl = QLabel(_disp)
         self._title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._title_lbl.setFont(QFont("Courier New", 17, QFont.Weight.Bold))
-        self._title_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        self._title_lbl.setFont(_F(15, QFont.Weight.Bold, display=True))
+        self._title_lbl.setStyleSheet(
+            f"color: {C.PRI}; background: transparent; letter-spacing: 6px;"
+        )
         mid.addWidget(self._title_lbl)
-        _sub_text = ("Just A Rather Very Intelligent System"
-                     if _disp in ("JARVIS", "J.A.R.V.I.S")
-                     else "Personal AI Assistant")
+        _sub_text = (
+            "Just A Rather Very Intelligent System"
+            if _disp in ("JARVIS", "J.A.R.V.I.S")
+            else "Personal AI Assistant"
+        )
         self._sub_lbl = QLabel(_sub_text)
         self._sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._sub_lbl.setFont(QFont("Courier New", 7))
+        self._sub_lbl.setFont(_F(7))
         self._sub_lbl.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
         mid.addWidget(self._sub_lbl)
         lay.addLayout(mid)
         lay.addStretch()
 
+        # ── Right: clock + signal bars ────────────────────────────────────
         right_col = QVBoxLayout(); right_col.setSpacing(2)
+        right_col.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
         self._clock_lbl = QLabel("00:00:00")
-        self._clock_lbl.setFont(QFont("Courier New", 14, QFont.Weight.Bold))
+        self._clock_lbl.setFont(_F(15, QFont.Weight.Bold))
         self._clock_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         self._clock_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
         right_col.addWidget(self._clock_lbl)
+
         self._date_lbl = QLabel("")
-        self._date_lbl.setFont(QFont("Courier New", 7))
+        self._date_lbl.setFont(_F(7))
         self._date_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         self._date_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
         right_col.addWidget(self._date_lbl)
+
         lay.addLayout(right_col)
+        lay.addSpacing(8)
+
+        # Signal-strength widget (painted, 4 bars)
+        self._signal_widget = _SignalBars(parent=w)
+        self._signal_widget.setFixedSize(24, 22)
+        lay.addWidget(self._signal_widget)
+
         return w
 
     def _tick_clock(self):
+        if not self.isVisible():
+            return
         self._clock_lbl.setText(time.strftime("%H:%M:%S"))
         self._date_lbl.setText(time.strftime("%a %d %b %Y"))
 
     def _build_left_panel(self) -> QWidget:
         w = QWidget()
         w.setFixedWidth(_LEFT_W)
-        w.setStyleSheet(f"background: {C.DARK}; border-right: 1px solid {C.BORDER};")
+        w.setStyleSheet(
+            f"background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+            f"stop:0 {C.BG}, stop:1 {C.DARK}); "
+            f"border-right: 1px solid {C.BORDER};"
+        )
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(8, 10, 8, 10)
-        lay.setSpacing(6)
+        lay.setContentsMargins(7, 10, 7, 10)
+        lay.setSpacing(5)
 
-        hdr = QLabel("◈ SYS MONITOR")
-        hdr.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent; "
-                          f"border-bottom: 1px solid {C.BORDER}; padding-bottom: 4px;")
-        lay.addWidget(hdr)
-        lay.addSpacing(2)
+        def _section_hdr(txt: str) -> QLabel:
+            lbl = QLabel(txt)
+            lbl.setFont(_F(7, QFont.Weight.Bold))
+            lbl.setStyleSheet(
+                f"color: {C.PRI}; background: transparent; "
+                f"border-bottom: 1px solid {C.BORDER_A}; padding-bottom: 3px;"
+            )
+            return lbl
+
+        # ── SYS MONITOR ───────────────────────────────────────────────────
+        lay.addWidget(_section_hdr("◈  SYS MONITOR"))
+        lay.addSpacing(1)
 
         self._bar_cpu = MetricBar("CPU", C.PRI)
         self._bar_mem = MetricBar("MEM", C.ACC2)
@@ -4049,149 +5576,151 @@ class MainWindow(QMainWindow):
         self._bar_gpu = MetricBar("GPU", C.ACC)
         self._bar_tmp = MetricBar("TMP", "#ff6688")
 
-        for bar in [self._bar_cpu, self._bar_mem, self._bar_net,
-                    self._bar_gpu, self._bar_tmp]:
+        for bar in (self._bar_cpu, self._bar_mem, self._bar_net,
+                    self._bar_gpu, self._bar_tmp):
             lay.addWidget(bar)
 
-        lay.addSpacing(4)
+        lay.addSpacing(3)
 
+        # Info card with gradient border effect
         info_panel = QWidget()
         info_panel.setStyleSheet(
-            f"background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 4px;"
+            f"background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 5px;"
         )
         ip_lay = QVBoxLayout(info_panel)
-        ip_lay.setContentsMargins(6, 5, 6, 5)
+        ip_lay.setContentsMargins(7, 5, 7, 5)
         ip_lay.setSpacing(3)
 
         self._uptime_lbl = QLabel("UP  --:--")
-        self._uptime_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
-        self._uptime_lbl.setStyleSheet(f"color: {C.GREEN}; background: transparent; border: none;")
+        self._uptime_lbl.setFont(_F(8, QFont.Weight.Bold))
+        self._uptime_lbl.setStyleSheet(
+            f"color: {C.GREEN}; background: transparent; border: none;"
+        )
         ip_lay.addWidget(self._uptime_lbl)
 
         self._proc_lbl = QLabel("PROC  --")
-        self._proc_lbl.setFont(QFont("Courier New", 8))
-        self._proc_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
+        self._proc_lbl.setFont(_F(8))
+        self._proc_lbl.setStyleSheet(
+            f"color: {C.TEXT_MED}; background: transparent; border: none;"
+        )
         ip_lay.addWidget(self._proc_lbl)
 
-        os_name = {"Windows": "WIN", "Darwin": "macOS", "Linux": "LINUX"}.get(_OS, _OS.upper())
+        os_name = {"Windows": "WIN", "Darwin": "macOS", "Linux": "LINUX"}.get(
+            _OS, _OS.upper()
+        )
         os_lbl = QLabel(f"OS  {os_name}")
-        os_lbl.setFont(QFont("Courier New", 8))
-        os_lbl.setStyleSheet(f"color: {C.ACC2}; background: transparent; border: none;")
+        os_lbl.setFont(_F(8))
+        os_lbl.setStyleSheet(
+            f"color: {C.ACC2}; background: transparent; border: none;"
+        )
         ip_lay.addWidget(os_lbl)
-
         lay.addWidget(info_panel)
         lay.addSpacing(4)
 
-        # ── ACTIVE LINKS section ──
-        links_hdr = QLabel("◈ ACTIVE LINKS")
-        links_hdr.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-        links_hdr.setStyleSheet(f"color: {C.PRI}; background: transparent; "
-                                f"border-bottom: 1px solid {C.BORDER}; padding-bottom: 4px;")
-        lay.addWidget(links_hdr)
-        lay.addSpacing(2)
+        # ── ACTIVE LINKS — with live warmup status from integration_accel ─
+        lay.addWidget(_section_hdr("◈  ACTIVE LINKS"))
+        lay.addSpacing(1)
 
         _link_cfg = _read_full_config()
-        _integrations: list[tuple[str, str, str]] = []  # (name, dot_color, status)
 
-        # Spotify
-        _sp_id = _link_cfg.get("spotify_client_id", "")
-        _sp_sec = _link_cfg.get("spotify_client_secret", "")
-        if _sp_id and _sp_sec:
-            _integrations.append(("Spotify", C.GREEN, "LINKED"))
-        else:
-            _integrations.append(("Spotify", "#2a3a4c", "OFFLINE"))
+        # Determine configured/status for each integration.
+        # Status colour map: ok=GREEN, degraded=ACC (orange), failed/offline=dim
+        try:
+            from core.integration_accel import warmup_status as _ws
+            _wstatus = _ws()
+        except Exception:
+            _wstatus = {}
 
-        # Google Calendar
-        if _link_cfg.get("google_calendar_enabled"):
-            _integrations.append(("Google Cal", C.GREEN, "LINKED"))
-        else:
-            _integrations.append(("Google Cal", "#2a3a4c", "OFFLINE"))
+        def _st_to_ui(label: str, is_configured: bool) -> tuple[str, str, str]:
+            """Return (dot_color, status_text, status_color)."""
+            if not is_configured:
+                return "#1a3040", "OFFLINE", C.TEXT_DIM
+            raw = _wstatus.get(label, "")
+            if raw == "degraded":
+                return C.ACC, "DEGRADED", C.ACC
+            if raw == "failed":
+                return C.RED, "ERROR", C.RED
+            if raw in ("ok", "loading", ""):
+                return C.GREEN, "LINKED", C.GREEN
+            return C.GREEN, "READY", C.GREEN
 
-        # Gmail
-        if _link_cfg.get("gmail_enabled"):
-            _integrations.append(("Gmail", C.GREEN, "LINKED"))
-        else:
-            _integrations.append(("Gmail", "#2a3a4c", "OFFLINE"))
+        _td_ok   = bool(_link_cfg.get("todoist_api_key", ""))
+        _ha_ok   = bool(_link_cfg.get("home_assistant_url") and
+                        _link_cfg.get("home_assistant_token"))
 
-        # iMessage (macOS only)
-        if _OS == "Darwin":
-            _integrations.append(("iMessage", C.GREEN, "READY"))
-        else:
-            _integrations.append(("iMessage", "#2a3a4c", "OFFLINE"))
-
-        # Apple Notes (macOS only)
-        if _OS == "Darwin":
-            _integrations.append(("Apple Notes", C.GREEN, "READY"))
-        else:
-            _integrations.append(("Apple Notes", "#2a3a4c", "OFFLINE"))
-
-        # Todoist
-        if _link_cfg.get("todoist_api_key", ""):
-            _integrations.append(("Todoist", C.GREEN, "LINKED"))
-        else:
-            _integrations.append(("Todoist", "#2a3a4c", "OFFLINE"))
-
-        # Home Assistant
-        _ha_url = _link_cfg.get("home_assistant_url", "")
-        _ha_tok = _link_cfg.get("home_assistant_token", "")
-        if _ha_url and _ha_tok:
-            _integrations.append(("Home Asst", C.GREEN, "LINKED"))
-        else:
-            _integrations.append(("Home Asst", "#2a3a4c", "OFFLINE"))
+        _integrations = [
+            ("Reminders",   _OS == "Darwin",   "Apple Reminders"),
+            ("Calendar",    _OS == "Darwin",   "Apple Calendar"),
+            ("Mail",        _OS == "Darwin",   "Apple Mail"),
+            ("iMessage",    _OS == "Darwin",   "iMessage"),
+            ("Apple Notes", _OS == "Darwin",   "Apple Notes"),
+            ("Todoist",     _td_ok,            "Todoist"),
+            ("Home Asst",   _ha_ok,            "Home Assistant"),
+        ]
 
         links_panel = QWidget()
         links_panel.setStyleSheet(
-            f"background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 4px;"
+            f"background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 5px;"
         )
         lp_lay = QVBoxLayout(links_panel)
         lp_lay.setContentsMargins(6, 5, 6, 5)
-        lp_lay.setSpacing(2)
+        lp_lay.setSpacing(1)
 
-        for _int_name, _dot_col, _int_status in _integrations:
+        for _int_name, _configured, _accel_label in _integrations:
+            dot_col, st_text, st_col = _st_to_ui(_accel_label, _configured)
+
             row = QWidget()
             row.setStyleSheet("background: transparent; border: none;")
             r_lay = QHBoxLayout(row)
             r_lay.setContentsMargins(0, 1, 0, 1)
             r_lay.setSpacing(4)
 
-            dot = QLabel("●")
-            dot.setFont(QFont("Courier New", 5))
-            dot.setFixedSize(10, 10)
-            dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            dot.setStyleSheet(f"color: {_dot_col}; background: transparent; border: none;")
-            r_lay.addWidget(dot)
+            # Signal-strength indicator: 3 tiny stacked bars
+            sig_w = _SignalBars(bars=3, parent=row)
+            sig_w.setFixedSize(12, 10)
+            sig_w.set_strength(3 if _configured else 0)
+            r_lay.addWidget(sig_w)
 
             name_lbl = QLabel(_int_name)
-            name_lbl.setFont(QFont("Courier New", 7))
-            name_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
+            name_lbl.setFont(_F(7))
+            name_lbl.setStyleSheet(
+                f"color: {C.TEXT_MED if _configured else C.TEXT_DIM}; "
+                f"background: transparent; border: none;"
+            )
             r_lay.addWidget(name_lbl)
-
             r_lay.addStretch()
 
-            st_lbl = QLabel(_int_status)
-            st_lbl.setFont(QFont("Courier New", 7))
-            _st_col = C.GREEN if _int_status in ("LINKED", "READY") else C.TEXT_DIM
-            st_lbl.setStyleSheet(f"color: {_st_col}; background: transparent; border: none;")
+            # Status badge pill
+            st_lbl = QLabel(st_text)
+            st_lbl.setFont(_F(6, QFont.Weight.Bold))
+            _bg = C.PRI_GHO if _configured else "transparent"
+            st_lbl.setStyleSheet(
+                f"color: {st_col}; background: {_bg}; "
+                f"border: 1px solid {st_col if _configured else C.BORDER}; "
+                f"border-radius: 3px; padding: 0 3px;"
+            )
             r_lay.addWidget(st_lbl)
 
             lp_lay.addWidget(row)
 
         lay.addWidget(links_panel)
         lay.addSpacing(4)
-
         lay.addStretch()
 
-        for txt, col in [
-            ("AI CORE\nACTIVE",  C.GREEN),
-            ("SEC\nCLEARED",     C.PRI),
-            ("PROTOCOL\nXLIX",   C.TEXT_DIM),
-        ]:
-            lbl = QLabel(txt)
-            lbl.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        # ── Status chips at the bottom ─────────────────────────────────────
+        _chips = [
+            ("AI CORE\nONLINE",  C.GREEN,    C.PRI_GHO),
+            ("SEC\nCLEARED",     C.PRI,      "#001018"),
+            ("PROTO\nXLIX",      C.TEXT_DIM, "transparent"),
+        ]
+        for _ctxt, _ccol, _cbg in _chips:
+            lbl = QLabel(_ctxt)
+            lbl.setFont(_F(6, QFont.Weight.Bold))
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setStyleSheet(
-                f"color: {col}; background: {C.PANEL2};"
-                f"border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 4px;"
+                f"color: {_ccol}; background: {_cbg}; "
+                f"border: 1px solid {_ccol if _cbg != 'transparent' else C.BORDER}; "
+                f"border-radius: 4px; padding: 3px 4px;"
             )
             lay.addWidget(lbl)
 
@@ -4204,41 +5733,34 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
 
-        def _sec(txt):
-            l = QLabel(f"▸ {txt}")
-            l.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-            l.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
-            return l
-
-        lay.addWidget(_sec("ACTIVITY LOG"))
+        # Each section sits in an instrument frame (hub_cards.HoloFrame):
+        # glass, corner brackets, a title strip with a live pip and a glint.
+        from hub_cards import HoloFrame
+        f_log = HoloFrame("ACTIVITY LOG", "≡")
         self._log = LogWidget()
-        lay.addWidget(self._log, stretch=1)
+        f_log.body.addWidget(self._log)
+        lay.addWidget(f_log, stretch=1)
 
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        lay.addWidget(sep)
-
-        lay.addWidget(_sec("FILE UPLOAD"))
+        f_file = HoloFrame("FILE UPLOAD", "⇪")
         self._drop_zone = FileDropZone()
         self._drop_zone.file_selected.connect(self._on_file_selected)
-        lay.addWidget(self._drop_zone)
+        f_file.body.addWidget(self._drop_zone)
 
         self._file_hint = QLabel("No file loaded — drop or click above to upload")
-        self._file_hint.setFont(QFont("Courier New", 7))
+        self._file_hint.setFont(_F(7))
         self._file_hint.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
         self._file_hint.setWordWrap(True)
-        lay.addWidget(self._file_hint)
+        f_file.body.addWidget(self._file_hint)
+        lay.addWidget(f_file)
 
-        sep2 = QFrame(); sep2.setFrameShape(QFrame.Shape.HLine)
-        sep2.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        lay.addWidget(sep2)
-
-        lay.addWidget(_sec("COMMAND INPUT"))
-        lay.addLayout(self._build_input_row())
+        f_cmd = HoloFrame("COMMAND", "▸")
+        f_cmd.body.addLayout(self._build_input_row())
+        lay.addWidget(f_cmd)
+        cmd_lay = f_cmd.body
 
         self._interrupt_btn = QPushButton("✋  INTERRUPT  [ESC]")
         self._interrupt_btn.setFixedHeight(34)
-        self._interrupt_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._interrupt_btn.setFont(_F(8, QFont.Weight.Bold))
         self._interrupt_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._interrupt_btn.setStyleSheet(f"""
             QPushButton {{
@@ -4253,15 +5775,15 @@ class MainWindow(QMainWindow):
             }}
         """)
         self._interrupt_btn.clicked.connect(self._do_interrupt)
-        lay.addWidget(self._interrupt_btn)
+        cmd_lay.addWidget(self._interrupt_btn)
 
         self._mute_btn = QPushButton("🎙  MICROPHONE ACTIVE")
         self._mute_btn.setFixedHeight(30)
-        self._mute_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._mute_btn.setFont(_F(8, QFont.Weight.Bold))
         self._mute_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._mute_btn.clicked.connect(self._toggle_mute)
         self._style_mute_btn()
-        lay.addWidget(self._mute_btn)
+        cmd_lay.addWidget(self._mute_btn)
 
         return w
 
@@ -4290,8 +5812,7 @@ class MainWindow(QMainWindow):
             QWidget#QuickDrawer {{
                 background: {C.DARK};
                 border: 1px solid {C.BORDER_B};
-                border-top: none;
-                border-radius: 0 0 6px 6px;
+                border-radius: 10px;
             }}
         """)
         w.hide()
@@ -4301,14 +5822,14 @@ class MainWindow(QMainWindow):
         lay.setSpacing(5)
 
         hdr = QLabel("◈ CONTROLS")
-        hdr.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        hdr.setFont(_F(7, QFont.Weight.Bold))
         hdr.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent; "
                           f"border-bottom: 1px solid {C.BORDER}; padding-bottom: 4px;")
         lay.addWidget(hdr)
 
         remote_btn = QPushButton("◉  REMOTE CONTROL")
         remote_btn.setFixedHeight(30)
-        remote_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        remote_btn.setFont(_F(8, QFont.Weight.Bold))
         remote_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         remote_btn.setStyleSheet(_BTN_STYLE_PRI)
         remote_btn.clicked.connect(self._open_remote)
@@ -4316,7 +5837,7 @@ class MainWindow(QMainWindow):
 
         fs_btn = QPushButton("⛶  FULLSCREEN  [F11]")
         fs_btn.setFixedHeight(26)
-        fs_btn.setFont(QFont("Courier New", 7))
+        fs_btn.setFont(_F(7))
         fs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         fs_btn.setStyleSheet(_BTN_STYLE_DIM)
         fs_btn.clicked.connect(self._toggle_fullscreen)
@@ -4324,7 +5845,7 @@ class MainWindow(QMainWindow):
 
         sc_btn = QPushButton("⊞  CREATE DESKTOP SHORTCUT")
         sc_btn.setFixedHeight(26)
-        sc_btn.setFont(QFont("Courier New", 7))
+        sc_btn.setFont(_F(7))
         sc_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         sc_btn.setStyleSheet(_BTN_STYLE_DIM)
         sc_btn.clicked.connect(self._create_desktop_shortcut)
@@ -4332,14 +5853,14 @@ class MainWindow(QMainWindow):
 
         self._autostart_btn = QPushButton("◉  AUTO-START: OFF")
         self._autostart_btn.setFixedHeight(26)
-        self._autostart_btn.setFont(QFont("Courier New", 7))
+        self._autostart_btn.setFont(_F(7))
         self._autostart_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._autostart_btn.clicked.connect(self._toggle_autostart)
         lay.addWidget(self._autostart_btn)
 
         cust_btn = QPushButton("⚙  CUSTOMISE ASSISTANT")
         cust_btn.setFixedHeight(26)
-        cust_btn.setFont(QFont("Courier New", 7))
+        cust_btn.setFont(_F(7))
         cust_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         cust_btn.setStyleSheet(_BTN_STYLE_DIM)
         cust_btn.clicked.connect(self._open_customize)
@@ -4347,14 +5868,14 @@ class MainWindow(QMainWindow):
 
         self._brief_btn = QPushButton()
         self._brief_btn.setFixedHeight(26)
-        self._brief_btn.setFont(QFont("Courier New", 7))
+        self._brief_btn.setFont(_F(7))
         self._brief_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._brief_btn.clicked.connect(self._toggle_brief)
         lay.addWidget(self._brief_btn)
 
         audio_btn = QPushButton("🎧  AUDIO DEVICES")
         audio_btn.setFixedHeight(26)
-        audio_btn.setFont(QFont("Courier New", 7))
+        audio_btn.setFont(_F(7))
         audio_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         audio_btn.setStyleSheet(_BTN_STYLE_DIM)
         audio_btn.clicked.connect(self._open_audio_devices)
@@ -4362,7 +5883,7 @@ class MainWindow(QMainWindow):
 
         mem_btn = QPushButton("🧠  MEMORY")
         mem_btn.setFixedHeight(26)
-        mem_btn.setFont(QFont("Courier New", 7))
+        mem_btn.setFont(_F(7))
         mem_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         mem_btn.setStyleSheet(_BTN_STYLE_DIM)
         mem_btn.clicked.connect(self._open_memory_panel)
@@ -4370,7 +5891,7 @@ class MainWindow(QMainWindow):
 
         plugin_btn = QPushButton("🧩  PLUGINS")
         plugin_btn.setFixedHeight(26)
-        plugin_btn.setFont(QFont("Courier New", 7))
+        plugin_btn.setFont(_F(7))
         plugin_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         plugin_btn.setStyleSheet(_BTN_STYLE_DIM)
         plugin_btn.clicked.connect(self._open_plugin_manager)
@@ -4390,16 +5911,19 @@ class MainWindow(QMainWindow):
     def _position_quick_drawer(self):
         if not hasattr(self, '_quick_drawer'):
             return
-        _W = 220
+        _W = 230
         self._quick_drawer.setFixedWidth(_W)
         self._quick_drawer.adjustSize()
-        self._quick_drawer.setGeometry(12, 54, _W, self._quick_drawer.sizeHint().height())
+        h = self._quick_drawer.sizeHint().height()
+        cw = self.centralWidget()
+        x = self._rail.width() + 8 if getattr(self, "_rail", None) else 12
+        self._quick_drawer.setGeometry(x, max(56, cw.height() - h - 34), _W, h)
 
     def _build_input_row(self) -> QHBoxLayout:
         row = QHBoxLayout(); row.setSpacing(5)
         self._input = QLineEdit()
         self._input.setPlaceholderText("Type a command or question…")
-        self._input.setFont(QFont("Courier New", 9))
+        self._input.setFont(_F(9))
         self._input.setFixedHeight(30)
         self._input.setStyleSheet(f"""
             QLineEdit {{
@@ -4413,7 +5937,7 @@ class MainWindow(QMainWindow):
 
         send = QPushButton("▸")
         send.setFixedSize(30, 30)
-        send.setFont(QFont("Courier New", 11, QFont.Weight.Bold))
+        send.setFont(_F(11, QFont.Weight.Bold))
         send.setCursor(Qt.CursorShape.PointingHandCursor)
         send.setStyleSheet(f"""
             QPushButton {{
@@ -4449,12 +5973,12 @@ class MainWindow(QMainWindow):
         hdr = QHBoxLayout(); hdr.setSpacing(6)
 
         dot = QLabel("◈")
-        dot.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        dot.setFont(_F(9, QFont.Weight.Bold))
         dot.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         hdr.addWidget(dot)
 
         self._content_title_lbl = QLabel("BRIEFING")
-        self._content_title_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._content_title_lbl.setFont(_F(8, QFont.Weight.Bold))
         self._content_title_lbl.setStyleSheet(
             f"color: {C.PRI}; background: transparent; letter-spacing: 1px;"
         )
@@ -4462,12 +5986,12 @@ class MainWindow(QMainWindow):
         hdr.addStretch()
 
         self._content_ts_lbl = QLabel("")
-        self._content_ts_lbl.setFont(QFont("Courier New", 7))
+        self._content_ts_lbl.setFont(_F(7))
         self._content_ts_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         hdr.addWidget(self._content_ts_lbl)
 
         dismiss = QPushButton("DISMISS  ✕")
-        dismiss.setFont(QFont("Courier New", 7))
+        dismiss.setFont(_F(7))
         dismiss.setFixedHeight(18)
         dismiss.setCursor(Qt.CursorShape.PointingHandCursor)
         dismiss.setStyleSheet(f"""
@@ -4488,7 +6012,7 @@ class MainWindow(QMainWindow):
         # ── text display ──────────────────────────────────────────────────────
         self._content_display = QTextEdit()
         self._content_display.setReadOnly(True)
-        self._content_display.setFont(QFont("Courier New", 8))
+        self._content_display.setFont(_F(8))
         self._content_display.setMinimumHeight(60)
         self._content_display.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
@@ -4538,7 +6062,7 @@ class MainWindow(QMainWindow):
         lay = QHBoxLayout(w); lay.setContentsMargins(14, 0, 14, 0)
 
         def _fl(txt, color=C.TEXT_MED):
-            l = QLabel(txt); l.setFont(QFont("Courier New", 7))
+            l = QLabel(txt); l.setFont(_F(7))
             l.setStyleSheet(f"color: {color}; background: transparent;")
             return l
 
@@ -4752,15 +6276,31 @@ class MainWindow(QMainWindow):
             ow, oh,
         )
         ov.on_preview = self._preview_ui_color
+        ov.on_controls_change = self._apply_control
+        ov.on_controls_record = lambda on: setattr(self._hotkeys, "suspended", bool(on))
         ov.saved.connect(self._apply_name_update)
+        ov.saved.connect(lambda *_a, o=ov: self._after_style_save(o))
         ov.show()
         self._customize_overlay = ov
+
+    def _after_style_save(self, ov) -> None:
+        """Passion and accent are voice-model direction: rebuild the session so
+        they take effect (the same path a voice change uses)."""
+        if getattr(ov, "style_needs_session", False):
+            ov.style_needs_session = False
+            if time.monotonic() - getattr(self, "_voice_rebuilt_at", 0.0) < 2.0:
+                return                      # the voice change already reconnected, with the new style
+            self._log.append_log("SYS: Voice style updated — reconnecting the voice.")
+            if self.on_voice_change:
+                self.on_voice_change()
 
     def _preview_ui_color(self, hex_color: str):
         """Canlı önizleme — tüm arayüzü yeni renge boyar (config'e YAZMAZ)."""
         old = current_palette()
         if apply_ui_accent(hex_color):
             retheme_all_widgets(old, current_palette())
+            self.setStyleSheet(_base_qss())
+            self._restyle_view_strip()
 
     def _apply_name_update(self, name: str, user_name: str, ui_color: str = "",
                            voice: str = ""):
@@ -4809,6 +6349,7 @@ class MainWindow(QMainWindow):
             self._log.append_log(f"ERR: Config save failed — {e}")
 
         if voice_changed and self.on_voice_change:
+            self._voice_rebuilt_at = time.monotonic()
             self.on_voice_change()
 
     def _centre_overlay(self, ov) -> None:
@@ -4895,21 +6436,15 @@ class MainWindow(QMainWindow):
             pass
 
     def _show_clipboard_panel(self, text: str):
-        self._clipboard_panel.show_clipboard(text)
-        self._position_clipboard_panel()
-
-    def _position_clipboard_panel(self):
-        cw = self.centralWidget()
-        pw = ClipboardPanel._W
-        ph = self._clipboard_panel.sizeHint().height() or ClipboardPanel._H
-        x = (cw.width() - pw) // 2
-        y = cw.height() - ph - 6
-        self._clipboard_panel.setGeometry(x, y, pw, ph)
-        self._clipboard_panel.raise_()
-
-    def _on_clipboard_action(self, cmd: str):
-        if self.on_text_command:
-            threading.Thread(target=self.on_text_command, args=(cmd,), daemon=True).start()
+        """Something was copied: offer it from the orb, quietly."""
+        from core import selection
+        from core import shortcuts as sc
+        if selection.own_clipboard() or self._meeting or not sc.switch(_read_full_config(), "clipboard_panel"):
+            return
+        panel = self._ask_panel()
+        if panel.isVisible() and (panel._busy or not panel._peek):
+            return                               # don't yank away something the user is using
+        panel.open_for(text, "", 0, source="clipboard", peek=True)
 
     # ────────────────────────────────────────────────────────────────────────────
 
@@ -5044,11 +6579,23 @@ class JarvisUI:
     """
 
     def __init__(self, face_path: str, size=None):
+        # QtWebEngine (the 3D orb) must be imported, and OpenGL context
+        # sharing enabled, BEFORE the QApplication exists -- afterwards it
+        # refuses to start. Guarded so a machine without WebEngine simply
+        # gets the 2D orb.
+        if QApplication.instance() is None:
+            try:
+                from PyQt6.QtWebEngineWidgets import QWebEngineView  # noqa: F401
+                QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+            except Exception:
+                pass
         self._app = QApplication.instance() or QApplication(sys.argv)
         self._app.setStyle("Fusion")
         # Closing the hub must not end the process — the orb is the app.
         self._app.setQuitOnLastWindowClosed(False)
         self._win = MainWindow(face_path)
+        from core.plugin_host import PluginHost
+        self.plugins = PluginHost(self)        # plugin pages, displays, services (GUI thread)
         # First run still needs the window: the API-key setup lives inside it.
         if not self._win._ready:
             self._win.show()
@@ -5070,6 +6617,29 @@ class JarvisUI:
     @property
     def hub_visible(self) -> bool:
         return self._win.isVisible()
+
+    def task_started(self, name: str, args: dict | None = None, call_id: str = "") -> None:
+        """A tool call began (any thread) — the TASKS view shows it running."""
+        self._win._tasks_running = getattr(self._win, "_tasks_running", 0) + 1
+        try:
+            self._win._tasks_view.started(name, args, call_id)
+        except Exception:
+            pass
+
+    def task_finished(self, name: str, result: str = "", ok: bool = True, call_id: str = "") -> None:
+        self._win._tasks_running = max(0, getattr(self._win, "_tasks_running", 1) - 1)
+        try:
+            self._win._tasks_view.finished(name, result, ok, call_id)
+        except Exception:
+            pass
+
+    @property
+    def on_stop_task(self):
+        return self._win.on_stop_task
+
+    @on_stop_task.setter
+    def on_stop_task(self, cb):
+        self._win.on_stop_task = cb
 
     @property
     def hub_sections(self) -> list[str]:
@@ -5165,6 +6735,20 @@ class JarvisUI:
     @on_audio_device_change.setter
     def on_audio_device_change(self, cb):
         self._win.on_audio_device_change = cb
+
+    def notify(self, title: str, body: str = "", kind: str = "info", **kw) -> None:
+        """A heads-up card beside the orb. Thread-safe. kw: sticky, timeout, sound."""
+        allowed = {k: v for k, v in kw.items() if k in ("sticky", "timeout", "sound", "key")}
+        self._win._notify_sig.emit({"title": str(title), "body": str(body), "kind": kind, **allowed})
+
+    def schedule_fired(self, item, ev: dict) -> None:
+        from dataclasses import asdict
+        self._win._sched_sig.emit(asdict(item), dict(ev))
+
+    @property
+    def quiet(self) -> bool:
+        """Meeting mode: show, don't speak."""
+        return bool(getattr(self._win, "_meeting", False))
 
     def show_confirm(self, title: str, detail: str) -> None:
         """Thread-safe: raise the irreversible-action gate. Called from action
