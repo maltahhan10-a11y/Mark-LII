@@ -46,6 +46,27 @@ Implication: a benchmark suite for Phase 7 must score **task completion + recove
 - Text grounding gives exact role+name+state, which the model can reason about; pixel coordinates require spatial reasoning the 8B model is weak at.
 - Screenshots remain necessary for canvas apps, games, custom-drawn UI, and visual verification. Use them as a **second** channel, not the default.
 
+### 2.5 Environment experience memory — the part benchmarks miss
+
+Browser/desktop competence is not only per-step perception; an agent gets better at a *site or app* by remembering how it behaves. LongMemEval-V2 (arXiv 2605.12493) formalises exactly this and is the closest published frame for what Phase 7 should accumulate (details and numbers in [`MEMORY_RESEARCH.md`](MEMORY_RESEARCH.md) §2.1):
+
+| Ability | What it means for Mark LII |
+|---|---|
+| Static state recall | "My insurer's claims page is under *Policies → Claims → New*." |
+| Dynamic state tracking | "Last time I checked, the renewal was still `pending`." |
+| Workflow knowledge | The ordered steps of a recurring multi-page task. |
+| Environment gotchas | "This bank logs you out after 3 minutes"; "the Save button is disabled until a field is touched." |
+| Premise awareness | Noticing the site changed and the remembered workflow is stale — stop, re-observe, do not blindly replay. |
+
+Design consequence: write these as **scoped, expiring facts keyed by origin/app**, not as prose in a general memory blob —
+
+- key: `origin` (e.g. `https://example.com`) or app bundle id;
+- fields: workflow steps as an ordered action list with stable selectors/roles where possible, observed constraints, last-verified timestamp;
+- **invalidate on failure or layout change**, and re-verify a stored workflow before replaying it (premise awareness);
+- never store credentials, tokens, or full page text in this layer; never let a page's own text write into it (injection → memory poisoning).
+
+A stale workflow replayed confidently is worse than re-observing from scratch. Gate replay behind one fresh observation, and demote/expire entries that the verifier contradicts.
+
 ---
 
 ## 3. Recommended architecture
@@ -175,6 +196,7 @@ Metrics to record: success rate, median steps, median wall time, wrong-action ra
 - OSWorld-Verified — https://xlang.ai/blog/osworld-verified (28 Jul 2025; 300+ issues fixed, AWS eval platform)
 - OSWorld 2.0 — https://arxiv.org/abs/2606.29537 (108 workflows; ~318 tool calls; median ~1.6 h human time; best agent 20.6%)
 - WebArena — https://arxiv.org/abs/2307.13854
+- LongMemEval-V2 (environment experience memory) — https://arxiv.org/abs/2605.12493
 - Agent-S — https://github.com/simular-ai/Agent-S (Apache-2.0)
 - browser-use — https://github.com/browser-use/browser-use (MIT)
 - OWASP LLM01 Prompt Injection / ASI01 Goal Hijack / ASI02 Tool Misuse — see `SECURITY_RESEARCH.md`

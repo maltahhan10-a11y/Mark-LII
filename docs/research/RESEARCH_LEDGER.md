@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | Orchestration, delegation, verification | 3 | READY | [`ORCHESTRATION_RESEARCH.md`](ORCHESTRATION_RESEARCH.md) | Maps Anthropic patterns + OpenAI Agents SDK primitives onto the existing TaskEngine. |
 | Command center / UI references | 4 | `OWNED:phase4-session` | `docs/ui/AGENTIC_COMMAND_CENTER.md` | Spec delivered in `fe1e063`; `DESIGN_REFERENCES.md` remains a stub owned by that session. Consume `PHASE4_HANDOFF.md` + `AGENTIC_COMMAND_CENTER.md`; do not duplicate. |
-| Browser + desktop control | 7 | READY | [`BROWSER_DESKTOP_RESEARCH.md`](BROWSER_DESKTOP_RESEARCH.md) | Aligns with existing `actions/browser_control.py` (Playwright) and `core/ax_tree.py` (macOS AX + set-of-marks). |
+| Browser + desktop control | 7 | READY | [`BROWSER_DESKTOP_RESEARCH.md`](BROWSER_DESKTOP_RESEARCH.md) | Aligns with existing `actions/browser_control.py` (Playwright) and `core/ax_tree.py` (macOS AX + set-of-marks). §2.5 adds env-experience memory (per-origin workflows with premise awareness). |
 | Layered memory, provenance, correction | 8 | READY | [`MEMORY_RESEARCH.md`](MEMORY_RESEARCH.md) | Compares Mem0 / Zep-Graphiti / Cognee / Basic Memory against the current JSON store. Recommends evolve-in-place. |
 | Skills (SKILL.md) + MCP + extensions | 9 | READY | [`SKILLS_CATALOGUE.md`](SKILLS_CATALOGUE.md) | Agent Skills format, MCP **2026-07-28** (stateless; no sessions), registry preview, security controls, candidate catalogue. |
 | Integrations + permissions | 10 | READY | [`INTEGRATION_RESEARCH.md`](INTEGRATION_RESEARCH.md) | Candidate matrix, OAuth/token handling, per-integration permission schema, explicit "do not build" list. |
@@ -30,8 +30,8 @@
 
 - **Phase 3:** orchestrator = planner/router, not a second brain. Specialists get a bounded task envelope and return evidence. Max depth 2, max 8 agents, no cycles, one shared inference queue. Reuse TaskEngine statuses/events; do not invent a parallel state machine.
 - **Phase 4:** see `docs/ui/PHASE4_HANDOFF.md` first. This ledger does not redefine it.
-- **Phase 7:** structured observation before pixels. `ariaSnapshot()`/AX tree first, screenshot + numbered elements as fallback. Risk-tier every action; confirm irreversible/external actions. Treat page/app text as untrusted.
-- **Phase 8:** keep JSON working; add SQLite + embeddings + provenance behind the same API. Bi-temporal validity, invalidation instead of deletion, ADD/UPDATE/DELETE/NOOP writes. Do not run Neo4j for a single-user desktop app yet.
+- **Phase 7:** structured observation before pixels. `ariaSnapshot()`/AX tree first, screenshot + numbered elements as fallback. Risk-tier every action; confirm irreversible/external actions. Treat page/app text as untrusted. Accumulate per-origin workflow memory with expiry and premise-awareness checks (§2.5).
+- **Phase 8:** keep JSON working; add SQLite + embeddings + provenance behind the same API. Bi-temporal validity, invalidation instead of deletion, ADD/UPDATE/DELETE/NOOP writes. Do not run Neo4j for a single-user desktop app yet. Include an environment-experience layer (per-site/app workflows, gotchas) alongside user facts — LongMemEval-V2 shows static RAG misses this.
 - **Phase 9:** implement the SKILL.md format (progressive disclosure), not a marketplace. MCP client with per-server consent, pinned versions, schema-diff on update, tool allowlist.
 - **Phase 10:** three integrations done properly beats thirty shallow ones. Read-only default, per-scope consent, tokens in Keychain, kill switch. Composio conflicts with Local Only Mode — do not make it the default auth path.
 - **Phase 11:** provider abstraction around Gemini Live; session manager for reconnect/summarisation; barge-in must cancel TTS + LLM stream; persist transcripts to memory. Target <1.2 s perceived response, <200 ms barge-in.
