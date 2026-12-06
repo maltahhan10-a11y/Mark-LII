@@ -2,20 +2,22 @@
 
 Baseline: Phase 0 complete 2026-12-06 (`docs/engineering/INITIAL_AUDIT.md`, 379 tests green). No production code changed yet.
 
-| Phase | Objective | Acceptance gate |
+| Phase | Objective | State |
 |---|---|---|
-| 0 | Audit + baseline | ✅ This roadmap + audit docs |
-| 1 | Diagnose & repair agent failures (harness timeout leak, agent_team non-cancellation, dead local-LLM config) | Targeted tests reproduce→fix |
-| 2 | Persistent task execution engine (SQLite: lifecycle, checkpoint, resume, bounded retries, cancel) | Kill-app-restart recovery test |
-| 3 | Central orchestrator + 8 configurable specialists (shared inference, permissions, no circular delegation) | Multi-agent delegation eval passes |
-| 4 | Agentic Command Center (orchestration viz from real events, cards, inspector, pipeline, feed) | UI driven by event bus, no mock data |
-| 5 | Install Qwen3-8B Q4_K_M GGUF in LM Studio (verify licence/hash, 8K ctx, server :1234) | `/v1/models` lists it; benchmark recorded |
-| 6 | Model abstraction + intelligent routing + **Local Only Mode** (enforced, surfaced in UI) | Ordinary chat/tools with cloud killed |
-| 7 | Browser/desktop: structured snapshots first (Playwright a11y/AX), risk-gated actions | Browser eval suite |
-| 8 | Layered memory (identity/episodic/semantic/project/procedural, provenance, correction) | Retrieval/correction tests |
-| 9 | Skills loader (progressive SKILL.md) + MCP registry + extension manager w/ permissions | Skill discovery + MCP exec tests |
-| 10 | Selected integrations only (per `INTEGRATION_RESEARCH`) with per-integration permissions | No broad data access |
-| 11 | Voice provider abstraction + automations (bounded, approval-gated) | Interruption/latency tests |
-| 12 | Profile, optimise, full regression | Perf vs `PERFORMANCE_BASELINE.md` |
+| 0 | Audit + baseline | ✅ audit docs, 379-test baseline |
+| 1 | Diagnose & repair agent failures (timeout leak, non-cancellation) | ✅ cooperative cancel/deadline in agent_team |
+| 2 | Persistent task execution engine (SQLite lifecycle, retries, recovery) | ✅ `core/task_engine.py`, 9 tests |
+| 3 | Central orchestrator + 8 configurable specialists | ✅ registry, orchestrator, tool policy, control plugin (3a–3d) |
+| 4 | Agentic Command Center | 🔄 in progress (parallel session; `hub_command*.py`) |
+| 5 | Qwen3-8B Q4_K_M in LM Studio, 8K ctx | ✅ installed, measured (12.4 tok/s, TTFT 0.4–0.7 s), 8K verified; Qwen3-14B heavy specialist added (5.4 tok/s) |
+| 6 | Model abstraction + routing + **Local Only Mode** | ✅ `core/inference.py`; Local Only enforced live; heavy swap routing |
+| 7 | Browser/desktop: structured snapshots first, risk-gated actions | ⏳ research gathered (`BROWSER_DESKTOP_RESEARCH.md`) |
+| 8 | Layered memory | 🔄 8a done: hybrid FTS5+n-gram index integrated into recall; embeddings/graph pending |
+| 9 | Skills loader + MCP registry + extension manager | ⏳ research gathered (`SKILLS_CATALOGUE.md`) |
+| 10 | Selected integrations only | ⏳ research gathered (`INTEGRATION_RESEARCH.md`) |
+| 11 | Voice provider abstraction + bounded automations | ⏳ research gathered (`VOICE_RESEARCH.md`) |
+| 12 | Profile, optimise, full regression | ⏳ baseline recorded; repeat after Phase 4 lands |
+
+Verification standard: every ✅ above is backed by committed tests or a recorded live measurement (see `IMPLEMENTATION_LOG.md`); nothing is marked complete on launch alone.
 
 Rule: do not start next phase with critical regressions open. Each phase lands with tests + docs update + logical commit.

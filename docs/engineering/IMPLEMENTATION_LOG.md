@@ -70,3 +70,11 @@
 ## 2026-12-06 — Phase 5 verification: 8K context stable on Qwen3-8B
 - Needle-retrieval at 3,882 tokens: correct (18.5 s). At **7,722 tokens** (the 8K edge): correct, 31.5 s round trip, HTTP 200. An over-limit (~15K) prompt is correctly rejected with HTTP 400 by the server — no silent truncation observed from the client side.
 - Real footprint with 8B loaded: llama-server RSS **4.7 GB** (weights fully resident) + LM Studio app helpers. 16K context benchmark deferred until the 8B config is proven under agent load (KV grows ~linearly; M5/16 GB budget).
+
+## 2026-12-06 — Phase 3 complete (3a–3d)
+- 3a `b48f502` agent registry + `config/agents.json` (8 specialists). 8 tests.
+- 3b `ddc6808` central orchestrator (bounded DAG, dedupe, verified completion, concurrency slots, retry promotion). 15 tests.
+- 3c `3cf51b5` unified tool risk policy (SAFE/MONITORED/APPROVAL/BLOCKED, raise-only escalations, deny-wins, redaction). 16 tests.
+- 3d `9d43865` orchestrator control plugin (voice-reachable, background mission thread, real status/stop). 6 tests.
+- Full suite after each: 460 passed at 3d.
+- Limitation documented: OpenCode's model catalogue was not inspectable from this session (no models tool), so specialist subagents ran without per-agent model overrides rather than guessing model ids. Subagents used: DeepSeek model research, Phase 4 design research, tool-policy engineer, orchestrator engineer, memory engineer.
