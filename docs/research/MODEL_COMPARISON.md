@@ -8,7 +8,14 @@ Rule: no model is selected on marketing benchmarks. Numbers below are measured o
 | Qwen3.5-9B MLX | 9B | 4-bit MLX | 5.98 GB | — | — | — | multimodal | — | Already installed; candidate vision/local alt, evaluate Phase 7 |
 | Qwen2.5-Coder-14B MLX | 14B | 4-bit MLX | 8.33 GB | — | — | — | coding | — | Already installed; coding comparison only, never co-load with 8B |
 | Qwen3-4B MLX + LoRA (brain/) | 4B | 4-bit MLX | adapters on disk | in-process | route in tens of ms | n/a | 66% routing accuracy in-repo; misses in overlapping tools | JSON router output | **Keep** as classifier/router; safe-tool allowlist guards firing |
-| Ollama `qwen3.8:27b` Q4_K_M | 27.3B | Q4_K_M | 17.7 GB | **exceeds 16 GB RAM** | — | — | — | — | **Do not load**; remove model to reclaim 17.7 GB |
+| Ollama `qwen3.8:27b` Q4_K_M | 27.3B | Q4_K_M | 17.7 GB | **exceeds 16 GB RAM** | — | — | — | — | **Removed 2026-12-06** (~10 GB reclaimed) |
+| **Qwen3-14B (GGUF)** lmstudio-community | 14B | Q4_K_M | 9,001,753,376 B (8.38 GiB) | est. ~9.4 GiB resident @8K (q8 KV) — sole-loaded only | est. 6–7 tok/s (pending measure) | pending | native `<tool_call>` | pending probe | **Heavy specialist** (validated by DeepSeek research session 2026-12-06). Apache-2.0. Unload 8B before loading. |
+| DeepSeek-R1-Distill-Qwen-14B | 14B | Q4_K_M | 8.99 GB (8.37 GiB) | est. ~9.5 GiB @8K | — | — | template has tool tokens but SFT'd on reasoning traces; weak tool fit | — | MIT. Wins pure math/AIME reasoning (README table) but always-on CoT + official "avoid system prompts" + temp 0.6 rule conflict with an agent assistant. **Not** the heavy generalist; candidate for offline reasoning-only slot. |
+| DeepSeek-R1-Distill-Qwen-7B | 7.6B | Q4_K_M | 4.68 GB (4.36 GiB) | est. ~4.9 GiB @8K | — | — | as 14B distill | — | MIT. Only DeepSeek worth adding if co-residency with 8B ever required. Not installed. |
+| DeepSeek-V3 / R1 full 671B MoE | 671B (37B active) | FP8 688.7 GB | **641 GiB ≈ 40× RAM** | — | — | — | — | — | **Rejected quantitatively.** Even hypothetical Q4 (~400 GB est.) >12× RAM. |
+| DeepSeek-R1-Distill-Qwen-32B | 32.8B | Q4_K_M | 19.85 GB (18.49 GiB) | weights alone > RAM | — | — | — | — | **Rejected.** |
+| Gemma 3 12B-it | 12B | Q4_K_M | 7.30 GB (6.80 GiB) +mmproj | est. ~7.9 GiB @8K (most headroom) | — | — | no tool block in template | — | Gemma licence + gated. Backup multimodal option; not installed (Qwen3.5-9B MLX already covers vision locally). |
+| Phi-4 | 14.7B | Q4_K_M | 8.89 GB (8.28 GiB) | est. ~9.5 GiB @8K | — | — | no tool block | — | MIT, math/code chat niche. Backup only. |
 | Gemini (cloud) | — | — | — | — | streaming | ~2 s vision read in-repo | native | native | Retained: live voice, vision, tool-history loops; quota-bound (~500/day free tier) |
 
 \* Measured 2026-12-06 with `research/model-evaluations/bench_lmstudio.py` (non-streaming 194-token completion in 15.61 s; streaming generation probe consistent). Machine was also running desktop apps — treat as a floor, re-measure idle in Phase 12. Warm first request 1.11 s; cold load 19.72 s via `lms load -c 8192 --parallel 1 --gpu max`.

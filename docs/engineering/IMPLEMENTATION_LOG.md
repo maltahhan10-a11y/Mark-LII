@@ -34,3 +34,9 @@
 - Installing best-fit heavy specialist: Qwen3-14B Q4_K_M GGUF (`lmstudio-community/Qwen3-14B-GGUF`, bartowski; base `Qwen/Qwen3-14B` Apache-2.0 verified) — largest dense class that fits 16 GB as a single loaded model alongside OS+app when the 8B is unloaded. Qwen3-8B remains the daily primary (measured 12.4 tok/s, ~6.2 GB footprint). One-model-at-a-time rule stands.
 - Parallel research launched: DeepSeek-options evaluation subagent + Phase 4 command-center design subagent (PersonalJarvis study). Findings to be recorded in MODEL_COMPARISON / AGENTIC_COMMAND_CENTER on return.
 - Wrote `docs/ui/PHASE4_HANDOFF.md` — complete backend contract (TaskEngine API + event kinds, InferenceService.status, paint_team reuse, agent-registry interim JSON, design direction, perf rules, test baseline 400) for the parallel Phase 4 session.
+
+## 2026-12-06 — DeepSeek research session verdict (recorded)
+- Full DeepSeek evaluation returned (HF-API-verified sizes/licences; memory estimates method-labelled in MODEL_COMPARISON).
+- Verdict: **Qwen3-14B Q4_K_M confirmed as heavy specialist** — only candidate fitting sole-loaded (~9.4 GiB est. @8K q8 KV) with native tool-calling + think/no-think + Apache-2.0. Exact file matches download in progress (9,001,753,376 B).
+- DeepSeek R1 distills: MIT, stronger pure reasoning (sourced AIME/MATH tables), but always-on CoT + "avoid system prompts" official guidance + weak tool fit disqualify as agent heavy. R1-7B noted as only co-residency candidate. V3/R1-full (641 GiB) and R1-32B (18.49 GiB) quantitatively rejected. Gemma-3-12B/Phi-4 = backups.
+- 14B benchmark pending download completion: unload 8B → load 14B @8K → bench_lmstudio.py → fill measured row.
