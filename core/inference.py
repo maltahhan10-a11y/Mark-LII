@@ -47,6 +47,8 @@ CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 
 LOCAL_TASKS = frozenset({"text", "fast", "code", "chat", "summary", "write",
                          "coding", "classify", "route", "intent"})
+HEAVY_TASKS = frozenset({"heavy", "reasoning", "deep-reasoning", "code-heavy"})
+_LMS_BIN = Path.home() / ".lmstudio" / "bin" / "lms"
 VISION_TASKS = frozenset({"vision", "screen", "screenshot", "see", "image", "ocr"})
 
 
@@ -89,6 +91,7 @@ def inference_cfg() -> dict:
     out.setdefault("lmstudio_url", cfg.get("llm_url") or "http://localhost:1234")
     out.setdefault("lmstudio_model", cfg.get("llm_model") or "qwen3-8b")
     out.setdefault("prefer_local", bool(cfg.get("local_first", False)))
+    out.setdefault("heavy_model", "qwen3-14b")
     out.setdefault("parallel", 1)
     out.setdefault("context_tokens", 8192)
     return out
@@ -421,8 +424,12 @@ def provider(name: str) -> Provider:
     with _PROVIDERS_LOCK:
         p = _PROVIDERS.get(name)
         if p is None:
-            p = {"lmstudio": LMStudioProvider, "ollama": OllamaProvider,
-                 "mlx": MLXRouterProvider, "gemini": GeminiProvider}[name]()
+            if name == "lmstudio-heavy":
+                p = LMStudioProvider(model=inference_cfg()["heavy_model"])
+                p.name = "lmstudio-heavy"
+            else:
+                p = {"lmstudio": LMStudioProvider, "ollama": OllamaProvider,
+                     "mlx": MLXRouterProvider, "gemini": GeminiProvider}[name]()
             _PROVIDERS[name] = p
         return p
 
@@ -435,9 +442,12 @@ def route_for(task: str) -> str:
             raise LocalOnlyError(
                 f"vision task '{task}' cannot be completed locally: no local "
                 "vision model is configured (Qwen3-8B is text-only)")
-        return "lmstudio"
-    if inference_cfg().get("prefer_local") and t in LOCAL_TASKS:
-        return "lmstudio"
+        return "lmstudio-heavy" if t in HEAVY_TASKS else "lmstudio"
+    if inference_cfg().get("prefer_local"):
+        if t in HEAVY_TASKS:
+            return "lmstudio-heavy"
+        if t in LOCAL_TASKS:
+            return "lmstudio"
     return "gemini"
 
 
@@ -453,10 +463,36 @@ class InferenceService:
     def __init__(self, parallel: Optional[int] = None):
         n = parallel or int(inference_cfg().get("parallel", 1))
         self._sem = threading.BoundedSemaphore(max(1, n))
+        self._swap_runner = None  # injectable for tests; defaults to subprocess.run
         self._lock = threading.Lock()
         self.state = {"active_provider": "", "active_model": "", "active": 0,
                       "queued": 0, "requests": 0, "errors": 0,
                       "last_latency_ms": 0.0, "local_only": local_only()}
+
+    def ensure_heavy_loaded(self) -> None:
+        """Swap the resident LM Studio model to the heavy one (one at a time).
+
+        8B (4.68 GiB) + 14B (8.38 GiB) + OS/app cannot co-reside in 16 GB,
+        so a heavy request unloads the primary first. Uses the `lms` CLI;
+        failures raise InferenceUnavailable with the manual commands.
+        """
+        import subprocess
+        cfg = inference_cfg()
+        runner = self._swap_runner or subprocess.run
+        lms = str(_LMS_BIN)
+        try:
+            runner([lms, "unload", cfg["lmstudio_model"]],
+                   capture_output=True, timeout=120)
+            r = runner([lms, "load", cfg["heavy_model"], "-c",
+                        str(cfg["context_tokens"]), "--parallel", "1",
+                        "--gpu", "max"], capture_output=True, timeout=600)
+            if getattr(r, "returncode", 0) != 0:
+                raise RuntimeError(f"lms load failed rc={r.returncode}")
+        except Exception as e:
+            raise InferenceUnavailable(
+                f"could not load heavy model '{cfg['heavy_model']}' automatically "
+                f"({e}); run manually: {lms} unload {cfg['lmstudio_model']} && "
+                f"{lms} load {cfg['heavy_model']} -c {cfg['context_tokens']}") from e
 
     def _begin(self, p: Provider, local: bool):
         if local:
@@ -488,8 +524,10 @@ class InferenceService:
     def complete(self, task: str, messages, tools=None, timeout: float = 120.0,
                  max_tokens: int = 600, cancel_event=None) -> InferenceResult:
         name = route_for(task)
+        if name == "lmstudio-heavy":
+            self.ensure_heavy_loaded()
         p = provider(name)
-        local = name in ("lmstudio", "ollama", "mlx")
+        local = name in ("lmstudio", "lmstudio-heavy", "ollama", "mlx")
         self._begin(p, local)
         try:
             r = p.complete(messages, tools=tools, timeout=timeout,

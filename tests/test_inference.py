@@ -206,6 +206,34 @@ def test_inference_service_surfaces_clear_local_failure(monkeypatch):
     assert svc.state["errors"] == 1 and svc.state["active"] == 0
 
 
+def test_heavy_routing_and_swap(monkeypatch):
+    _cfg(monkeypatch, {})  # default: cloud
+    assert inference.route_for("heavy") == "gemini"
+    _cfg(monkeypatch, {"local_first": True})
+    assert inference.route_for("heavy") == "lmstudio-heavy"
+    _cfg(monkeypatch, {"local_only": True, "inference": {"heavy_model": "qwen3-14b"}})
+    assert inference.route_for("heavy") == "lmstudio-heavy"
+
+    fake = FakeProvider(text="deep answer")
+    monkeypatch.setitem(inference._PROVIDERS, "lmstudio-heavy", fake)
+    calls = []
+
+    class R:
+        returncode = 0
+
+    def runner(cmd, **kw):
+        calls.append(cmd)
+        return R()
+
+    svc = inference.InferenceService(parallel=1)
+    svc._swap_runner = runner
+    r = svc.complete("heavy", "think hard")
+    assert r.content == "deep answer"
+    assert len(calls) == 2
+    assert calls[0][1:] == ["unload", "qwen3-8b"]
+    assert calls[1][1] == "load" and "qwen3-14b" in calls[1] and "8192" in calls[1]
+
+
 def test_set_local_only_persists_and_preserves_keys(monkeypatch, tmp_path):
     path = tmp_path / "api_keys.json"
     path.write_text(json.dumps({"gemini_api_key": "secret", "user_name": "Mo"}))
