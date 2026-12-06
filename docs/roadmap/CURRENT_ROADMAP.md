@@ -1,23 +1,21 @@
 # Mark LII — Current Roadmap
 
-Baseline: Phase 0 complete 2026-12-06 (`docs/engineering/INITIAL_AUDIT.md`, 379 tests green). No production code changed yet.
+Updated 2026-12-06. Baseline from `docs/engineering/INITIAL_AUDIT.md` (379 tests) → now **482+ passed**.
 
 | Phase | Objective | State |
 |---|---|---|
-| 0 | Audit + baseline | ✅ audit docs, 379-test baseline |
-| 1 | Diagnose & repair agent failures (timeout leak, non-cancellation) | ✅ cooperative cancel/deadline in agent_team |
-| 2 | Persistent task execution engine (SQLite lifecycle, retries, recovery) | ✅ `core/task_engine.py`, 9 tests |
-| 3 | Central orchestrator + 8 configurable specialists | ✅ registry, orchestrator, tool policy, control plugin (3a–3d) |
-| 4 | Agentic Command Center | 🔄 in progress (parallel session; `hub_command*.py`) |
-| 5 | Qwen3-8B Q4_K_M in LM Studio, 8K ctx | ✅ installed, measured (12.4 tok/s, TTFT 0.4–0.7 s), 8K verified; Qwen3-14B heavy specialist added (5.4 tok/s) |
-| 6 | Model abstraction + routing + **Local Only Mode** | ✅ `core/inference.py`; Local Only enforced live; heavy swap routing |
-| 7 | Browser/desktop: structured snapshots first, risk-gated actions | ⏳ research gathered (`BROWSER_DESKTOP_RESEARCH.md`) |
-| 8 | Layered memory | 🔄 8a done: hybrid FTS5+n-gram index integrated into recall; embeddings/graph pending |
-| 9 | Skills loader + MCP registry + extension manager | ⏳ research gathered (`SKILLS_CATALOGUE.md`) |
-| 10 | Selected integrations only | ⏳ research gathered (`INTEGRATION_RESEARCH.md`) |
-| 11 | Voice provider abstraction + bounded automations | ⏳ research gathered (`VOICE_RESEARCH.md`) |
-| 12 | Profile, optimise, full regression | ⏳ baseline recorded; repeat after Phase 4 lands |
+| 0 | Audit + baseline | ✅ `INITIAL_AUDIT.md` |
+| 1 | Repair agent failures (timeout leak, non-cancellation) | ✅ cooperative cancel/deadline |
+| 2 | Persistent task execution engine | ✅ `core/task_engine.py` (9 tests, restart recovery) |
+| 3 | Orchestrator + 8 specialists + policy + control plugin | ✅ 3a registry · 3b orchestrator · 3c tool policy · 3d plugin |
+| 4 | Agentic Command Center | ✅ `hub_command.py` (7 paint tests) + themes/wiring |
+| 5 | Qwen3-8B local primary, 8K ctx | ✅ measured 12.4 tok/s, 8K verified; Qwen3-14B heavy specialist 5.4 tok/s |
+| 6 | Model abstraction + routing + Local Only Mode | ✅ `core/inference.py`, heavy swap, enforced live |
+| 7 | Browser/desktop structured interaction | 🔄 7a snapshot module done; dispatch integration pending |
+| 8 | Layered memory | 🔄 8a hybrid FTS5+n-gram index integrated into recall |
+| 9 | Skills / MCP / extension management | 🔄 9a loader ✅ 9b voice plugin ✅; 9c MCP registry in progress; extension manager pending |
+| 10 | Selected integrations | ⏳ research in `docs/research/INTEGRATION_RESEARCH.md` |
+| 11 | Voice provider abstraction + automations | ⏳ research in `docs/research/VOICE_RESEARCH.md` |
+| 12 | Profile, optimise, full regression | ⏳ baselines recorded (import 560.8 ms, ui 155 ms); 16K ctx + final report pending |
 
-Verification standard: every ✅ above is backed by committed tests or a recorded live measurement (see `IMPLEMENTATION_LOG.md`); nothing is marked complete on launch alone.
-
-Rule: do not start next phase with critical regressions open. Each phase lands with tests + docs update + logical commit.
+Rule: nothing is ✅ without committed tests or a recorded live measurement in `IMPLEMENTATION_LOG.md`.

@@ -78,3 +78,9 @@
 - 3d `9d43865` orchestrator control plugin (voice-reachable, background mission thread, real status/stop). 6 tests.
 - Full suite after each: 460 passed at 3d.
 - Limitation documented: OpenCode's model catalogue was not inspectable from this session (no models tool), so specialist subagents ran without per-agent model overrides rather than guessing model ids. Subagents used: DeepSeek model research, Phase 4 design research, tool-policy engineer, orchestrator engineer, memory engineer.
+
+## 2026-12-06 (later) — Phase 4, 7a, 9a/9b landed
+- Phase 4 `78e4fcc` Command Center finished after the VISUALS session hit its free-usage limit: hub_command.py rewritten (450 lines) to fix all reproduced defects (hub_cards.C is a function; missing QFont/QPointF imports; always-on 100ms timer; private _conn; nonexistent stats.status). Now: Local Only/inference status bar, registry roster with task-derived status, mission header, 4-group pipeline, seq-cursor activity feed, pure-snapshot paint, 500 ms poll gated on visibility, graceful unavailable states. 7 black-box paint tests (isolated child process because Qt aborts on paint exceptions). ui.py/hub_nav.py/overlay.py/agent_team.py wiring + theme work by the parallel visuals session committed together. Full suite 482 passed.
+- Phase 7a `3fd7c9a` actions/page_snapshot.py: structured a11y/DOM snapshots with stable refs + compact model text; 6 tests.
+- Phase 9a `9692f0c` core/skills.py: progressive SKILL.md loader; 8 tests. Phase 9b `b7ef6ab`: skill_library voice plugin (list/match/load/check); 6 tests.
+- Coordination: cross-session ownership map relayed via `opencode run --session`; the visuals session's quota block handed hub_command.py back to this session.
