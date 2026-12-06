@@ -84,3 +84,9 @@
 - Phase 7a `3fd7c9a` actions/page_snapshot.py: structured a11y/DOM snapshots with stable refs + compact model text; 6 tests.
 - Phase 9a `9692f0c` core/skills.py: progressive SKILL.md loader; 8 tests. Phase 9b `b7ef6ab`: skill_library voice plugin (list/match/load/check); 6 tests.
 - Coordination: cross-session ownership map relayed via `opencode run --session`; the visuals session's quota block handed hub_command.py back to this session.
+
+## 2026-12-06 (final integration) — MCP registry, browser refs, skills plugin
+- `15d2a03` Phase 9c MCP registry: stdlib stdio JSON-RPC client (initialize/tools/list/tools/call), process reaping, timeouts, env redaction, registry health rows; no `mcp` SDK needed (not installed). 13 tests; runtime config `config/mcp_servers.json` gitignored.
+- `beadfad` Phase 7b: live browser session actions snapshot/click_ref/type_ref (act by role+name, re-capture to verify); 4 fake-page tests; declaration updated.
+- `b7ef6ab` Phase 9b skill_library plugin (list/match/load/check) over the progressive loader; 6 tests.
+- Rendered Command Center screenshot committed at docs/ui/screenshots/command_center.png (offscreen grab of the real widget with seeded engine data).

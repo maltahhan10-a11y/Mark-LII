@@ -47,3 +47,6 @@ New: `hub_command.py` (view+poller <500 lines), `hub_command_graph.py` (pure sna
 
 ## Acceptance (no-mock gate)
 Graph edges only from real dependencies; pills/columns from `Task.status` verbatim; progress bar from `Task.progress`; verification panel iff recorded; feed rows == DB events (seq order); status bar == `status()` 1:1 with stale-greying on failure; buttons == engine methods, disabled per ALLOWED; timers stop on hide; feed ≤500 rows. Production files must contain no hard-coded agent names/objectives/sample tasks.
+
+## As built (2026-12-06)
+Implemented in `hub_command.py` (450 lines, hub stack index 10): status bar (Local Only badge, provider/model, active/queued, latency, LM Studio health, ctx), specialist roster from `core/agent_registry` with task-derived status in two columns, mission header (agent_team push), four-group pipeline from `TaskEngine` states, sequence-cursor activity feed via `recent_events`. Pure snapshot paint; 500 ms poll only while visible; graceful unavailable states. Rendered screenshot: `docs/ui/screenshots/command_center.png`. Tests: `tests/test_hub_command.py` (7, isolated child-process paint smoke because Qt aborts on paint exceptions).
