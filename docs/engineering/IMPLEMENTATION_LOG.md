@@ -66,3 +66,7 @@
 - 14B downloaded (8,584 MB), loaded sole-resident @8K: **12.9 s load, 5.4 tok/s, TTFT 1.6–1.9 s**, structured + tool probes pass. 8B then reloaded as primary (verified via models.call). Bench RSS field is the client process — see MODEL_COMPARISON footnote.
 - `core/inference.py`: `lmstudio-heavy` provider + `route_for` heavy tasks + `ensure_heavy_loaded()` auto-swap (unload 8B → load 14B). Suite 402 passed.
 - Coordination note: parallel Phase 4 session is building `hub_command.py` in this same tree (uncommitted at record time: hub_command.py, ui.py, hub_nav.py, overlay.py, agent_team.py). Commits here use explicit paths only; their work left unstaged.
+
+## 2026-12-06 — Phase 5 verification: 8K context stable on Qwen3-8B
+- Needle-retrieval at 3,882 tokens: correct (18.5 s). At **7,722 tokens** (the 8K edge): correct, 31.5 s round trip, HTTP 200. An over-limit (~15K) prompt is correctly rejected with HTTP 400 by the server — no silent truncation observed from the client side.
+- Real footprint with 8B loaded: llama-server RSS **4.7 GB** (weights fully resident) + LM Studio app helpers. 16K context benchmark deferred until the 8B config is proven under agent load (KV grows ~linearly; M5/16 GB budget).

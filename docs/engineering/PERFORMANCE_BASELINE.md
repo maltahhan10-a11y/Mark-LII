@@ -24,6 +24,13 @@
 | faster-whisper `base.en` STT | 0.58 s per 6.8 s speech (~12× RT) | `core/local_speech.py` |
 | Gemini Live voice | streaming native audio; quota-bound (~500 req/day free tier) | `main.py`, `brain/local_brain.py` docstring |
 
+## Measured additions (2026-12-06)
+| Metric | Value | Command |
+|---|---|---|
+| `import ui` (full UI module) | **155 ms** total (PyQt6.QtCore 57 ms, QtWidgets 37 ms, QtGui 28 ms) | `./venv/bin/python -X importtime -c "import ui"` |
+| Local Only Mode live check | text served locally; vision refused `LocalOnlyError`; config restored | `core.inference.route_for` + `models.call` |
+| Full suite (shared tree, incl. parallel Phase 4 tests) | **410 passed**, 34.7 s | `./venv/bin/python -m pytest tests/ -q` |
+
 ## Known bottlenecks to profile in Phase 12
 1. `core/models.call` worst-case: candidates × keys sequential failures before success.
 2. Three co-resident runtimes (LM Studio Electron + Ollama + in-process MLX).
