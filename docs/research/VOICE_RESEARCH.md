@@ -24,7 +24,8 @@ The gap is not "add voice". It is **lifecycle, interruption, latency visibility,
 
 - Without context compression: **audio-only sessions are limited to 15 minutes**; **audio+video sessions to 2 minutes**. Exceeding the limit terminates the session.
 - Connection lifetime is separately limited to roughly **10 minutes**.
-- **Context window compression** extends sessions to an unlimited duration; **session resumption** lets a client reconnect and continue; the server sends a **GoAway** before a connection ends.
+- **Context window compression** (sliding window) extends sessions to unlimited duration; **session resumption** lets a client reconnect using the last `SessionResumptionUpdate.new_handle`, and handles stay valid **2 hours** after termination; the server sends **GoAway** with `timeLeft` before a connection ends.
+- On `gemini-4-live`, `system_instruction` and `tools` can be **updated mid-session** without reconnecting (`send_context_update`); updates apply in order. Appending background context without triggering a turn is `send_client_content(turn_complete=False)`.
 - Implication: any long-running voice session must handle proactive reconnection and summarise/compress context, or the assistant will simply stop mid-conversation.
 
 Source: `ai.google.dev/gemini-api/docs/live-session` (session management).

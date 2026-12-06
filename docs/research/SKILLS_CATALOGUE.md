@@ -68,14 +68,20 @@ description: Research helper.
 
 ## 3. MCP: what to implement
 
-Source: MCP specification 2025-06-18 and security best practices (verified 2026-12-06).
+Source: MCP specification **2026-07-28** (current revision as of 2026-12-06) and its security-best-practices page.
 
 - JSON-RPC 2.0 over stdio or streamable HTTP.
-- Server primitives: **resources** (read-only context), **prompts** (templates), **tools** (actions).
-- Client primitives: **sampling** (server asks the host model), **roots** (filesystem boundaries), **elicitation** (server asks the user for input).
-- Capability negotiation at initialize; never assume a primitive exists.
+- Server features: **resources** (read-only context), **prompts** (templates), **tools** (actions).
+- Client features: **elicitation** (server asks the user for input). **Sampling and roots are deprecated** in 2026-07-28; do not design around them. **Logging is also deprecated.**
+- **Stateless protocol.** There is no `initialize` handshake and no protocol-level session in the current revision. Every request carries `_meta` with `io.modelcontextprotocol/protocolVersion` (required) and `clientCapabilities` (required); the server processes each request independently and must not infer state from the connection.
+- Result polymorphism: `result.resultType` is `"complete"` or `"input_required"` (multi-round-trip requests, i.e. elicitation); an absent `resultType` means `"complete"` for older servers.
+- `server/discover` returns supported versions, capabilities, and identity; optional but the clean way to select a version. Version mismatch returns `UnsupportedProtocolVersionError` (`-32022`).
 - Tool invocation requires **explicit user consent**; tool descriptions/annotations are **untrusted**; the host must show what will run and on what.
-- OAuth 2.1 for HTTP servers; RFC 9700 security best practices; no token passthrough.
+- OAuth 2.1 plus protected-resource metadata (RFC 9728) and resource indicators; RFC 9700 security practices; **no token passthrough**; prefer incremental/step-up scopes.
+- JSON Schema 2020-12 is the default dialect; clients **must not** auto-dereference network `$ref`s (SSRF) and should bound schema depth/composition (validation DoS).
+- Icons are untrusted: allow only HTTPS/`data:`, no credentials, no cross-origin redirects, verify magic bytes, and sanitise SVG.
+
+Compatibility note: this repo declares no MCP dependency yet; some transitive libraries may implement `2025-06-18` or `2025-11-25` (handshake + session IDs). If an SDK you add only supports those, isolate it behind the client adapter and do not let its session assumptions leak into Mark LII. Implement the current stateless model for new code.
 
 ### 3.1 Registry
 
@@ -89,12 +95,15 @@ Source: MCP specification 2025-06-18 and security best practices (verified 2026-
 | Tool poisoning | Hidden instructions in tool description/annotations | Show descriptions to the user; strip/flag instruction-like text; schema allowlist |
 | Rug pull | Server changes a tool after approval | Pin version/hash; diff tool schemas on update; re-consent on change |
 | Tool shadowing | Malicious server advertises a tool that overrides a trusted one | Namespaced tool IDs; trust precedence; reject duplicates |
-| Confused deputy | Proxy server acts with its own broader rights | Per-server scopes; no token passthrough; audience-bound tokens |
-| Session hijack | Stolen session id | Bound sessions, expiry, TLS, no ids in URLs/logs |
-| SSRF | Server fetches internal URLs | Egress policy; block link-local/RFC1918/loopback |
+| Confused deputy | Proxy server acts with its own broader rights | Per-client consent *before* third-party auth; per-server scopes; audience-bound tokens; no token passthrough |
+| State handle hijack | Guessed/leaked cart/workflow id used as a capability | Non-deterministic handles bound server-side to the authenticated user; never treat handle possession as auth |
+| SSRF | Server-supplied metadata/`$ref`/redirect URLs point at internal hosts | HTTPS only (loopback excepted); block RFC1918/link-local/loopback; no auto `$ref` fetch; validate every redirect hop |
+| Malicious local server | One-click config runs an arbitrary command | Show the exact un-truncated command; sandbox; restricted FS/network; no ambient credentials |
+| Malicious authorization URL | `javascript:`/shell payload in auth URL | Allow `http(s)` only; never open URLs via a shell; scheme allowlist |
 | Prompt injection via results | Resource/tool output contains instructions | Treat as data; delimiter + explicit "do not follow"; capability separation |
+| Icon/metadata XSS | SVG script or oversized image | HTTPS/`data:` only, magic-byte check, strip script, size caps |
 
-MCP authorization must not be bypassed: the client obtains tokens for the *specific* server; never forward the client's token to another service.
+MCP authorization must not be bypassed: the client obtains tokens for the *specific* server; never forward the client's token to another service. OWASP's MCP guidance also notes that the *client* is the trust anchor — third-party servers are untrusted by default.
 
 ---
 
@@ -249,8 +258,10 @@ allowed-tools: web_fetch web_search memory_recall write_file
 - Agent Skills specification — https://agentskills.io/specification
 - Agent Skills overview — https://agentskills.io
 - Claude Code skills (extensions, invocation control) — https://code.claude.com/docs/en/skills
-- MCP specification 2025-06-18 — https://modelcontextprotocol.io/specification/2025-06-18
+- MCP specification 2026-07-28 (current) — https://modelcontextprotocol.io/specification/2026-07-28
+- MCP versioning and revisions — https://modelcontextprotocol.io/specification/versioning
 - MCP security best practices — https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices
 - MCP Registry announcement — https://blog.modelcontextprotocol.io/posts/2025-09-08-mcp-registry-preview/
-- OWASP MCP Security Cheat Sheet — https://genai.owasp.org/resource/mcp-security-cheat-sheet/
+- OWASP MCP Security Cheat Sheet — https://cheatsheetseries.owasp.org/cheatsheets/MCP_Security_Cheat_Sheet.html
+- OWASP practical guide to third-party MCP servers (v1.0) — https://genai.owasp.org/resource/cheatsheet-a-practical-guide-for-securely-using-third-party-mcp-servers-1-0/
 - `anthropics/skills` — https://github.com/anthropics/skills (no detected licence; reference only)

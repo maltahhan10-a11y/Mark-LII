@@ -28,8 +28,8 @@ So Phase 7 is not "add browser control"; it is "make observation structured, act
 ### 2.2 Computer-use benchmarks and what they measure
 
 - **OSWorld** (arXiv 2404.07972): 369 real desktop/web tasks in VM environments with execution-based checkers. It measures end-to-end task success, not "did the model describe the screen".
-- **OSWorld-Verified** (2025): cleaned/re-validated subset addressing environment and checker issues; use it as the comparability baseline when quoting any agent's score.
-- **OSWorld 2.0**: 108 long-horizon workflows, median human completion ~1.6 hours. This is the regime Mark LII's "do my admin" tasks live in: dozens of steps, recovery from mistakes, state carried across apps.
+- **OSWorld-Verified** (blog, 28 Jul 2025): in-place upgrade of the 369-task suite after 300+ reported issues; task-quality and checker fixes, AWS parallel evaluation. Use it as the comparability baseline when quoting any agent's score.
+- **OSWorld 2.0** (arXiv 2606.29537): 108 long-horizon workflows, median ~1.6 h human time and ~318 tool calls (vs ~30 in OSWorld 1.0). Best reported agent completes only 20.6% at 500 steps. This is the regime Mark LII's "do my admin" tasks live in: dozens of steps, recovery from mistakes, state carried across apps.
 - **WebArena** (arXiv 2307.13854): 812 self-hosted web tasks across e-commerce/forum/CMS/gitlab-style sites; good for repeatable browser-only evals without touching the real web.
 
 Implication: a benchmark suite for Phase 7 must score **task completion + recovery**, not single-action accuracy. A 20-step task that fails at step 18 is a failure.
@@ -172,8 +172,8 @@ Metrics to record: success rate, median steps, median wall time, wrong-action ra
 - Playwright ARIA snapshots — https://playwright.dev/docs/aria-snapshots
 - Playwright MCP — https://github.com/microsoft/playwright-mcp (Apache-2.0 verified 2026-12-06)
 - OSWorld — https://arxiv.org/abs/2404.07972 ; https://os-world.github.io/
-- OSWorld-Verified — https://xlang.ai/blog/osworld-verified (July 2025; 369 tasks retained, 300+ issues fixed)
-- OSWorld 2.0 — https://arxiv.org/abs/2606.29537 ; https://github.com/xlang-ai/OSWorld-V2 (108 workflows, ~300 steps, median ~1.6 h human time)
+- OSWorld-Verified — https://xlang.ai/blog/osworld-verified (28 Jul 2025; 300+ issues fixed, AWS eval platform)
+- OSWorld 2.0 — https://arxiv.org/abs/2606.29537 (108 workflows; ~318 tool calls; median ~1.6 h human time; best agent 20.6%)
 - WebArena — https://arxiv.org/abs/2307.13854
 - Agent-S — https://github.com/simular-ai/Agent-S (Apache-2.0)
 - browser-use — https://github.com/browser-use/browser-use (MIT)

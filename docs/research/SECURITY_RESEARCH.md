@@ -107,6 +107,10 @@ This maps to LLM01, ASI01, ASI02, and the MCP "tool poisoning" class.
 - **Sandbox** servers: separate process, restricted filesystem roots, egress policy, no ambient credentials.
 - **No auto-install** from the registry; no transitive installs; no `npx -y` without a pinned version.
 - **Scopes per server**; audience-bound tokens; no token passthrough (confused deputy).
+- **Per-client consent before third-party auth** for any proxy server; echo the requesting client name, scopes, and redirect URI.
+- **State handles are capability-like:** non-deterministic, bound server-side to the authenticated user, never treated as authentication. The current MCP revision is stateless — do not assume a session.
+- **SSRF:** block RFC1918/loopback/link-local for server-supplied metadata and redirect targets; never auto-dereference network `$ref`s in tool schemas.
+- **Local servers:** show the exact command before executing; sandbox; restrict FS/network; no inherited credentials.
 - **Kill switch** per server; revoke OAuth grants on removal.
 - Skills: validate frontmatter, cap body size, scan scripts, run with timeout/cwd/env restrictions, `allowed-tools` is a ceiling not a grant.
 - Copying third-party skill text is a licence and security risk: `anthropics/skills` has **no detected licence**; AGPL projects (Basic Memory) are reference-only.
@@ -193,8 +197,10 @@ Keep a `docs/operations/SECURITY_RUNBOOK.md` once Phase 9 lands.
 - OWASP Top 10 for LLM Applications 2026 — https://genai.owasp.org/top-10-for-llm-applications-2026/
 - OWASP Top 10 for Agentic Applications 2026 — https://genai.owasp.org/top-10-for-agentic-applications-2026/
 - OWASP LLM Top 10 2025 (for continuity) — https://genai.owasp.org/llm-top-10/
-- OWASP MCP Security Cheat Sheet — https://genai.owasp.org/resource/mcp-security-cheat-sheet/
-- MCP security best practices — https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices
-- MCP authorization — https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization
+- OWASP MCP Security Cheat Sheet — https://cheatsheetseries.owasp.org/cheatsheets/MCP_Security_Cheat_Sheet.html
+- OWASP practical guide to third-party MCP servers (v1.0) — https://genai.owasp.org/resource/cheatsheet-a-practical-guide-for-securely-using-third-party-mcp-servers-1-0/
+- OWASP MCP Top 10 — https://owasp.org/projects/mcp-top-10
+- MCP security best practices (current revision) — https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices
+- MCP authorization (current revision) — https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization
 - RFC 9700 OAuth 2.0 Security Best Current Practice — https://datatracker.ietf.org/doc/html/rfc9700
 - NIST AI RMF Generative AI Profile — https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf

@@ -27,6 +27,7 @@ This is a reasonable v1. Its weaknesses are exactly the five LongMemEval abiliti
 - arXiv 2410.10813, *LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory*.
 - Five core abilities: **information extraction, multi-session reasoning, temporal reasoning, knowledge updates, abstention**.
 - 500 questions; conversations average ~115k tokens. The benchmark exists precisely because full-context performance degrades as history grows and models cannot reliably abstain.
+- **LongMemEval-V2** (arXiv 2605.12493, May 2026) moves from user chat history to *web-agent environment experience*: 451 questions across static state recall, dynamic state tracking, workflow knowledge, environment gotchas, and premise awareness, with histories up to 500 trajectories / 115M tokens. Best reported method 72.5% vs 48.5% for the strongest RAG baseline; coding-agent retrieval is accurate but high-latency. This is the right frame for the procedural/environment memory Mark LII needs for browser and desktop work.
 
 Implication: Phase 8 must test all five, not just "can it find a keyword". A memory system that always answers is worse than one that says "I don't have that".
 
@@ -68,7 +69,7 @@ Verdict: borrow the model, not the deployment. Running Neo4j plus per-message LL
 
 ### 2.6 Survey context
 
-- arXiv 2512.13564, *Memory in the Age of AI Agents* — taxonomy of memory **forms** (token-level, parametric, structured), **functions** (factual, experiential, working), and **dynamics** (formation, evolution, retrieval). Useful vocabulary for deciding which layer a fact belongs to; not an implementation.
+- arXiv 2512.13564, *Memory in the Age of AI Agents* — taxonomy of memory **forms** (token-level, parametric, latent), **functions** (factual, experiential, working), and **dynamics** (formation, evolution, retrieval). Useful vocabulary for deciding which layer a fact belongs to; not an implementation.
 
 ---
 
@@ -195,7 +196,7 @@ Target: all pass, and recall latency <50 ms for 1k items on the M5. Do not claim
 ## 5. Sources
 
 - LongMemEval — https://arxiv.org/abs/2410.10813
-- LongMemEval-V2 (multimodal web-agent trajectories, 451 items) — https://arxiv.org/abs/2605.12493
+- LongMemEval-V2 (web-agent environment experience, 451 questions) — https://arxiv.org/abs/2605.12493
 - Zep — https://arxiv.org/abs/2501.13956 (full text used for tables/architecture)
 - Graphiti — https://github.com/getzep/graphiti (Apache-2.0; local-LLM and structured-output notes)
 - Mem0 — https://arxiv.org/abs/2504.19413 ; https://github.com/mem0ai/mem0 (Apache-2.0)

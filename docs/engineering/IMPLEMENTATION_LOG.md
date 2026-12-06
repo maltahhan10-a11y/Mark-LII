@@ -51,3 +51,13 @@
 - Ready notes: `ORCHESTRATION_RESEARCH.md` (TaskEngine mapping, verifier, eval suite), `BROWSER_DESKTOP_RESEARCH.md` (ARIA/AX first, risk tiers, confirmation, OSWorld-style evals), `MEMORY_RESEARCH.md` (five layers, bi-temporal SQLite schema, consolidation write path, eval gate), `SKILLS_CATALOGUE.md` (SKILL.md spec, MCP registry/threats, candidate skills), `INTEGRATION_RESEARCH.md` (capability permissions, OAuth, first release set), `VOICE_RESEARCH.md` (Gemini Live limits, provider seam, barge-in, bounded automations), `SECURITY_RESEARCH.md` (OWASP LLM/Agentic 2026 invariants).
 - Licences re-verified via GitHub API; register corrected (playwright-mcp Apache-2.0, PersonalJarvis Apache-2.0, `anthropics/skills` no detected licence, Basic Memory AGPL-3.0).
 - No production code touched; research only. Test baseline unchanged.
+
+## 2026-12-06 — Research revision pass: links, MCP revision, Phase 12 note
+- Re-checked all 61 cited URLs (all 2xx). Fixed two broken sources: OWASP MCP cheat sheet moved to `cheatsheetseries.owasp.org`; MCP links updated from 2025-06-18 to the current **2026-07-28** revision.
+- MCP section corrected for the current spec: stateless (no `initialize`, no protocol sessions), `server/discover`, `resultType`/MRTR, sampling and roots deprecated, state-handle hijacking replaces session hijacking, `$ref`/SSRF and icon-handling controls. Threat model table updated accordingly.
+- Voice note: added session-resumption handle validity (2 h), `GoAway.timeLeft`, and mid-session `system_instruction`/`tools` updates on `gemini-4-live`.
+- Browser note: OSWorld-Verified and OSWorld 2.0 figures corrected against primary sources (108 workflows, ~318 tool calls, median ~1.6 h, best 20.6%).
+- Memory note: LongMemEval-V2 described accurately (environment experience, 451 questions, 72.5% best vs 48.5% RAG); survey taxonomy corrected.
+- New `docs/research/EVALUATION_RESEARCH.md` (Phase 12): TTFT/ITL/p95 definitions, measurement protocol, judge biases + pass^k, perf budgets, profiling tools, ordered plan from the recorded bottlenecks.
+- Filled the 14B measured row in `MODEL_COMPARISON.md` from the completed bench (`qwen3-14b-bench-2026-12-06.json`): 5.4 tok/s, TTFT 1.56–1.86 s, tool call + structured output pass. Memory stays labelled as an estimate; the JSON's RSS fields are the bench client, not the model.
+- Research only; no production code or tests changed.
