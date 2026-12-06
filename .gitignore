@@ -163,6 +163,8 @@ plugins/_pending_*.py
 config/tasks.db
 config/tasks.db-wal
 config/tasks.db-shm
+# MCP server runtime config (may hold tokens in env); example is committed
+config/mcp_servers.json
 
 # JARVIS Drive (iOS): copied from orb3d/ at build time
 ios/JarvisDrive/JarvisDrive/car/vendor/
