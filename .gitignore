@@ -169,3 +169,6 @@ config/mcp_servers.json
 # JARVIS Drive (iOS): copied from orb3d/ at build time
 ios/JarvisDrive/JarvisDrive/car/vendor/
 ios/JarvisDrive/**/xcuserdata/
+
+# Memory eval scratch DBs (artifacts, never committed)
+research/memory-evals/*.db

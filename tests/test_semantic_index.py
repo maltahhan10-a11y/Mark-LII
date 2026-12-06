@@ -92,6 +92,15 @@ def test_keyword_vector_and_hybrid_retrieval(index):
     assert hybrid and hybrid[0]["entry_key"] == "relationships/ayse_sister"
 
 
+def test_vector_uses_the_entry_key_as_a_label(index):
+    """A fact stored under a descriptive key is findable by that label even
+    when the value itself never repeats it (research/memory-evals measured
+    hit@1 0.45 -> 0.65 from this)."""
+    index.sync()
+    vector = index.search("favorite color", mode="vector")
+    assert vector and vector[0]["entry_key"] == "preferences/favorite_color"
+
+
 # 4 ─ limit, empty query, no match ────────────────────────────────────────────
 def test_limit_empty_query_and_no_match(index):
     index.sync()

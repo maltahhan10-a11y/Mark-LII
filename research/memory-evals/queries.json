@@ -1,0 +1,31 @@
+{
+  "note": "Small synthetic retrieval set. Not a benchmark; indicative only. Buckets: literal, paraphrase, cross-lingual, distractor, no-answer. 'expect' lists acceptable entry keys.",
+  "queries": [
+    {"q": "What is my home city?", "expect": ["identity/home_city"], "bucket": "literal"},
+    {"q": "When does the apartment lease renew?", "expect": ["notes/lease"], "bucket": "literal"},
+    {"q": "What is my blood type?", "expect": ["notes/blood_type"], "bucket": "literal"},
+    {"q": "Which garage services the Land Cruiser?", "expect": ["notes/car_service"], "bucket": "literal"},
+
+    {"q": "Where do I live?", "expect": ["identity/home_city"], "bucket": "paraphrase"},
+    {"q": "Do I have any allergies?", "expect": ["notes/allergy"], "bucket": "paraphrase"},
+    {"q": "Who fixes my computers?", "expect": ["relationships/friend_omar"], "bucket": "paraphrase"},
+    {"q": "What big purchase am I planning?", "expect": ["wishes/purchase"], "bucket": "paraphrase"},
+    {"q": "Which cafe do I like?", "expect": ["notes/coffee_shop"], "bucket": "paraphrase"},
+    {"q": "When does my passport run out?", "expect": ["notes/passport"], "bucket": "paraphrase"},
+    {"q": "What time of day should people book me?", "expect": ["preferences/meeting_time"], "bucket": "paraphrase"},
+    {"q": "How should you answer me?", "expect": ["preferences/reply_style"], "bucket": "paraphrase"},
+
+    {"q": "أين أسكن؟", "expect": ["identity/home_city"], "bucket": "cross-lingual"},
+    {"q": "متى ينتهي جواز سفري؟", "expect": ["notes/passport"], "bucket": "cross-lingual"},
+    {"q": "ما هي فصيلة دمي؟", "expect": ["notes/blood_type"], "bucket": "cross-lingual"},
+
+    {"q": "When is my sister's birthday?", "expect": ["relationships/sister"], "bucket": "distractor"},
+    {"q": "What insurance do I have?", "expect": ["notes/insurance"], "bucket": "distractor"},
+    {"q": "What is my goal for this quarter?", "expect": ["projects/q3_goal"], "bucket": "distractor"},
+    {"q": "Where do I park?", "expect": ["notes/parking"], "bucket": "distractor"},
+    {"q": "What is the wifi admin page?", "expect": ["notes/wifi"], "bucket": "distractor"},
+
+    {"q": "What is my dog's name?", "expect": [], "bucket": "no-answer"},
+    {"q": "Which school do my children attend?", "expect": [], "bucket": "no-answer"}
+  ]
+}

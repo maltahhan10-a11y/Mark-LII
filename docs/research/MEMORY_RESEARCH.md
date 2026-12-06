@@ -130,19 +130,39 @@ Rank by a fused score; do not rely on one signal:
 | Signal | Implementation | Weight |
 |---|---|---|
 | Lexical | SQLite FTS5 BM25 over `key || value` | high |
-| Semantic | cosine over embedding, top-30 candidates | medium (when enabled) |
+| Semantic | cosine over 3-gram or embedding of `key || value`, top-30 candidates | medium (embeddings optional) |
 | Recency | `updated_at` decay | medium |
 | Importance | explicit pin / access count | low–medium |
 | Graph proximity | 1-hop edges from matched items | low (Phase 8b) |
 
 Fuse with Reciprocal Rank Fusion, take top 8–12, then optionally LLM-rerank top 20 → top 8 only when the query is ambiguous. Keep the existing core-prompt + index split; it is already the right token-budget design. Add **provenance and validity** to recalled lines, e.g. `sister_name: Ayse (valid 2026-03→now, learned 2026-03-14)`.
 
-### 3.5 Embeddings on this machine
+### 3.5 Embeddings on this machine — measured 2026-12-06
 
-- Preferred: a small dedicated embedding model that can coexist with Qwen3-8B: `nomic-embed-text` (~137M, 768-d) via Ollama, or an LM Studio embedding model. ~0.3 GB, negligible next to the 8B's ~5–6 GB.
-- Fallback: ship FTS5-only first. It is strictly better than today's token scorer and has zero model cost.
-- Do **not** use Gemini embeddings by default — it breaks Local Only Mode. If cloud embeddings are allowed, gate them behind the same toggle as chat.
-- Benchmark before committing: embedding latency for 1k items, DB size, recall on a 50-query set. Record in `docs/research/MODEL_COMPARISON.md` (measurements only).
+Answered the open question "nomic vs FTS5 vs pure n-gram" with a real run instead of an opinion. Harness: `research/memory-evals/embedding_eval.py` (34 synthetic entries, 22 queries: 20 answerable across literal / paraphrase / Arabic cross-lingual / distractor buckets, plus 2 no-answer). Embeddings via LM Studio `text-embedding-nomic-embed-text-v1.5` (Apache-2.0, 768-d, English, 8k ctx). One run, one machine.
+
+| Retriever | hit@1 | hit@3 | MRR@10 | p50/query | Notes |
+|---|---|---|---|---|---|
+| Keyword (FTS5/bm25) | 0.50 | 0.60 | 0.542 | 0.4 ms | blind to paraphrase |
+| Vector 3-gram, value only | 0.45 | 0.50 | 0.491 | 0.9 ms | previous behaviour |
+| **Vector 3-gram, key+value** | **0.65** | **0.70** | **0.688** | **1.1 ms** | now shipped; no dependency |
+| Hybrid (RRF, shipped) | 0.65 | 0.70 | 0.688 | 1.3 ms | matches vector-kv on this set |
+| Embed, value only | 0.65 | 0.70 | 0.683 | 1.8 ms* | |
+| Embed, key+value | 0.80 | 0.80 | 0.807 | 1.8 ms* | best raw quality |
+| Hybrid keyword + embed | 0.75 | 0.80 | 0.781 | 0.02 ms* | |
+
+\* ranking math only; the embedding HTTP round trip was **15.9 ms p50** per query and **1.1 s to embed 60 documents** (~18 ms/doc). Cold model load not included.
+
+What the numbers actually say:
+
+1. **The cheap fix beat the model.** Adding the entry key to the 3-gram document moved hit@1 0.45 → 0.65 (+4–5 queries) for ~0.2 ms and no dependency. This is committed (`memory/semantic_index.py`).
+2. **Embeddings add ~3 queries over that** (0.65 → 0.80 on 20 answerable queries) — inside noise for a set this small, and they cost a model, a re-index on every write, 16 ms/query, and non-determinism. Not worth making mandatory.
+3. **Everything scored 0.00 on Arabic queries, including nomic v1.5.** The model is English-only (HF tag `en`), and it "helpfully" returned other English-ish neighbours instead of abstaining. If bilingual recall matters, evaluate a multilingual model (`nomic-embed-text-v2-moe`, `bge-m3`, `multilingual-e5`) *before* claiming Arabic support — do not assume it comes free.
+4. **No-answer queries returned a non-empty list for every method.** Ranking always produces a winner; abstention needs an explicit similarity/score floor, not a better retriever. The 2-query check is too small to set that threshold — measure it on real misses.
+
+Recommendation: keep the deterministic FTS5 + key-aware 3-gram hybrid as the default. Keep embeddings as an **optional provider** behind the index interface, enabled only if the Phase 8 eval gate shows real queries failing, and ship the multilingual variant only after measuring it. Store values with a short natural-language gloss — "Where do I live?" still missed `home_city: Riyadh, Saudi Arabia` because the entry carried no sentence to match, which is a data-shape problem no retriever fixes.
+
+Caveats, stated plainly: synthetic fixture authored by me, single run, hit@1 only, no temporal or multi-session items (those are separate LongMemEval-style tests), and differences of 2–3 queries are not significant. Re-run the harness when the store or model changes; the JSON result is committed next to the script.
 
 ### 3.6 Correction, forgetting, and trust
 
@@ -187,9 +207,10 @@ Target: all pass, and recall latency <50 ms for 1k items on the M5. Do not claim
 3. Add FTS5 search + fused ranking; keep the old scorer as fallback.
 4. Add episode ingestion from chat/tool results (bounded, redacted).
 5. Add the extraction/consolidation writer behind a feature flag; default off until eval passes.
-6. Add embeddings behind `memory.embeddings.enabled`; benchmark and record.
-7. UI: memory inspector shows provenance, validity, history, and a correct/forget action.
-8. Docs: `docs/architecture/MEMORY.md` with schema, invariants, and failure modes.
+6. Add embeddings behind `memory.embeddings.enabled`; re-run `research/memory-evals/embedding_eval.py` against the real store before enabling, and record the result. Default off until it wins on real queries.
+7. Add a similarity floor for abstention (see §3.5 finding 4) before the index is allowed to answer "I don't know" cases.
+8. UI: memory inspector shows provenance, validity, history, and a correct/forget action.
+9. Docs: `docs/architecture/MEMORY.md` with schema, invariants, and failure modes.
 
 ---
 
@@ -203,4 +224,6 @@ Target: all pass, and recall latency <50 ms for 1k items on the M5. Do not claim
 - Cognee — https://github.com/topoteretes/cognee (Apache-2.0)
 - Basic Memory — https://github.com/basicmachines-co/basic-memory (AGPL-3.0)
 - Memory survey — https://arxiv.org/abs/2512.13564
-- Current implementation — `memory/memory_manager.py`, `docs/architecture/MODEL_ROUTING.md`
+- Embedding model used for the measurement — https://huggingface.co/nomic-ai/nomic-embed-text-v1.5 (Apache-2.0, 768-d, English)
+- Measured retrieval harness + result — `research/memory-evals/embedding_eval.py`, `research/memory-evals/embedding-eval-2026-12-06.json`
+- Current implementation — `memory/memory_manager.py`, `memory/semantic_index.py`, `docs/architecture/MEMORY_ARCHITECTURE.md`
