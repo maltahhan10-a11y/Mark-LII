@@ -1,0 +1,59 @@
+# Research ledger — Mark LII
+
+**Purpose.** Single place to see what research exists, which roadmap phase consumes it, and what is still open. Other sessions should read this before starting a phase, then read the linked note.
+
+**State of tree when written:** `34c1edd` (Phase 4 handoff committed; 400 tests green). Research is file-based because sessions cannot message each other directly.
+
+**Status legend:** `READY` = cited note written, implementers can act · `PARTIAL` = useful but gaps · `OPEN` = not started · `OWNED:<session>` = another session is producing it — do not duplicate.
+
+---
+
+## 1. Coverage
+
+| Topic | Phase | Status | Deliverable | Notes |
+|---|---|---|---|---|
+| Orchestration, delegation, verification | 3 | READY | [`ORCHESTRATION_RESEARCH.md`](ORCHESTRATION_RESEARCH.md) | Maps Anthropic patterns + OpenAI Agents SDK primitives onto the existing TaskEngine. |
+| Command center / UI references | 4 | `OWNED:phase4-session` | `DESIGN_REFERENCES.md` | Phase 4 session has a design subagent studying PersonalJarvis. Not duplicated here. Consume `docs/ui/PHASE4_HANDOFF.md` for the binding contract. |
+| Browser + desktop control | 7 | READY | [`BROWSER_DESKTOP_RESEARCH.md`](BROWSER_DESKTOP_RESEARCH.md) | Aligns with existing `actions/browser_control.py` (Playwright) and `core/ax_tree.py` (macOS AX + set-of-marks). |
+| Layered memory, provenance, correction | 8 | READY | [`MEMORY_RESEARCH.md`](MEMORY_RESEARCH.md) | Compares Mem0 / Zep-Graphiti / Cognee / Basic Memory against the current JSON store. Recommends evolve-in-place. |
+| Skills (SKILL.md) + MCP + extensions | 9 | READY | [`SKILLS_CATALOGUE.md`](SKILLS_CATALOGUE.md) | Agent Skills format, MCP 2025-06-18, registry preview, security controls, candidate catalogue. |
+| Integrations + permissions | 10 | READY | [`INTEGRATION_RESEARCH.md`](INTEGRATION_RESEARCH.md) | Candidate matrix, OAuth/token handling, per-integration permission schema, explicit "do not build" list. |
+| Voice providers + automations | 11 | READY | [`VOICE_RESEARCH.md`](VOICE_RESEARCH.md) | Gemini Live limits, OpenAI Realtime, Pipecat/LiveKit patterns, latency budget, barge-in, reconnect. |
+| Security across phases | cross-cutting | READY | [`SECURITY_RESEARCH.md`](SECURITY_RESEARCH.md) | OWASP LLM 2026 + Agentic 2026 lists, MCP threat model, memory poisoning, controls mapped to this repo. |
+| Repository adoption register | cross-cutting | READY | [`REPOSITORY_RESEARCH.md`](REPOSITORY_RESEARCH.md) | Licences verified via GitHub API on 2026-12-06. |
+| Model measurements | 5–6, 12 | PARTIAL | [`MODEL_COMPARISON.md`](MODEL_COMPARISON.md) | Only measured data. Do not infer numbers. 14B install was in progress in `34c1edd`; re-benchmark before quoting. |
+
+---
+
+## 2. What implementers should take from each note
+
+- **Phase 3:** orchestrator = planner/router, not a second brain. Specialists get a bounded task envelope and return evidence. Max depth 2, max 8 agents, no cycles, one shared inference queue. Reuse TaskEngine statuses/events; do not invent a parallel state machine.
+- **Phase 4:** see `docs/ui/PHASE4_HANDOFF.md` first. This ledger does not redefine it.
+- **Phase 7:** structured observation before pixels. `ariaSnapshot()`/AX tree first, screenshot + numbered elements as fallback. Risk-tier every action; confirm irreversible/external actions. Treat page/app text as untrusted.
+- **Phase 8:** keep JSON working; add SQLite + embeddings + provenance behind the same API. Bi-temporal validity, invalidation instead of deletion, ADD/UPDATE/DELETE/NOOP writes. Do not run Neo4j for a single-user desktop app yet.
+- **Phase 9:** implement the SKILL.md format (progressive disclosure), not a marketplace. MCP client with per-server consent, pinned versions, schema-diff on update, tool allowlist.
+- **Phase 10:** three integrations done properly beats thirty shallow ones. Read-only default, per-scope consent, tokens in Keychain, kill switch. Composio conflicts with Local Only Mode — do not make it the default auth path.
+- **Phase 11:** provider abstraction around Gemini Live; session manager for reconnect/summarisation; barge-in must cancel TTS + LLM stream; persist transcripts to memory. Target <1.2 s perceived response, <200 ms barge-in.
+- **Cross-cutting:** every external string is data, not instructions. Every irreversible action has an approval gate. Every tool call is logged. No secret ever enters a prompt.
+
+---
+
+## 3. Open questions for other sessions
+
+| # | Question | Owner | Why it matters |
+|---|---|---|---|
+| 1 | Does Phase 3 land an agent registry file, or is the Phase 4 interim JSON shape final? | Phase 3 implementer | Phase 4 already codes defensively; a schema change breaks inspector/cards. |
+| 2 | Local embedding model choice: Ollama `nomic-embed-text` vs LM Studio embedding vs pure FTS5 first. Benchmark on M5/16 GB. | Phase 8 | Determines memory schema (BLOB vs external service) and whether vector search ships at all. |
+| 3 | Which 3 integrations are actually wanted first? | User | Phase 10 note proposes Home Assistant, Todoist, Google Calendar read/write as the sane starters. |
+| 4 | Is OpenAI Realtime an approved cloud provider, or is Gemini Live the only voice cloud path? | User / Phase 11 | Affects provider interface and Local Only behaviour. |
+| 5 | Should skills be user-editable files in-repo or a managed directory under app data? | Phase 9 | Affects upgrade/merge behaviour and backup. |
+| 6 | Is macOS-only acceptable for desktop control, or is Windows/Linux parity required? | User | `core/ax_tree.py` is macOS-only today; Playwright is cross-platform. |
+
+---
+
+## 4. Method + limitations
+
+- `websearch` is unavailable in this environment (HTTP 402). Discovery used direct primary sources and DuckDuckGo HTML; every note cites the exact page used.
+- Benchmark numbers are quoted **as reported by the source**, not reproduced locally. Local performance claims come only from `research/model-evaluations/` and `docs/engineering/PERFORMANCE_BASELINE.md`.
+- Licences were read from the GitHub API (`license.spdx_id`) on 2026-12-06, not from memory. Re-check before vendoring code.
+- Research notes are decision support, not specs. Where a note recommends an approach, it is labelled **Recommendation** and can be overridden by the phase owner.
