@@ -2,7 +2,7 @@
 
 **Purpose.** Single place to see what research exists, which roadmap phase consumes it, and what is still open. Other sessions should read this before starting a phase, then read the linked note.
 
-**State of tree when written:** `b42d920` — includes `fe1e063` (Phase 4 spec + `TaskEngine.recent_events`) and `40f24f4` (DeepSeek/14B evaluation); 400+ tests green. Research is file-based because sessions cannot message each other directly.
+**State of tree when last revised:** `553a5c1` (Phase 6.1 heavy-model routing) with research at `d63d9ff`; includes `fe1e063` (Phase 4 spec + `TaskEngine.recent_events`) and `40f24f4` (DeepSeek/14B evaluation); 402 tests green. Research is file-based because sessions cannot message each other directly.
 
 **Status legend:** `READY` = cited note written, implementers can act · `PARTIAL` = useful but gaps · `OPEN` = not started · `OWNED:<session>` = another session is producing it — do not duplicate.
 
@@ -30,6 +30,7 @@
 
 - **Phase 3:** orchestrator = planner/router, not a second brain. Specialists get a bounded task envelope and return evidence. Max depth 2, max 8 agents, no cycles, one shared inference queue. Reuse TaskEngine statuses/events; do not invent a parallel state machine.
 - **Phase 4:** see `docs/ui/PHASE4_HANDOFF.md` first. This ledger does not redefine it.
+- **Phase 6:** routing is code now (`553a5c1`): `route_for('heavy'|'reasoning'|'deep-reasoning'|'code-heavy')` → `lmstudio-heavy`, with `ensure_heavy_loaded()` unloading the 8B first. Budget for 12.9 s cold load and 5.4 tok/s — a heavy task is a deliberate, visible pause, not a chat turn.
 - **Phase 7:** structured observation before pixels. `ariaSnapshot()`/AX tree first, screenshot + numbered elements as fallback. Risk-tier every action; confirm irreversible/external actions. Treat page/app text as untrusted. Accumulate per-origin workflow memory with expiry and premise-awareness checks (§2.5).
 - **Phase 8:** keep JSON working; add SQLite + embeddings + provenance behind the same API. Bi-temporal validity, invalidation instead of deletion, ADD/UPDATE/DELETE/NOOP writes. Do not run Neo4j for a single-user desktop app yet. Include an environment-experience layer (per-site/app workflows, gotchas) alongside user facts — LongMemEval-V2 shows static RAG misses this.
 - **Phase 9:** implement the SKILL.md format (progressive disclosure), not a marketplace. MCP client with per-server consent, pinned versions, schema-diff on update, tool allowlist.

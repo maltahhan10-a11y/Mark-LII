@@ -20,7 +20,7 @@ Rule: no model is selected on marketing benchmarks. Numbers below are measured o
 
 \* Measured 2026-12-06 with `research/model-evaluations/bench_lmstudio.py` (non-streaming 194-token completion in 15.61 s; streaming generation probe consistent). Machine was also running desktop apps — treat as a floor, re-measure idle in Phase 12. Warm first request 1.11 s; cold load 19.72 s via `lms load -c 8192 --parallel 1 --gpu max`.
 
-† Measured 2026-12-06 in the same bench pass (`qwen3-14b-bench-2026-12-06.json`): 171 completion tokens in 31.66 s = 5.4 tok/s; warm TTFT 1.56 s (short prompt) and 1.80 s (generation), structured output and native tool call both passed. RSS fields in that file are the bench client process (~1.7 GB), not the model — do not read them as model footprint. Re-measure idle with the model loaded before quoting.
+† Measured 2026-12-06 in the same bench pass (`qwen3-14b-bench-2026-12-06.json`): 171 completion tokens in 31.66 s = 5.4 tok/s; warm TTFT 1.56 s (short prompt) and 1.80 s (generation), structured output and native tool call both passed. Cold load 12.9 s via `lms load -c 8192 --parallel 1 --gpu max` (8B must be unloaded first; 8B+14B do not co-reside in 16 GB). RSS fields in that file are the bench client process (~1.7 GB), not the model — do not read them as model footprint. Re-measure idle with the model loaded before quoting.
 
 ## Memory budget check (Qwen3-8B Q4_K_M @ 8K)
 Weights ~4.9 GB (file ~4.4–5.0 GB) + KV cache 8K ~0.4–0.8 GB + runtime ~0.5 GB ≈ 6 GB. Plus macOS ~3.5 GB, Mark LII ~1.5 GB, browser 1–2 GB → fits in 16 GB with ~3 GB headroom. 16K context only after 8K is stable (KV roughly doubles). Fill measured columns after Phase 5 benchmark; do not estimate tok/s.
