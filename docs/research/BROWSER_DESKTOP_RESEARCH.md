@@ -60,7 +60,7 @@ Browser/desktop competence is not only per-step perception; an agent gets better
 
 Design consequence: write these as **scoped, expiring facts keyed by origin/app**, not as prose in a general memory blob —
 
-- key: `origin` (e.g. `https://example.com`) or app bundle id;
+- key: the site's registrable origin (scheme ignored) or the app bundle id;
 - fields: workflow steps as an ordered action list with stable selectors/roles where possible, observed constraints, last-verified timestamp;
 - **invalidate on failure or layout change**, and re-verify a stored workflow before replaying it (premise awareness);
 - never store credentials, tokens, or full page text in this layer; never let a page's own text write into it (injection → memory poisoning).
