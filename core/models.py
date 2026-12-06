@@ -81,6 +81,14 @@ _REGISTRY: dict[str, tuple[str, ...]] = {
 
 DEFAULT_TASK = "text"
 
+def _safe_local_only() -> bool:
+    try:
+        from core import inference
+        return inference.local_only()
+    except Exception:
+        return False
+
+
 # Aliases, so a caller can say what it is doing rather than look up a key.
 _ALIASES = {
     "chat": "text", "summary": "text", "summarize": "text", "write": "text",
@@ -218,7 +226,33 @@ def call(task: str, contents, config_overrides: dict | None = None,
     Walks the candidate list on failure, so a retired model id degrades to the
     next one instead of surfacing as an error. Returns the raw genai response;
     raises RuntimeError only when every candidate has failed.
+
+    Phase 6 (core/inference.py): plain-text tasks may divert to the shared
+    local model (LM Studio) when configured `prefer_local`/`local_first`, and
+    MUST divert when Local Only Mode is on — in which case a local failure is
+    an error, never a silent cloud fallback. Tool-history/image contents stay
+    on the Gemini path (their part types are Gemini-specific).
     """
+    try:
+        from core import inference as _inf
+        if _inf.should_use_local(task, contents):
+            try:
+                return _inf.local_response(task, contents, config_overrides)
+            except _inf.LocalOnlyError:
+                raise
+            except Exception:
+                if _inf.local_only():
+                    raise
+                # prefer_local only: local failed, fall through to cloud.
+    except RuntimeError:
+        raise
+    except Exception:
+        pass  # inference layer unavailable — behave exactly as before
+    if _safe_local_only():
+        raise RuntimeError(
+            "Local Only Mode is on and this task cannot be completed locally "
+            "(tool history or images require a cloud model). Disable Local "
+            "Only Mode in config to allow it.")
     keys = [api_key.strip()] if api_key and api_key.strip() else api_keys()
     if not keys:
         raise RuntimeError("No Gemini API key is configured.")

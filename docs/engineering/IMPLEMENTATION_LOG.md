@@ -1,0 +1,24 @@
+# Implementation log
+
+## 2026-12-06 — Phase 0: audit + baseline (complete)
+- Inspected all entry points/subsystems; live checks of LM Studio 0.4.29+2, Ollama, config, processes.
+- Tests baseline: **379 passed** in 32.2 s.
+- Wrote `INITIAL_AUDIT.md`, `PERFORMANCE_BASELINE.md`, `FAILURE_ANALYSIS.md`, `CURRENT_ROADMAP.md`, research register + doc skeletons under `docs/architecture`, `docs/research`, `docs/operations`, `docs/ui`.
+- Key findings: no Local Only Mode; local LLM config dead (`llm_*` unset, defaults to unpulled llama3.2); `local_first=false`; three disconnected agent mechanisms, none persistent; no skills/MCP; Ollama 27B model exceeds RAM.
+- User decision: Phases 5+6 first, then 1–4.
+
+## 2026-12-06 — Phase 6 (code): model abstraction + routing + Local Only Mode (complete, tests green)
+- New `core/inference.py`: providers `lmstudio`/`ollama`/`mlx`/`gemini` behind one interface (complete/stream/healthy/models, cancellation events, typed errors); `route_for(task)`; `InferenceService` single-flight queue (parallel=1) with status for Phase 4; `set_local_only()` persists config preserving all keys.
+- `core/models.call`: plain-text tasks divert to LM Studio when `prefer_local`/`local_first`; Local Only Mode hard-blocks cloud (clear error, no fallback, verified by tests). Tool-history/image contents stay on Gemini path (part types are Gemini-specific — documented).
+- New `tests/test_inference.py`: 13 tests (routing, provider parsing/streaming/cancel with mocked HTTP, diversion, local-only never-fallback, queue serialisation).
+- Full suite: **392 passed** (379 baseline + 13 new), no regressions.
+- Docs: `MODEL_ROUTING.md`, `MODEL_COMPARISON.md`, `LOCAL_MODELS.md`.
+
+## 2026-12-06 — Phase 5: Qwen3-8B local install (complete)
+- Licence: `lmstudio-community/Qwen3-8B-GGUF` (bartowski), base `Qwen/Qwen3-8B`, **Apache-2.0**. Downloaded `Qwen3-8B-Q4_K_M.gguf` (4,794 MB, SHA-256 `a7676d257b10f3ce23aedba45e64ba61a5aa295f0009d87c5627f6c026a8f35f`) into `~/.lmstudio/models/lmstudio-community/Qwen3-8B-GGUF/` via direct HF curl (`lms get` staff-pick search rejected the path). LM Studio 0.4.29+2 recognises it as `qwen3-8b` (5.03 GB in `lms ls`).
+- Server started (`lms server start`, :1234); pinned load `lms load qwen3-8b -c 8192 --parallel 1 --gpu max` → **19.7 s load, 4.68 GiB**.
+- Config keys set in `config/api_keys.json` (all 41 existing keys preserved): `llm_provider=openai`, `llm_url`, `llm_model=qwen3-8b`, `local_first=true`, `local_only=false`, `inference{...}`. This revives the previously dead `llm_client` local path.
+- **Measured benchmark** (`research/model-evaluations/qwen3-8b-bench-2026-12-06.json`): TTFT warm 0.40–0.69 s; throughput **12.4 tok/s**; structured-output probe parsed; tool-call probe correct; LM Studio RSS 6.2–6.5 GB loaded.
+- **Bug found & fixed:** Qwen3 thinking mode returns empty `content` (budget burned in `reasoning_content`); LM Studio ignores `chat_template_kwargs`. `LMStudioProvider` now appends `/no_think` for qwen3 models (live-verified). Health-gated diversion + `MARKLII_NO_LOCAL=1` test kill-switch added; `tests/conftest.py` sets it so the suite stays hermetic under the live local-first config.
+- Verified end-to-end: `core.inference.SERVICE.status()` healthy; `core.models.call("text", …)` diverted locally and answered. Full suite **392 passed**.
+- Not done (by design): Ollama `qwen3.8:27b` (17.7 GB > RAM) left on disk untouched — recommend user removes it to reclaim space; 16K context deferred until 8K proven under agent load (Phase 12 re-measure idle).

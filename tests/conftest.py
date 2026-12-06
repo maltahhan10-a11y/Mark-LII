@@ -4,6 +4,10 @@ so the session's one QApplication is made here, first, with one."""
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Hermetic inference: never divert models.call to a real local server in
+# tests (live config may prefer local). Inference tests that exercise
+# diversion delete this explicitly.
+os.environ.setdefault("MARKLII_NO_LOCAL", "1")
 try:
     from PyQt6.QtCore import QCoreApplication, Qt
     from PyQt6 import QtWebEngineWidgets  # noqa: F401
