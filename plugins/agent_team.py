@@ -119,6 +119,19 @@ def _context(a: dict) -> str:
 
 
 def _step(a, text):
+    """Cooperative cancellation point between an agent's phases.
+
+    Phase 1 repair: the old watchdog marked a timed-out agent "failed" but
+    its worker thread kept running to completion (wasted model calls, files
+    written after the mission reported failure). Threads cannot be killed,
+    so each phase boundary now checks the mission cancel flag and the
+    agent deadline and aborts the work cooperatively.
+    """
+    if M.get("cancel") is not None and M["cancel"].is_set():
+        raise RuntimeError("mission stopped")
+    t0 = a.get("t0")
+    if t0 is not None and time.time() - t0 > AGENT_TIMEOUT:
+        raise TimeoutError("agent deadline exceeded")
     a["step"] = text
 
 
