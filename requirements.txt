@@ -36,3 +36,11 @@ qrcode[pil]
 httpx
 pyobjc-framework-LocalAuthentication; sys_platform == 'darwin'
 pyobjc-framework-ApplicationServices; sys_platform == 'darwin'
+# Pipelines (core/pipelines): data -> workbook -> chart, research extraction.
+# Vetted 2026-12-09, see docs/research/EXTENSION_VETTING.md.
+pandas
+xlsxwriter
+matplotlib
+python-docx
+trafilatura>=2.4.0   # Apache-2.0 since 1.8 (older releases were GPL)
+pypdf>=7.3.1         # BSD-3; 7.1.1+ fixes the 2026 resource-exhaustion CVEs
