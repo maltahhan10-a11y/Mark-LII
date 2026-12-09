@@ -38,7 +38,7 @@ def _video(run, **kw):
 
 
 PIPELINES: dict[str, dict] = {
-    "research_report": {"fn": _research, "inputs": ("theme", "max_sources"),
+    "research_report": {"fn": _research, "inputs": ("theme", "max_sources", "files", "web"),
                         "about": "question -> 2-4 searches -> read up to 8 sources -> cited brief (citations checked) "
                                  "-> Markdown + designed HTML + Word (+ PDF with the GUI up)",
                         "calls": "2 model calls"},

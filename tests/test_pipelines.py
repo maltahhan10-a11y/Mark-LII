@@ -301,3 +301,53 @@ def test_plugin_describe_is_manifest_only():
          "artefacts": [{"kind": "xlsx", "label": "workbook (Excel)"}], "error": ""}
     s = mod.describe(d)
     assert "degraded" in s and "workbook (Excel)" in s and "model-extracted" in s
+
+
+def test_research_from_users_own_files_only(tmp_path):
+    import docx
+    d = docx.Document()
+    d.add_paragraph("The pilot plant produced 42 tonnes in March. " * 20)
+    d.save(tmp_path / "notes.docx")
+    (tmp_path / "extra.md").write_text("Second source says output doubled in April. " * 20)
+    seen = {}
+
+    def ask_text(prompt, **k):
+        seen["prompt"] = prompt
+        return "# Plant\n**Bottom line:** 42 tonnes [1], doubled later [2]."
+    r = pipelines.run("research_report", "plant output", out_root=tmp_path / "out", files=f"{tmp_path}/notes.docx, "
+                      f"{tmp_path}/extra.md", web=False, ask_text=ask_text, formats=("md",),
+                      searcher=lambda q, n: pytest.fail("web must not be searched"))
+    assert r.status == "done", r.error
+    assert "(user file) notes.docx" in seen["prompt"] and "42 tonnes" in seen["prompt"]
+    assert "file://" in (r.dir / "report.md").read_text()
+
+
+def test_research_unreadable_files_without_web_fails(tmp_path):
+    r = pipelines.run("research_report", "x", out_root=tmp_path, files=str(tmp_path / "missing.pdf"), web=False,
+                      ask_text=lambda p, **k: "never")
+    assert r.status == "failed" and "could be read" in r.error
+
+
+# ── skills: the new SKILL.md files load and trigger ─────────────────────────
+SKILL_TRIGGERS = {
+    "research heat pumps and write a cited report": "research-report",
+    "plot my sales csv as a chart": "data-to-chart",
+    "give me four logo concepts": "brief-to-image",
+    "make an explainer video about volcanoes": "brief-to-video",
+    "is this MCP server safe to install": "extension-vetting",
+    "should this be a pipeline or one tool": "pipeline-routing",
+    "make me a spreadsheet chart from this table": "data-to-chart",
+    "find sources on sleep and memory": "research-report",
+}
+
+
+def test_new_skills_validate():
+    from core import skills
+    assert skills.validate() == []
+
+
+@pytest.mark.parametrize("ask,skill", SKILL_TRIGGERS.items())
+def test_skill_triggers(ask, skill):
+    from core import skills
+    top = skills.discover_and_match(ask, 1)
+    assert top and (top[0]["name"] if isinstance(top[0], dict) else top[0]) == skill

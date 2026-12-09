@@ -34,6 +34,9 @@ PLUGIN = {
         "variants": {"type": "INTEGER", "description": "images to make, 1-4 (brief_to_image)"},
         "shots": {"type": "INTEGER", "description": "shots in the video, 2-6 (brief_to_video)"},
         "theme": {"type": "STRING", "description": "report theme: paper | mono | nebula | carbon ..."},
+        "files": {"type": "STRING", "description": "research_report: comma-separated paths of the user's own "
+                  "documents (pdf, docx, pptx, xlsx, md, txt) to use as sources"},
+        "web": {"type": "BOOLEAN", "description": "research_report: false = use only the given files"},
     }, "required": ["action"]},
 }
 
@@ -123,6 +126,10 @@ def run(parameters, player=None, session_memory=None):
             return "A pipeline is already running; ask for its status or stop it first."
         allowed = pipelines.PIPELINES[name]["inputs"]
         inputs = {k: p[k] for k in allowed if p.get(k) not in (None, "")}
+        if name == "research_report" and isinstance(inputs.get("files"), str):
+            for f in [x.strip() for x in inputs["files"].split(",") if x.strip()]:
+                if not Path(f).expanduser().exists():
+                    return f"I can't find {f}; give me the full path."
 
         def done(r):
             d = r.to_dict()

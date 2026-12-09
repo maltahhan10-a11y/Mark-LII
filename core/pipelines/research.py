@@ -111,15 +111,34 @@ def _doc_studio():
 
 
 def pipeline(run, request: str, theme: str = "paper", max_sources: int = 8, formats=("md", "html", "docx", "pdf"),
-             ask_json=None, ask_text=None, searcher=None, reader=None) -> str:
+             files=(), web: bool = True, ask_json=None, ask_text=None, searcher=None, reader=None) -> str:
+    own = []
+    if isinstance(files, str):
+        files = [f for f in files.replace(";", ",").split(",") if f.strip()]
+    if files:
+        with run.stage("read files", f"{len(files)} of the user's own document(s)") as st:
+            got = [SRC.read_local(f.strip()) for f in files]
+            own = [g for g in got if g["text"]]
+            bad = [f"{g['title']}: {g['error']}" for g in got if not g["text"]]
+            st["detail"] = f"{len(own)} read" + (f", {len(bad)} unreadable" if bad else "")
+            if bad:
+                run.degrade(st, "; ".join(bad)[:300])
+    if files and not web and not own:
+        raise ValueError("none of the given files could be read, and web search was turned off")
+    if own and not web:
+        kept, failed, queries, title = own, [], [], ""
+        return _write_and_publish(run, request, kept, failed, queries, title, theme, formats, ask_text)
     with run.stage("plan", "choose search queries") as st:
         queries, title = plan_queries(request, ask_json)
         st["detail"] = "; ".join(queries)
         if queries == [request]:
             run.degrade(st, "query planning unavailable, searched the question as asked")
     with run.stage("gather", "search, fetch and extract sources") as st:
-        kept, failed = SRC.gather(queries, max_sources=max_sources, searcher=searcher, reader=reader)
-        tiers = {t: sum(1 for s in kept if s.get("tier") == t) for t in ("primary", "reference", "org", "commercial")}
+        kept, failed = SRC.gather(queries, max_sources=max(1, max_sources - len(own)), searcher=searcher,
+                                  reader=reader)
+        kept = own + kept
+        tiers = {t: sum(1 for s in kept if s.get("tier") == t) for t in ("user file", "primary", "reference", "org",
+                                                                         "commercial")}
         st["detail"] = (f"{len(kept)} readable source(s) ({', '.join(f'{v} {k}' for k, v in tiers.items() if v)}), "
                         f"{len(failed)} skipped")
         (run.path("sources.json")).write_text(json.dumps(
@@ -130,6 +149,15 @@ def pipeline(run, request: str, theme: str = "paper", max_sources: int = 8, form
             raise SRC.FetchError("no source could be read -- not writing an unsourced report")
         if len(kept) < 3:
             run.degrade(st, f"only {len(kept)} source(s) readable")
+    return _write_and_publish(run, request, kept, failed, queries, title, theme, formats, ask_text)
+
+
+def _write_and_publish(run, request, kept, failed, queries, title, theme, formats, ask_text) -> str:
+    if not run.path("sources.json").exists():
+        run.path("sources.json").write_text(json.dumps(
+            {"queries": queries, "used": [{k: s.get(k, "") for k in ("title", "url", "tier")} for s in kept],
+             "skipped": failed}, indent=2, ensure_ascii=False), encoding="utf-8")
+        run.artefact(run.path("sources.json"), "json", "sources")
     with run.stage("write", "draft the cited brief"):
         md = write_brief(request, kept, ask_text)
         if not md.strip():

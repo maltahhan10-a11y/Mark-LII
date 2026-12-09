@@ -113,6 +113,51 @@ def html_text(html: str, url: str = "") -> tuple[str, str]:
     return title.strip(), text.strip()
 
 
+LOCAL_EXT = (".pdf", ".docx", ".pptx", ".xlsx", ".md", ".txt", ".html", ".htm", ".csv")
+
+
+def read_local(path: str, max_chars: int = 60000) -> dict:
+    """The user's own document as a source (no new dependencies: pypdf,
+    python-docx, python-pptx, openpyxl). Never raises."""
+    from pathlib import Path
+    p = Path(path).expanduser()
+    try:
+        ext = p.suffix.lower()
+        if ext not in LOCAL_EXT:
+            raise ValueError(f"unsupported file type {ext or '(none)'}")
+        if ext == ".pdf":
+            text = pdf_text(p.read_bytes())
+        elif ext == ".docx":
+            import docx
+            d = docx.Document(str(p))
+            text = "\n".join(x.text for x in d.paragraphs if x.text.strip())
+            for t in d.tables:
+                text += "\n" + "\n".join(" | ".join(c.text.strip() for c in r.cells) for r in t.rows)
+        elif ext == ".pptx":
+            from pptx import Presentation
+            text = "\n".join(sh.text_frame.text for sl in Presentation(str(p)).slides for sh in sl.shapes
+                             if getattr(sh, "has_text_frame", False) and sh.text_frame.text.strip())
+        elif ext == ".xlsx":
+            import openpyxl
+            wb = openpyxl.load_workbook(str(p), read_only=True, data_only=True)
+            rows = []
+            for ws in wb.worksheets:
+                rows.append(f"# sheet {ws.title}")
+                for r in ws.iter_rows(values_only=True, max_row=2000):
+                    if any(v is not None for v in r):
+                        rows.append(" | ".join("" if v is None else str(v) for v in r))
+            text = "\n".join(rows)
+        elif ext in (".html", ".htm"):
+            text = html_text(p.read_text(encoding="utf-8", errors="replace"))[1]
+        else:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        return {"url": p.resolve().as_uri(), "title": p.name, "text": text[:max_chars].strip(), "tier": "user file",
+                "error": "" if text.strip() else "no readable text"}
+    except Exception as exc:
+        return {"url": str(p), "title": p.name, "text": "", "tier": "user file",
+                "error": f"{type(exc).__name__}: {exc}"[:200]}
+
+
 def read(url: str) -> dict:
     """Fetch + extract one source. Never raises: failures come back as error."""
     try:
@@ -171,9 +216,10 @@ def tier(url: str) -> str:
 
 def rank(sources: list[dict]) -> list[dict]:
     """Stable sort: primary, reference, org, commercial (search rank breaks ties)."""
-    order = {"primary": 0, "reference": 1, "org": 2, "commercial": 3}
+    order = {"user file": -1, "primary": 0, "reference": 1, "org": 2, "commercial": 3}
     for s in sources:
-        s["tier"] = tier(s["url"])
+        if s.get("tier") != "user file":
+            s["tier"] = tier(s["url"])
     return sorted(sources, key=lambda s: order[s["tier"]])
 
 
