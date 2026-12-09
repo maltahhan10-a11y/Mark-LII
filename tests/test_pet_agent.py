@@ -201,10 +201,11 @@ def test_routes_skip_cooled_down_models(monkeypatch):
     from core import models
     monkeypatch.setattr(models, "api_keys", lambda: ["k1", "k2"])
     monkeypatch.setattr(models, "candidates", lambda task: ("m1", "m2"))
-    monkeypatch.setattr(pet_agent, "_cool", {})
+    models.reset_cooldowns()
     assert [(m, i) for m, i, _ in pet_agent.routes("text")][:4] == [("m1", 0), ("m1", 1), ("m2", 0), ("m2", 1)]
     pet_agent._penalise("m1", 0, "429 RESOURCE_EXHAUSTED GenerateRequestsPerDayPerProjectPerModel-FreeTier")
     pet_agent._penalise("m2", 1, "503 UNAVAILABLE")
     left = [(m, i) for m, i, _ in pet_agent.routes("text")]
     assert ("m1", 0) not in left and ("m2", 0) not in left and ("m1", 1) in left
     assert left[-1][0] == "gemini-flash-lite-latest"              # the last-resort model is always offered
+    models.reset_cooldowns()

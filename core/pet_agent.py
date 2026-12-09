@@ -207,31 +207,24 @@ def _has_inline(contents) -> bool:
 
 
 EXTRA_MODELS = ("gemini-flash-lite-latest",)     # last resort: fast, and on its own free quota
-_cool: dict = {}                                # (model, key index | None) -> monotonic time it may be retried
 
 
 def routes(task: str):
-    """(model, key index, key) to try, best first, skipping ones that just failed
-    in a way that will not clear in seconds (daily quota, overload, deadline)."""
-    import time as _t
+    """(model, key index, key) to try, best first, skipping routes core.models
+    has seen fail in a way that will not clear in seconds (daily quota, overload)."""
     from core import models
     keys = models.api_keys()
     if not keys:
         raise RuntimeError("No Gemini API key is configured.")
     cands = list(models.candidates(task)) + [m for m in EXTRA_MODELS if m not in models.candidates(task)]
-    now = _t.monotonic()
     every = [(m, i, k) for m in cands for i, k in enumerate(keys)]
-    fresh = [r for r in every if _cool.get((r[0], r[1]), 0) <= now and _cool.get((r[0], None), 0) <= now]
+    fresh = [r for r in every if not models.cooling(r[0], r[1])]
     return iter(fresh or every)
 
 
 def _penalise(model: str, i: int, msg: str) -> None:
-    import time as _t
-    now = _t.monotonic()
-    if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
-        _cool[(model, i)] = now + (3600 if "PerDay" in msg else 60)
-    elif any(c in msg for c in ("503", "504", "UNAVAILABLE", "DEADLINE", "timed out", "Timeout")):
-        _cool[(model, None)] = now + 90             # overloaded for everyone: skip it on every key
+    from core import models
+    models.penalise(model, i, msg)
 
 
 _clients: dict = {}
