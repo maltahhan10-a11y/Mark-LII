@@ -90,3 +90,10 @@
 - `beadfad` Phase 7b: live browser session actions snapshot/click_ref/type_ref (act by role+name, re-capture to verify); 4 fake-page tests; declaration updated.
 - `b7ef6ab` Phase 9b skill_library plugin (list/match/load/check) over the progressive loader; 6 tests.
 - Rendered Command Center screenshot committed at docs/ui/screenshots/command_center.png (offscreen grab of the real widget with seeded engine data).
+
+## 2026-12-09 — Pet mode + model-call reliability
+- `ea31aaf` Pet mode: orb as a quiet desktop pet (mic muted, nothing spoken; bob/breathe/blink/cursor gaze in orb.html) and a typed chat panel on click (`hub_pet.py`, `hub_pet_render.py`). ASK = streamed Gemini with search grounding + file/folder/screen attachments, local-model fallback for text; DO = tool loop through the live session's `_execute_tool` via `core/pet_bridge.py`, every real step shown, tool_policy APPROVAL → Allow/Deny in the panel. Toggles: orb menu, palette, Ctrl+Alt+P / Ctrl+Alt+Space, config `pet_mode`. 10 tests.
+- Verified: real MainWindow offscreen (pet on mutes + quiet, click opens panel, bridge runs a tool through a real asyncio loop, pet off restores mute); live model: ASK on an attached file answered correctly; DO called the real `file_controller` (several calls per step), adapted to its "Access denied" result and reported it honestly.
+- `0c5227d` `core/models.call`: route cool-down (daily quota 1 h, RPM 60 s, 503/504 90 s), 400 retry drops only `thinking_config` (was: dropped tools + system instruction), 300 s request deadline, `gemini-flash-lite-latest` at the end of every chain. Measured with every 3.6-flash key at its daily limit: before, both calls failed (3.3 s, 2.7 s); after, answered in 4.3 s then 0.55 s. 6 tests.
+- Full suite 521 passed. The one failure (`test_mission_control_paints_offscreen`) comes from uncommitted work in `plugins/agent_team.py:433` (QPen given a str); it passes on the committed tree.
+- `import main`: ~850 ms today (google.genai 388 ms of it, sounddevice 140 ms) vs 560.8 ms recorded 2026-12-06; not changed in this pass.
