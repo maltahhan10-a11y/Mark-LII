@@ -486,6 +486,8 @@ class FloatingOrb(QWidget):
     meeting_toggled = pyqtSignal()
     graphics_cycle = pyqtSignal()
     gestures_toggled = pyqtSignal()
+    pet_clicked = pyqtSignal()          # pet mode: a click opens the chat panel
+    pet_toggled = pyqtSignal()
 
     def __init__(self, assistant_name: str = "JARVIS", parent=None):
         super().__init__(parent)
@@ -507,6 +509,8 @@ class FloatingOrb(QWidget):
         self.muted = False
         self.hub_open = False
         self.meeting = False
+        self.pet = False                    # desktop-pet mode: quiet, click to chat
+        self._gaze_sent = (9.0, 9.0)
         self.graphics_mode = "auto"
         self.gestures_paused = False
         self.gesture_hint = ""          # transient gesture readout
@@ -607,7 +611,8 @@ class FloatingOrb(QWidget):
             v.page().setBackgroundColor(_QC(0, 0, 0, 0))
             v.loadFinished.connect(lambda ok: ok and (self._js(
                 f"window.orb && (window.orb.setState({self.state.lower()!r}),"
-                f" window.orb.setMuted({str(bool(self.muted)).lower()}))"),
+                f" window.orb.setMuted({str(bool(self.muted)).lower()}),"
+                f" window.orb.setPet && window.orb.setPet({str(bool(self.pet)).lower()}))"),
                 setattr(self, "_accent_sent", None), self._sync_accent(), self._plugins_ready()))
             v.setUrl(QUrl.fromLocalFile(str(html)))
             v.lower()                                  # panels paint over it
@@ -669,6 +674,23 @@ class FloatingOrb(QWidget):
             return
         if lv > self._amp:
             self._amp = lv
+
+    def set_pet(self, on: bool) -> None:
+        """Desktop-pet look: bobbing, blinking, eyes on the cursor (orb.html setPet)."""
+        self.pet = bool(on)
+        self._gaze_sent = (9.0, 9.0)
+        self._js(f"window.orb && window.orb.setPet && window.orb.setPet({str(self.pet).lower()})")
+
+    def _push_gaze(self) -> None:
+        """Pet mode: where the cursor is, relative to the orb, -1..1 (~8 Hz, only on change)."""
+        from PyQt6.QtGui import QCursor
+        c = self.mapToGlobal((self._orb_rect().center() * self._scale).toPoint())
+        d = QCursor.pos() - c
+        gx = round(max(-1.0, min(1.0, d.x() / 600.0)), 2)
+        gy = round(max(-1.0, min(1.0, d.y() / 600.0)), 2)
+        if abs(gx - self._gaze_sent[0]) + abs(gy - self._gaze_sent[1]) >= 0.04:
+            self._gaze_sent = (gx, gy)
+            self._js(f"window.orb && window.orb.setGaze && window.orb.setGaze({gx}, {gy})")
 
     def set_timer_text(self, text: str) -> None:
         if text != self.timer_text:
@@ -801,6 +823,8 @@ class FloatingOrb(QWidget):
             self._js(f"window.orb && window.orb.setLevel({lv})")
         if self._tick % 10 == 0:                     # 3 Hz is plenty for a theme change
             self._sync_accent()
+        if self.pet and self._tick % 4 == 0:
+            self._push_gaze()
 
         speaking = self.state == "SPEAKING"
         boost = 1.0 + amp * 1.6
@@ -1565,6 +1589,9 @@ class FloatingOrb(QWidget):
             return
 
         zone = self._zone_at(e.position())
+        if self.pet and zone not in (1, 2, 3):
+            self.pet_clicked.emit()                  # a pet: click it to talk (by typing)
+            return
         if zone == 0:
             self.hub_toggled.emit()
         elif zone == 1:
@@ -1577,6 +1604,8 @@ class FloatingOrb(QWidget):
             self.hub_toggled.emit()
 
     def mouseDoubleClickEvent(self, e) -> None:
+        if self.pet:                                 # the first click already opened the chat
+            return
         self.wake_requested.emit()
 
     def enterEvent(self, e) -> None:
@@ -1610,6 +1639,7 @@ class FloatingOrb(QWidget):
                     self.mute_toggled.emit)
         m.addAction("Interrupt", self.interrupt_requested.emit)
         m.addSeparator()
+        m.addAction(("✓ " if self.pet else "") + "Pet mode (quiet, click to chat)", self.pet_toggled.emit)
         m.addAction(("✓ " if self.meeting else "") + "Meeting mode", self.meeting_toggled.emit)
         m.addAction(f"Graphics: {self.graphics_mode.upper()}  (click to change)", self.graphics_cycle.emit)
         m.addAction("Resume gestures" if self.gestures_paused else "Pause gestures", self.gestures_toggled.emit)

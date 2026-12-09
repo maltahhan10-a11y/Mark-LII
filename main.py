@@ -1599,6 +1599,8 @@ class JarvisLive:
         if getattr(self.ui, "plugins", None) is not None:
             self.ui.plugins.attach(self._plugin_registry, reconnect=self.request_reconnect)   # pages, Holo, services
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
+        from core import pet_bridge
+        pet_bridge.install(self)                # pet mode's typed panel runs tools through _execute_tool
 
     def plugin_say(self, instruction: str) -> None:
         """
@@ -2503,7 +2505,8 @@ class JarvisLive:
         except Exception as e:
             result = f"Tool '{name}' failed: {e}"
             traceback.print_exc()
-            self.speak_error(name, e)
+            if not getattr(self.ui, "pet", False):     # pet mode: the panel shows the error; never speak
+                self.speak_error(name, e)
 
         if not self.ui.muted:
             self.ui.set_state("LISTENING")
@@ -2929,6 +2932,8 @@ class JarvisLive:
                     shown on the UI content panel. Waits for turn_complete event
                     instead of a fixed sleep so there is no unnecessary gap.
         """
+        if self.ui.quiet:                       # meeting or pet mode: no spoken briefing
+            return
         memory   = load_memory()
         identity = memory.get("identity", {})
 
