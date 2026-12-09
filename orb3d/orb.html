@@ -117,6 +117,9 @@ window.orb = {
   setTimer(t){ timer = t || null; },
   setHands(n, pose){ handsSeen = n|0; poseHeld = !!pose; },
   timerDone(){ burstT = 0; waveT = 0; energy = 1.6; timer = null; },
+  // desktop-pet mode: bobs, breathes, blinks and turns toward the cursor
+  setPet(on){ pet = !!on; if (pet) { waveT = 0; energy = 1.2; } },
+  setGaze(x, y){ gazeT.x = Math.max(-1, Math.min(1, +x || 0)); gazeT.y = Math.max(-1, Math.min(1, +y || 0)); },
   // eco: battery / Low Power / meeting -- fewer frames, 1x pixels.
   // paused: screen locked or display asleep -- nothing renders at all.
   setPower(p){ p = p || {}; const e = !!p.eco, pz = !!p.paused;
@@ -125,6 +128,8 @@ window.orb = {
     const was = paused; paused = pz; if (was && !paused) { last = performance.now(); requestAnimationFrame(frame); } },
 };
 let eco = false, paused = false, lastBusy = performance.now();
+let pet = false, petK = 0, blinkAt = 2.5, blinkT = -1;
+const gazeT = {x: 0, y: 0}, gaze = {x: 0, y: 0};
 const MAXPX = 30;
 // ── assembly word: decodes in the middle while the reactor is apart ───────
 const asmEl = document.createElement('div'); asmEl.id = 'asm'; document.body.appendChild(asmEl);
@@ -193,6 +198,18 @@ function frame(now){
   // drum's depth stay in view
   const ak = R.asmK();                                   // turn side-on while it's apart: the layers read
   rig.rotation.x = 0.40 + 0.12*Math.sin(t*0.45) + 0.25*ak; rig.rotation.y = 0.60*Math.sin(t*0.27)*(1 - ak) + 0.95*ak;
+  petK += ((pet ? 1 : 0) - petK) * (1 - Math.pow(0.02, dt));
+  if (petK > 0.001) {                                    // pet: a creature, not a machine on a turntable
+    gaze.x += (gazeT.x - gaze.x) * (1 - Math.pow(0.01, dt)); gaze.y += (gazeT.y - gaze.y) * (1 - Math.pow(0.01, dt));
+    rig.rotation.y = rig.rotation.y * (1 - .7*petK) + petK * gaze.x * 0.55;
+    rig.rotation.x += petK * (gaze.y * 0.35 - 0.12*Math.sin(t*0.45));
+    if (blinkT < 0 && t > blinkAt) { blinkT = 0; blinkAt = t + 3 + Math.random() * 4; }
+    let squash = 0;
+    if (blinkT >= 0) { blinkT += dt / 0.22; squash = Math.sin(Math.min(1, blinkT) * Math.PI); if (blinkT >= 1) blinkT = -1; }
+    const breathe = 1 + 0.025 * Math.sin(t * 2.1);
+    rig.position.y = petK * 0.08 * Math.sin(t * 1.6);
+    rig.scale.set(breathe * (1 + .06*squash*petK), breathe * (1 - .45*squash*petK), breathe);
+  } else if (rig.position.y !== 0) { rig.position.y = 0; rig.scale.set(1, 1, 1); }
   asmTick(); if (!asmDone && R.asmPhase() < 0) { asmDone = true; waveT = 0; energy = 1.6; }
   if (ak > 0 || R.asmPhase() >= 0) document.documentElement.style.setProperty('--asm', '#' + accent.clone().convertLinearToSRGB().getHexString());
   const plugBusy = JP.frame(t, dt, {color, energy, level: levelDisp, amp, mode, waveT});
@@ -202,7 +219,7 @@ function frame(now){
   // Standby LISTENING is the resting state, not activity: only speech,
   // thought, sound or a wave in flight earn full frame rate.
   const busy = mode==='speaking'||mode==='thinking'||mode==='processing'||levelDisp>0.05||waveT<1||burstT>=0||handsSeen>0
-    ||(timer && timerU.uUrgent.value > .05)||plugBusy||R.asmPhase() >= 0;
+    ||(timer && timerU.uUrgent.value > .05)||plugBusy||R.asmPhase() >= 0||blinkT >= 0;
   if (busy) lastBusy = now;
   const deep = now - lastBusy > 45000;
   // Smooth first: a rotating object below ~20 fps reads as lag, so eco and

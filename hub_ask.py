@@ -82,6 +82,111 @@ def _qc(hexc: str, a: int = 255) -> QColor:
     return c
 
 
+def paint_tethered_card(self) -> None:
+    """Tether + glass card + comet border + thinking scan, painted on `self`.
+
+    Shared by the Ask panel and the pet panel. `self` provides: _card_rect(),
+    _anchor_y(), _side, _open_t, _born, _busy, _busy_t0, _peek, _hover.
+    """
+    C = _C()
+    col = QColor(C.PRI)
+    p = QPainter(self)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    now = time.monotonic()
+    age = now - self._born
+    e = 1 - (1 - self._open_t) ** 3                              # ease-out reveal
+    r = self._card_rect()
+
+    # ── the tether: a beam of light from the orb's edge to the card ──
+    a_y = self._anchor_y()
+    if self._side > 0:
+        x0, x1 = r.right(), self.width()
+    else:
+        x0, x1 = 0.0, r.left()
+    y1 = a_y
+    y0 = max(r.top() + 30, min(r.bottom() - 30, a_y))
+    tl = min(1.0, e * 1.6)
+    beam = QLinearGradient(x1, 0, x0, 0)
+    beam.setColorAt(0, _qc(col.name(), 0)); beam.setColorAt(0.35, _qc(col.name(), int(170 * tl)))
+    beam.setColorAt(1, _qc(col.name(), int(230 * tl)))
+    path = QPainterPath(QPointF(x1, y1))
+    path.cubicTo(QPointF((x0 + x1) / 2, y1), QPointF((x0 + x1) / 2, y0), QPointF(x0, y0))
+    for w, a in ((14, 0.10), (6, 0.28), (2.2, 1.0)):
+        p.setOpacity(a)
+        p.setPen(QPen(beam, w, cap=Qt.PenCapStyle.RoundCap)); p.drawPath(path)
+    p.setOpacity(1.0)
+    if not self._busy and tl > 0.5:                               # a slow pulse of light flowing out to the card
+        ph = (age * 0.55) % 1.0
+        pt = path.pointAtPercent(ph)
+        g = QRadialGradient(pt, 9)
+        g.setColorAt(0, _qc("#ffffff", int(200 * (1 - ph)))); g.setColorAt(1, _qc(col.name(), 0))
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(g); p.drawEllipse(pt, 9, 9)
+    if self._busy:                                                # sparks racing up to the orb
+        for k in range(4):
+            ph = ((now - self._busy_t0) * 1.4 + k / 4) % 1.0
+            pt = path.pointAtPercent(1 - ph)
+            g = QRadialGradient(pt, 6)
+            g.setColorAt(0, QColor(255, 255, 255, 230)); g.setColorAt(1, _qc(col.name(), 0))
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(g); p.drawEllipse(pt, 6, 6)
+    # docking flare where the tether meets the card
+    fl = QRadialGradient(QPointF(x0, y0), 16)
+    fl.setColorAt(0, _qc("#ffffff", int(200 * tl))); fl.setColorAt(0.3, _qc(col.name(), int(160 * tl)))
+    fl.setColorAt(1, _qc(col.name(), 0))
+    p.setPen(Qt.PenStyle.NoPen); p.setBrush(fl); p.drawEllipse(QPointF(x0, y0), 16, 16)
+
+    # ── the card, wiped open from the tether side ──
+    if self._side > 0:
+        clip = QRectF(r.right() - (r.width() + 12) * e, 0, (r.width() + 12) * e + 2, self.height())
+    else:
+        clip = QRectF(r.left() - 2, 0, (r.width() + 12) * e + 2, self.height())
+    p.save(); p.setClipRect(clip)
+    card = QPainterPath(); card.addRoundedRect(r, 16, 16)
+    for k in range(5):                                            # outer glow
+        p.setPen(QPen(_qc(col.name(), 32 - k * 6), 2)); p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(r.adjusted(-k * 1.5, -k * 1.5, k * 1.5, k * 1.5), 16 + k, 16 + k)
+    body = QLinearGradient(r.topLeft(), r.bottomRight())
+    body.setColorAt(0, QColor(8, 26, 38, 242)); body.setColorAt(1, QColor(1, 7, 12, 248))
+    p.fillPath(card, body)
+    wash = QRadialGradient(QPointF(x0, y0), r.width() * 0.9)
+    wash.setColorAt(0, _qc(col.name(), 40)); wash.setColorAt(1, _qc(col.name(), 0))
+    p.fillPath(card, wash)
+    hl = QLinearGradient(r.left(), 0, r.right(), 0)
+    for x, a in ((0, 0), (0.3, 70), (0.7, 25), (1, 0)):
+        hl.setColorAt(x, QColor(255, 255, 255, a))
+    p.setPen(QPen(hl, 1)); p.drawLine(QPointF(r.left() + 16, r.top() + 0.5), QPointF(r.right() - 16, r.top() + 0.5))
+    # comet round the border
+    ang = (age * 120.0) % 360.0
+    cg = QConicalGradient(r.center(), -ang)
+    hot = col.lighter(160); clear = _qc(col.name(), 0); dim = _qc(col.name(), 70)
+    cg.setColorAt(0.0, hot); cg.setColorAt(0.09, clear); cg.setColorAt(0.49, clear); cg.setColorAt(0.5, dim)
+    cg.setColorAt(0.6, clear); cg.setColorAt(0.97, clear); cg.setColorAt(1.0, hot)
+    p.setPen(QPen(_qc(col.name(), 70), 1)); p.drawPath(card)
+    p.setPen(QPen(cg, 1.8)); p.drawPath(card)
+    p.setOpacity(0.28); p.setPen(QPen(cg, 5)); p.drawPath(card); p.setOpacity(1.0)
+    # arrival shimmer
+    if age < 0.9:
+        sx = r.left() - 90 + (r.width() + 180) * (age / 0.9) ** 0.8
+        band = QLinearGradient(sx - 70, r.top(), sx + 20, r.bottom())
+        band.setColorAt(0, QColor(255, 255, 255, 0)); band.setColorAt(0.5, QColor(255, 255, 255, 40))
+        band.setColorAt(1, QColor(255, 255, 255, 0))
+        p.save(); p.setClipPath(card, Qt.ClipOperation.IntersectClip); p.fillRect(r, band); p.restore()
+    # thinking: a scan line sweeping the card
+    if self._busy:
+        t = ((now - self._busy_t0) * 0.7) % 1.0
+        sy = r.top() + r.height() * (0.5 - 0.5 * math.cos(t * 2 * math.pi))
+        scan = QLinearGradient(0, sy - 26, 0, sy + 26)
+        scan.setColorAt(0, _qc(col.name(), 0)); scan.setColorAt(0.5, _qc(col.name(), 46)); scan.setColorAt(1, _qc(col.name(), 0))
+        p.save(); p.setClipPath(card, Qt.ClipOperation.IntersectClip); p.fillRect(QRectF(r.left(), sy - 26, r.width(), 52), scan); p.restore()
+        p.setPen(QPen(_qc(col.name(), 160), 1)); p.drawLine(QPointF(r.left() + 10, sy), QPointF(r.right() - 10, sy))
+    # peek countdown along the bottom edge
+    if self._peek and not self._hover and not self._busy:
+        left = max(0.0, 1 - (now - self._born) / PEEK_S)
+        p.setPen(QPen(_qc(col.name(), 120), 1.4, cap=Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(r.left() + 18, r.bottom() - 3), QPointF(r.left() + 18 + (r.width() - 36) * left, r.bottom() - 3))
+    p.restore()
+    p.end()
+
+
 class _Tile(QPushButton):
     """A big action tile: glyph + name, glowing on hover."""
 
@@ -252,103 +357,7 @@ class OrbAskPanel(QWidget):
         return QRectF(x, 10, W, self.height() - 20)
 
     def paintEvent(self, _):
-        C = _C()
-        col = QColor(C.PRI)
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        now = time.monotonic()
-        age = now - self._born
-        e = 1 - (1 - self._open_t) ** 3                              # ease-out reveal
-        r = self._card_rect()
-
-        # ── the tether: a beam of light from the orb's edge to the card ──
-        a_y = self._anchor_y()
-        if self._side > 0:
-            x0, x1 = r.right(), self.width()
-        else:
-            x0, x1 = 0.0, r.left()
-        y1 = a_y
-        y0 = max(r.top() + 30, min(r.bottom() - 30, a_y))
-        tl = min(1.0, e * 1.6)
-        beam = QLinearGradient(x1, 0, x0, 0)
-        beam.setColorAt(0, _qc(col.name(), 0)); beam.setColorAt(0.35, _qc(col.name(), int(170 * tl)))
-        beam.setColorAt(1, _qc(col.name(), int(230 * tl)))
-        path = QPainterPath(QPointF(x1, y1))
-        path.cubicTo(QPointF((x0 + x1) / 2, y1), QPointF((x0 + x1) / 2, y0), QPointF(x0, y0))
-        for w, a in ((14, 0.10), (6, 0.28), (2.2, 1.0)):
-            p.setOpacity(a)
-            p.setPen(QPen(beam, w, cap=Qt.PenCapStyle.RoundCap)); p.drawPath(path)
-        p.setOpacity(1.0)
-        if not self._busy and tl > 0.5:                               # a slow pulse of light flowing out to the card
-            ph = (age * 0.55) % 1.0
-            pt = path.pointAtPercent(ph)
-            g = QRadialGradient(pt, 9)
-            g.setColorAt(0, _qc("#ffffff", int(200 * (1 - ph)))); g.setColorAt(1, _qc(col.name(), 0))
-            p.setPen(Qt.PenStyle.NoPen); p.setBrush(g); p.drawEllipse(pt, 9, 9)
-        if self._busy:                                                # sparks racing up to the orb
-            for k in range(4):
-                ph = ((now - self._busy_t0) * 1.4 + k / 4) % 1.0
-                pt = path.pointAtPercent(1 - ph)
-                g = QRadialGradient(pt, 6)
-                g.setColorAt(0, QColor(255, 255, 255, 230)); g.setColorAt(1, _qc(col.name(), 0))
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(g); p.drawEllipse(pt, 6, 6)
-        # docking flare where the tether meets the card
-        fl = QRadialGradient(QPointF(x0, y0), 16)
-        fl.setColorAt(0, _qc("#ffffff", int(200 * tl))); fl.setColorAt(0.3, _qc(col.name(), int(160 * tl)))
-        fl.setColorAt(1, _qc(col.name(), 0))
-        p.setPen(Qt.PenStyle.NoPen); p.setBrush(fl); p.drawEllipse(QPointF(x0, y0), 16, 16)
-
-        # ── the card, wiped open from the tether side ──
-        if self._side > 0:
-            clip = QRectF(r.right() - (r.width() + 12) * e, 0, (r.width() + 12) * e + 2, self.height())
-        else:
-            clip = QRectF(r.left() - 2, 0, (r.width() + 12) * e + 2, self.height())
-        p.save(); p.setClipRect(clip)
-        card = QPainterPath(); card.addRoundedRect(r, 16, 16)
-        for k in range(5):                                            # outer glow
-            p.setPen(QPen(_qc(col.name(), 32 - k * 6), 2)); p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(r.adjusted(-k * 1.5, -k * 1.5, k * 1.5, k * 1.5), 16 + k, 16 + k)
-        body = QLinearGradient(r.topLeft(), r.bottomRight())
-        body.setColorAt(0, QColor(8, 26, 38, 242)); body.setColorAt(1, QColor(1, 7, 12, 248))
-        p.fillPath(card, body)
-        wash = QRadialGradient(QPointF(x0, y0), r.width() * 0.9)
-        wash.setColorAt(0, _qc(col.name(), 40)); wash.setColorAt(1, _qc(col.name(), 0))
-        p.fillPath(card, wash)
-        hl = QLinearGradient(r.left(), 0, r.right(), 0)
-        for x, a in ((0, 0), (0.3, 70), (0.7, 25), (1, 0)):
-            hl.setColorAt(x, QColor(255, 255, 255, a))
-        p.setPen(QPen(hl, 1)); p.drawLine(QPointF(r.left() + 16, r.top() + 0.5), QPointF(r.right() - 16, r.top() + 0.5))
-        # comet round the border
-        ang = (age * 120.0) % 360.0
-        cg = QConicalGradient(r.center(), -ang)
-        hot = col.lighter(160); clear = _qc(col.name(), 0); dim = _qc(col.name(), 70)
-        cg.setColorAt(0.0, hot); cg.setColorAt(0.09, clear); cg.setColorAt(0.49, clear); cg.setColorAt(0.5, dim)
-        cg.setColorAt(0.6, clear); cg.setColorAt(0.97, clear); cg.setColorAt(1.0, hot)
-        p.setPen(QPen(_qc(col.name(), 70), 1)); p.drawPath(card)
-        p.setPen(QPen(cg, 1.8)); p.drawPath(card)
-        p.setOpacity(0.28); p.setPen(QPen(cg, 5)); p.drawPath(card); p.setOpacity(1.0)
-        # arrival shimmer
-        if age < 0.9:
-            sx = r.left() - 90 + (r.width() + 180) * (age / 0.9) ** 0.8
-            band = QLinearGradient(sx - 70, r.top(), sx + 20, r.bottom())
-            band.setColorAt(0, QColor(255, 255, 255, 0)); band.setColorAt(0.5, QColor(255, 255, 255, 40))
-            band.setColorAt(1, QColor(255, 255, 255, 0))
-            p.save(); p.setClipPath(card, Qt.ClipOperation.IntersectClip); p.fillRect(r, band); p.restore()
-        # thinking: a scan line sweeping the card
-        if self._busy:
-            t = ((now - self._busy_t0) * 0.7) % 1.0
-            sy = r.top() + r.height() * (0.5 - 0.5 * math.cos(t * 2 * math.pi))
-            scan = QLinearGradient(0, sy - 26, 0, sy + 26)
-            scan.setColorAt(0, _qc(col.name(), 0)); scan.setColorAt(0.5, _qc(col.name(), 46)); scan.setColorAt(1, _qc(col.name(), 0))
-            p.save(); p.setClipPath(card, Qt.ClipOperation.IntersectClip); p.fillRect(QRectF(r.left(), sy - 26, r.width(), 52), scan); p.restore()
-            p.setPen(QPen(_qc(col.name(), 160), 1)); p.drawLine(QPointF(r.left() + 10, sy), QPointF(r.right() - 10, sy))
-        # peek countdown along the bottom edge
-        if self._peek and not self._hover and not self._busy:
-            left = max(0.0, 1 - (now - self._born) / PEEK_S)
-            p.setPen(QPen(_qc(col.name(), 120), 1.4, cap=Qt.PenCapStyle.RoundCap))
-            p.drawLine(QPointF(r.left() + 18, r.bottom() - 3), QPointF(r.left() + 18 + (r.width() - 36) * left, r.bottom() - 3))
-        p.restore()
-        p.end()
+        paint_tethered_card(self)
 
     # ── geometry: beside the orb, on whichever side has room ───────────────
     def _anchor_y(self) -> float:

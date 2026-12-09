@@ -1,0 +1,389 @@
+{
+  "generated_at": "2026-12-06T18:28:37",
+  "embedding_model": "text-embedding-nomic-embed-text-v1.5",
+  "embedding_dims": 768,
+  "embedding_index_ms": 1100.0,
+  "entries": 34,
+  "queries": 22,
+  "answerable": 20,
+  "methods": {
+    "keyword (FTS5/bm25)": {
+      "hit@1": 0.5,
+      "hit@3": 0.6,
+      "mrr@10": 0.542,
+      "per_bucket_hit@1": {
+        "literal": 1.0,
+        "paraphrase": 0.5,
+        "cross-lingual": 0.0,
+        "distractor": 0.4
+      },
+      "p50_ms": 0.39
+    },
+    "vector 3-gram value-only (old)": {
+      "hit@1": 0.45,
+      "hit@3": 0.5,
+      "mrr@10": 0.491,
+      "per_bucket_hit@1": {
+        "literal": 0.5,
+        "paraphrase": 0.5,
+        "cross-lingual": 0.0,
+        "distractor": 0.6
+      },
+      "p50_ms": 0.89
+    },
+    "vector 3-gram key+value (now prod)": {
+      "hit@1": 0.65,
+      "hit@3": 0.7,
+      "mrr@10": 0.688,
+      "per_bucket_hit@1": {
+        "literal": 1.0,
+        "paraphrase": 0.75,
+        "cross-lingual": 0.0,
+        "distractor": 0.6
+      },
+      "p50_ms": 1.09
+    },
+    "hybrid (production)": {
+      "hit@1": 0.65,
+      "hit@3": 0.7,
+      "mrr@10": 0.688,
+      "per_bucket_hit@1": {
+        "literal": 1.0,
+        "paraphrase": 0.75,
+        "cross-lingual": 0.0,
+        "distractor": 0.6
+      },
+      "p50_ms": 1.28
+    },
+    "hybrid (embed key+value)": {
+      "hit@1": 0.75,
+      "hit@3": 0.8,
+      "mrr@10": 0.781,
+      "per_bucket_hit@1": {
+        "literal": 1.0,
+        "paraphrase": 0.875,
+        "cross-lingual": 0.0,
+        "distractor": 0.8
+      },
+      "p50_ms": 0.01
+    },
+    "embed (nomic, value)": {
+      "hit@1": 0.65,
+      "hit@3": 0.7,
+      "mrr@10": 0.683,
+      "per_bucket_hit@1": {
+        "literal": 0.5,
+        "paraphrase": 0.75,
+        "cross-lingual": 0.0,
+        "distractor": 1.0
+      },
+      "p50_ms": 1.77
+    },
+    "embed (nomic, key+value)": {
+      "hit@1": 0.8,
+      "hit@3": 0.8,
+      "mrr@10": 0.807,
+      "per_bucket_hit@1": {
+        "literal": 1.0,
+        "paraphrase": 0.875,
+        "cross-lingual": 0.0,
+        "distractor": 1.0
+      },
+      "p50_ms": 1.8
+    }
+  },
+  "embed_query_http_ms_p50": 15.87,
+  "no_answer_returns_anything": {
+    "keyword (FTS5/bm25)": true,
+    "vector 3-gram value-only (old)": true,
+    "vector 3-gram key+value (now prod)": true,
+    "hybrid (production)": true,
+    "hybrid (embed key+value)": true,
+    "embed (nomic, value)": true,
+    "embed (nomic, key+value)": true
+  },
+  "per_query_top3": {
+    "keyword (FTS5/bm25)": {
+      "What is my home city?": [
+        "identity/home_city",
+        "notes/wifi",
+        "notes/parking"
+      ],
+      "When does the apartment lease renew?": [
+        "notes/lease",
+        "projects/q3_goal",
+        "relationships/colleague_sara"
+      ],
+      "What is my blood type?": [
+        "notes/blood_type",
+        "notes/parking",
+        "notes/coffee_shop"
+      ],
+      "Which garage services the Land Cruiser?": [
+        "notes/car_service",
+        "projects/side_project",
+        "projects/q3_goal"
+      ],
+      "Where do I live?": [
+        "projects/mark_lii"
+      ],
+      "Do I have any allergies?": [],
+      "Who fixes my computers?": [],
+      "What big purchase am I planning?": [
+        "wishes/purchase"
+      ],
+      "Which cafe do I like?": [
+        "notes/coffee_shop"
+      ],
+      "When does my passport run out?": [
+        "notes/passport"
+      ],
+      "What time of day should people book me?": [
+        "preferences/meeting_time",
+        "projects/study",
+        "projects/q3_goal"
+      ],
+      "How should you answer me?": [],
+      "\u0623\u064a\u0646 \u0623\u0633\u0643\u0646\u061f": [],
+      "\u0645\u062a\u0649 \u064a\u0646\u062a\u0647\u064a \u062c\u0648\u0627\u0632 \u0633\u0641\u0631\u064a\u061f": [],
+      "\u0645\u0627 \u0647\u064a \u0641\u0635\u064a\u0644\u0629 \u062f\u0645\u064a\u061f": [],
+      "When is my sister's birthday?": [
+        "notes/sister_gift",
+        "relationships/sister",
+        "relationships/colleague_sara"
+      ],
+      "What insurance do I have?": [
+        "notes/insurance"
+      ],
+      "What is my goal for this quarter?": [
+        "relationships/friend_omar",
+        "notes/sister_gift",
+        "projects/q3_goal"
+      ],
+      "Where do I park?": [],
+      "What is the wifi admin page?": [
+        "notes/wifi",
+        "relationships/friend_omar",
+        "projects/q3_goal"
+      ],
+      "What is my dog's name?": [
+        "identity/full_name",
+        "relationships/colleague_sara",
+        "projects/q3_goal"
+      ],
+      "Which school do my children attend?": []
+    },
+    "vector 3-gram key+value (now prod)": {
+      "What is my home city?": [
+        "identity/home_city",
+        "notes/wifi",
+        "notes/coffee_shop"
+      ],
+      "When does the apartment lease renew?": [
+        "notes/lease",
+        "projects/q3_goal",
+        "relationships/friend_omar"
+      ],
+      "What is my blood type?": [
+        "notes/blood_type",
+        "notes/parking",
+        "preferences/coffee"
+      ],
+      "Which garage services the Land Cruiser?": [
+        "notes/car_service",
+        "projects/side_project",
+        "relationships/colleague_sara"
+      ],
+      "Where do I live?": [
+        "projects/mark_lii",
+        "relationships/sister",
+        "notes/blood_type"
+      ],
+      "Do I have any allergies?": [
+        "notes/allergy",
+        "notes/doctor",
+        "wishes/travel"
+      ],
+      "Who fixes my computers?": [
+        "preferences/coffee",
+        "preferences/music",
+        "relationships/sister"
+      ],
+      "What big purchase am I planning?": [
+        "wishes/purchase",
+        "notes/lease",
+        "notes/parking"
+      ],
+      "Which cafe do I like?": [
+        "notes/coffee_shop",
+        "preferences/coffee",
+        "preferences/music"
+      ],
+      "When does my passport run out?": [
+        "notes/passport",
+        "notes/parking",
+        "projects/study"
+      ],
+      "What time of day should people book me?": [
+        "preferences/meeting_time",
+        "projects/q3_goal",
+        "identity/timezone"
+      ],
+      "How should you answer me?": [
+        "preferences/reply_style",
+        "preferences/airline",
+        "preferences/meeting_time"
+      ],
+      "\u0623\u064a\u0646 \u0623\u0633\u0643\u0646\u061f": [],
+      "\u0645\u062a\u0649 \u064a\u0646\u062a\u0647\u064a \u062c\u0648\u0627\u0632 \u0633\u0641\u0631\u064a\u061f": [],
+      "\u0645\u0627 \u0647\u064a \u0641\u0635\u064a\u0644\u0629 \u062f\u0645\u064a\u061f": [],
+      "When is my sister's birthday?": [
+        "notes/sister_gift",
+        "relationships/sister",
+        "projects/q3_goal"
+      ],
+      "What insurance do I have?": [
+        "notes/insurance",
+        "notes/doctor",
+        "wishes/travel"
+      ],
+      "What is my goal for this quarter?": [
+        "notes/doctor",
+        "relationships/friend_omar",
+        "notes/sister_gift"
+      ],
+      "Where do I park?": [
+        "notes/parking",
+        "projects/mark_lii",
+        "notes/passport"
+      ],
+      "What is the wifi admin page?": [
+        "notes/wifi",
+        "relationships/friend_omar",
+        "projects/q3_goal"
+      ],
+      "What is my dog's name?": [
+        "notes/parking",
+        "identity/full_name",
+        "preferences/coffee"
+      ],
+      "Which school do my children attend?": [
+        "preferences/music",
+        "notes/bank",
+        "preferences/coffee"
+      ]
+    },
+    "embed (nomic, key+value)": {
+      "What is my home city?": [
+        "identity/home_city",
+        "notes/car_service",
+        "notes/wifi"
+      ],
+      "When does the apartment lease renew?": [
+        "notes/lease",
+        "notes/passport",
+        "notes/insurance"
+      ],
+      "What is my blood type?": [
+        "notes/blood_type",
+        "identity/languages",
+        "notes/doctor"
+      ],
+      "Which garage services the Land Cruiser?": [
+        "notes/car_service",
+        "projects/side_project",
+        "notes/bank"
+      ],
+      "Where do I live?": [
+        "relationships/sister",
+        "wishes/purchase",
+        "preferences/reply_style"
+      ],
+      "Do I have any allergies?": [
+        "notes/allergy",
+        "notes/coffee_shop",
+        "preferences/coffee"
+      ],
+      "Who fixes my computers?": [
+        "relationships/friend_omar",
+        "relationships/colleague_sara",
+        "notes/doctor"
+      ],
+      "What big purchase am I planning?": [
+        "wishes/purchase",
+        "projects/mark_lii",
+        "projects/q3_goal"
+      ],
+      "Which cafe do I like?": [
+        "notes/coffee_shop",
+        "preferences/coffee",
+        "preferences/airline"
+      ],
+      "When does my passport run out?": [
+        "notes/passport",
+        "notes/insurance",
+        "notes/lease"
+      ],
+      "What time of day should people book me?": [
+        "preferences/meeting_time",
+        "wishes/travel",
+        "identity/timezone"
+      ],
+      "How should you answer me?": [
+        "preferences/reply_style",
+        "notes/doctor",
+        "projects/q3_goal"
+      ],
+      "\u0623\u064a\u0646 \u0623\u0633\u0643\u0646\u061f": [
+        "identity/languages",
+        "identity/timezone",
+        "notes/coffee_shop"
+      ],
+      "\u0645\u062a\u0649 \u064a\u0646\u062a\u0647\u064a \u062c\u0648\u0627\u0632 \u0633\u0641\u0631\u064a\u061f": [
+        "notes/doctor",
+        "identity/timezone",
+        "relationships/sister"
+      ],
+      "\u0645\u0627 \u0647\u064a \u0641\u0635\u064a\u0644\u0629 \u062f\u0645\u064a\u061f": [
+        "notes/doctor",
+        "identity/languages",
+        "notes/car_service"
+      ],
+      "When is my sister's birthday?": [
+        "relationships/sister",
+        "notes/sister_gift",
+        "identity/timezone"
+      ],
+      "What insurance do I have?": [
+        "notes/insurance",
+        "relationships/friend_omar",
+        "relationships/colleague_sara"
+      ],
+      "What is my goal for this quarter?": [
+        "projects/q3_goal",
+        "projects/mark_lii",
+        "notes/doctor"
+      ],
+      "Where do I park?": [
+        "notes/parking",
+        "notes/car_service",
+        "notes/bank"
+      ],
+      "What is the wifi admin page?": [
+        "notes/wifi",
+        "notes/bank",
+        "projects/mark_lii"
+      ],
+      "What is my dog's name?": [
+        "relationships/sister",
+        "identity/full_name",
+        "relationships/friend_omar"
+      ],
+      "Which school do my children attend?": [
+        "notes/doctor",
+        "preferences/airline",
+        "relationships/sister"
+      ]
+    }
+  }
+}

@@ -3448,9 +3448,10 @@ class MainWindow(QMainWindow):
         from hub_sketch import SketchView
         self._sketch_view = SketchView()
         self._hud_cam_stack.addWidget(self._sketch_view)
-        # 8 = PLANNER, 9 = SKILLS (both build their contents on first show)
+        # 8 = PLANNER, 9 = SKILLS, 10 = COMMAND (both build on first show)
         from hub_planner import PlannerView
         from hub_skills import SkillsView
+        from hub_command import CommandCenter
         self._planner_view = PlannerView(
             run_text=lambda t: self.on_text_command and threading.Thread(
                 target=self.on_text_command, args=(t,), daemon=True).start())
@@ -3459,6 +3460,8 @@ class MainWindow(QMainWindow):
             on_put=self._put_command, on_run=self._palette_ask,
             plugins=lambda: (self.get_plugins() if callable(self.get_plugins) else []))
         self._hud_cam_stack.addWidget(self._skills_view)
+        self._command_view = CommandCenter()
+        self._hud_cam_stack.addWidget(self._command_view)
         self._tasks_running = 0
         self._view_index = 0
         self._center_stack_wrap = self._build_view_strip(self._hud_cam_stack)
@@ -3629,6 +3632,14 @@ class MainWindow(QMainWindow):
         self.orb.meeting_toggled.connect(lambda: self.set_meeting_mode(not self._meeting))
         self.orb.graphics_cycle.connect(self._cycle_graphics)
         self.orb.gestures_toggled.connect(self._toggle_gestures)
+        # Pet mode: the orb as a quiet desktop companion -- click it to type.
+        self._pet = False
+        self._pet_prev_muted = False
+        self._pet_panel_w = None
+        self.orb.pet_toggled.connect(lambda: self.set_pet_mode(not self._pet))
+        self.orb.pet_clicked.connect(self._toggle_pet_panel)
+        if _read_full_config().get("pet_mode"):
+            QTimer.singleShot(1500, lambda: self.set_pet_mode(True, save=False))
         QShortcut(QKeySequence("Ctrl+Shift+M"), self).activated.connect(
             lambda: self.set_meeting_mode(not self._meeting))
         for _ms in (2500, 9000):                 # the web pages load after the widgets
@@ -3713,6 +3724,7 @@ class MainWindow(QMainWindow):
         ("camera",    "HOLO DESK", "You as a hologram: hands, faces, and displays you summon with gestures"),
         ("globe",     "GLOBE",     "Live Earth: aircraft, earthquakes, the ISS"),
         ("skills",    "SKILLS",    "Everything JARVIS can do, with phrases to try"),
+        ("command",   "COMMAND",   "The agentic team: roster, mission and activity feed"),
         ("planner",   "PLANNER",   "Timers, alarms, focus, stopwatch and routines"),
         ("telemetry", "SYSTEMS",   "CPU, memory, network, the live system matrix"),
         ("logs",      "LOGS",      "Activity log"),
@@ -3757,7 +3769,7 @@ class MainWindow(QMainWindow):
         # first — otherwise it sits over the panel we are about to point at.
         self._close_section_overlays()
 
-        if name in ("screen", "camera", "tasks", "telemetry", "globe", "sketch", "planner", "skills"):
+        if name in ("screen", "camera", "tasks", "telemetry", "globe", "sketch", "planner", "skills", "command"):
             self.show_view(name)
             self._spotlight.point_at(self._center_stack_wrap, label)
             return
@@ -3885,6 +3897,8 @@ class MainWindow(QMainWindow):
         ("rail",       "⇤", "Collapse / expand the rail", "⌘\\"),
         ("hide",       "▾", "Close the hub (keep the orb)", "action"),
         ("meeting",    "🎧", "Meeting mode on / off",     "⌘⇧M"),
+        ("pet",        "🐾", "Pet mode on / off (quiet orb, click to chat)", "⌃⌥P"),
+        ("pet_chat",   "💬", "Open the pet chat panel",    "⌃⌥space"),
         ("graphics",   "🔋", "Graphics: auto / eco / full", "action"),
         ("gestures",   "✋", "Pause / resume gestures",   "action"),
         ("logs",       "🗒", "Open the log file",         "action"),
@@ -3921,6 +3935,7 @@ class MainWindow(QMainWindow):
             "brief": self._toggle_brief, "shortcut": self._create_desktop_shortcut,
             "rail": self._rail.toggle, "hide": lambda: self._apply_hub("hide"),
             "meeting": lambda: self.set_meeting_mode(not self._meeting),
+            "pet": lambda: self.set_pet_mode(not self._pet), "pet_chat": self._toggle_pet_panel,
             "graphics": self._cycle_graphics, "gestures": self._toggle_gestures,
             "logs": lambda: subprocess.Popen(["open", str(Path.home() / "Library" / "Logs" / "Jarvis.log")]),
             "ask": self.ask_about_selection,
@@ -4108,6 +4123,10 @@ class MainWindow(QMainWindow):
             self._apply_control("gestures_enabled", eng is None or eng.paused)
         elif name == "meeting":
             self.set_meeting_mode(not self._meeting)
+        elif name == "pet":
+            self.set_pet_mode(not self._pet)
+        elif name == "pet_chat":
+            self._toggle_pet_panel()
         elif name == "focus":
             self._toggle_focus()
         elif name == "agenda":
@@ -4267,12 +4286,56 @@ class MainWindow(QMainWindow):
             self._log.append_log("SYS: Meeting mode on -- mic muted, camera off, graphics calm. "
                                  "Click the orb or press Cmd+Shift+M to end it.")
         else:
-            if self._muted and not self._meeting_prev_muted:
+            if self._muted and not self._meeting_prev_muted and not self._pet:
                 self._toggle_mute()
             self._toggle_gestures(False)
             self._log.append_log("SYS: Meeting mode off.")
         self._power.set_meeting(on)
         self.orb.flash_gesture("meeting mode" if on else "meeting over")
+
+    def set_pet_mode(self, on: bool, save: bool = True) -> None:
+        """Pet mode: mic muted, nothing spoken, the orb bobs and watches the cursor,
+        and a click opens the typed chat panel (hub_pet). Undone exactly."""
+        on = bool(on)
+        if on == self._pet:
+            return
+        self._pet = on
+        self.orb.set_pet(on)
+        if on:
+            self._pet_prev_muted = self._muted
+            if not self._muted:
+                self._toggle_mute()
+            self._log.append_log("SYS: Pet mode on -- not listening or speaking. Click the orb to chat by typing.")
+        else:
+            if self._pet_panel_w is not None:
+                self._pet_panel_w.dismiss()
+            if self._muted and not self._pet_prev_muted and not self._meeting:
+                self._toggle_mute()
+            self._log.append_log("SYS: Pet mode off -- voice is back.")
+        self.orb.flash_gesture("pet mode" if on else "voice mode")
+        if save:
+            _write_config_key("pet_mode", on)
+
+    def _pet_panel(self):
+        if self._pet_panel_w is None:
+            from hub_pet import PetPanel
+            self._pet_panel_w = PetPanel(
+                anchor=lambda: self.orb.frameGeometry() if self.orb.isVisible() else None,
+                on_thinking=self._pet_thinking)
+        return self._pet_panel_w
+
+    def _toggle_pet_panel(self) -> None:
+        if self.orb.isHidden():
+            self.orb.set_hidden(False)
+        self._pet_panel().toggle()
+
+    def _pet_thinking(self, busy: bool) -> None:
+        """The orb thinks while the panel works, then settles back to its real state."""
+        if busy:
+            self.orb._js("window.orb && window.orb.setState('thinking')")
+        else:
+            self._apply_state("MUTED" if self._muted else "LISTENING")
+            self.orb._js("window.orb && window.orb.pulse()")
 
     def _set_awake(self, awake: bool) -> None:
         """Arm or disarm the engagement aurora."""
@@ -4444,6 +4507,8 @@ class MainWindow(QMainWindow):
     def _do_wake(self) -> None:
         if getattr(self, "_meeting", False):
             self.set_meeting_mode(False)
+        if getattr(self, "_pet", False):
+            self.set_pet_mode(False)
         if self._muted:
             self._toggle_mute()
         self._apply_state("LISTENING")
@@ -4766,11 +4831,12 @@ class MainWindow(QMainWindow):
              ("camera", "◎  HOLO DESK", 3), ("tasks", "≡  TASKS", 4),
              ("telemetry", "◈  SYSTEMS", 5), ("globe", "◍  GLOBE", 6),
              ("sketch", "✎  SKETCHLAB", 7), ("planner", "⏱  PLANNER", 8),
-             ("skills", "✦  SKILLS", 9))
+             ("skills", "✦  SKILLS", 9), ("command", "⌘  COMMAND", 10))
     # Old or spoken names that land on a current tab.
     SECTION_ALIASES = {"holodesk": "camera", "holo": "camera", "desk": "camera", "holo desk": "camera",
                        "monitor": "telemetry", "systems": "telemetry", "timers": "planner", "alarms": "planner",
-                       "routines": "planner", "schedule": "planner", "help": "skills", "abilities": "skills"}
+                       "routines": "planner", "schedule": "planner", "help": "skills", "abilities": "skills",
+                       "team": "command", "command": "command"}
 
     def _build_view_strip(self, stack: QWidget) -> QWidget:
         wrap = QWidget()
@@ -6747,8 +6813,13 @@ class JarvisUI:
 
     @property
     def quiet(self) -> bool:
-        """Meeting mode: show, don't speak."""
-        return bool(getattr(self._win, "_meeting", False))
+        """Meeting or pet mode: show, don't speak."""
+        return bool(getattr(self._win, "_meeting", False) or getattr(self._win, "_pet", False))
+
+    @property
+    def pet(self) -> bool:
+        """Pet mode: the typed chat panel is the way in; tools must not talk."""
+        return bool(getattr(self._win, "_pet", False))
 
     def show_confirm(self, title: str, detail: str) -> None:
         """Thread-safe: raise the irreversible-action gate. Called from action

@@ -1,0 +1,351 @@
+{
+  "schema_version": 1,
+  "version": 1,
+  "generated_at": 1796565906.305296,
+  "orchestrator": {
+    "id": "orchestrator",
+    "display_name": "Orchestrator",
+    "status": "idle",
+    "queue_depth": 0,
+    "active_task_ids": [],
+    "updated_at": 1796565906.305297
+  },
+  "agents": [
+    {
+      "id": "researcher",
+      "short_code": "RES",
+      "display_name": "Researcher",
+      "role": "Web research, source verification, synthesis, citations",
+      "accent_hex": "#5B8FF9",
+      "enabled": true,
+      "model": {
+        "provider_id": "lmstudio",
+        "model_id": "qwen3-8b",
+        "route_task": "text"
+      },
+      "tools": [],
+      "permissions": {
+        "max_risk": "MONITORED",
+        "can_write": false,
+        "can_execute": false,
+        "can_network": true,
+        "requires_approval_for": []
+      },
+      "concurrency": {
+        "max_parallel": 1,
+        "running": 0
+      },
+      "health": {
+        "status": "unknown",
+        "checked_at": 0.0,
+        "detail": ""
+      },
+      "current_task_ids": [],
+      "stats": {
+        "queued": 0,
+        "running": 0,
+        "completed": 0,
+        "failed": 0,
+        "retries": 0,
+        "last_active_at": 0.0
+      },
+      "instructions_ref": "agents/researcher",
+      "system": true,
+      "updated_at": 0.0
+    },
+    {
+      "id": "developer",
+      "short_code": "DEV",
+      "display_name": "Developer",
+      "role": "Code generation, debugging, refactoring, testing, repo work",
+      "accent_hex": "#8B7CF6",
+      "enabled": true,
+      "model": {
+        "provider_id": "lmstudio",
+        "model_id": "qwen3-8b",
+        "route_task": "text"
+      },
+      "tools": [],
+      "permissions": {
+        "max_risk": "MONITORED",
+        "can_write": false,
+        "can_execute": false,
+        "can_network": true,
+        "requires_approval_for": []
+      },
+      "concurrency": {
+        "max_parallel": 1,
+        "running": 0
+      },
+      "health": {
+        "status": "unknown",
+        "checked_at": 0.0,
+        "detail": ""
+      },
+      "current_task_ids": [],
+      "stats": {
+        "queued": 0,
+        "running": 0,
+        "completed": 0,
+        "failed": 0,
+        "retries": 0,
+        "last_active_at": 0.0
+      },
+      "instructions_ref": "agents/developer",
+      "system": true,
+      "updated_at": 0.0
+    },
+    {
+      "id": "computer_operator",
+      "short_code": "OPS",
+      "display_name": "Computer Operator",
+      "role": "Browser and desktop control, screen understanding, workflows",
+      "accent_hex": "#2BB3C6",
+      "enabled": true,
+      "model": {
+        "provider_id": "lmstudio",
+        "model_id": "qwen3-8b",
+        "route_task": "text"
+      },
+      "tools": [],
+      "permissions": {
+        "max_risk": "MONITORED",
+        "can_write": false,
+        "can_execute": false,
+        "can_network": true,
+        "requires_approval_for": []
+      },
+      "concurrency": {
+        "max_parallel": 1,
+        "running": 0
+      },
+      "health": {
+        "status": "unknown",
+        "checked_at": 0.0,
+        "detail": ""
+      },
+      "current_task_ids": [],
+      "stats": {
+        "queued": 0,
+        "running": 0,
+        "completed": 0,
+        "failed": 0,
+        "retries": 0,
+        "last_active_at": 0.0
+      },
+      "instructions_ref": "agents/computer_operator",
+      "system": true,
+      "updated_at": 0.0
+    },
+    {
+      "id": "planner",
+      "short_code": "PLN",
+      "display_name": "Planner",
+      "role": "Task decomposition, dependencies, scheduling, assignment",
+      "accent_hex": "#C0C8D4",
+      "enabled": true,
+      "model": {
+        "provider_id": "lmstudio",
+        "model_id": "qwen3-8b",
+        "route_task": "text"
+      },
+      "tools": [],
+      "permissions": {
+        "max_risk": "MONITORED",
+        "can_write": false,
+        "can_execute": false,
+        "can_network": true,
+        "requires_approval_for": []
+      },
+      "concurrency": {
+        "max_parallel": 1,
+        "running": 0
+      },
+      "health": {
+        "status": "unknown",
+        "checked_at": 0.0,
+        "detail": ""
+      },
+      "current_task_ids": [],
+      "stats": {
+        "queued": 0,
+        "running": 0,
+        "completed": 0,
+        "failed": 0,
+        "retries": 0,
+        "last_active_at": 0.0
+      },
+      "instructions_ref": "agents/planner",
+      "system": true,
+      "updated_at": 0.0
+    },
+    {
+      "id": "knowledge_manager",
+      "short_code": "KNO",
+      "display_name": "Knowledge Manager",
+      "role": "Memory, knowledge organisation, retrieval, project history",
+      "accent_hex": "#2AB7A5",
+      "enabled": true,
+      "model": {
+        "provider_id": "lmstudio",
+        "model_id": "qwen3-8b",
+        "route_task": "text"
+      },
+      "tools": [],
+      "permissions": {
+        "max_risk": "MONITORED",
+        "can_write": false,
+        "can_execute": false,
+        "can_network": true,
+        "requires_approval_for": []
+      },
+      "concurrency": {
+        "max_parallel": 1,
+        "running": 0
+      },
+      "health": {
+        "status": "unknown",
+        "checked_at": 0.0,
+        "detail": ""
+      },
+      "current_task_ids": [],
+      "stats": {
+        "queued": 0,
+        "running": 0,
+        "completed": 0,
+        "failed": 0,
+        "retries": 0,
+        "last_active_at": 0.0
+      },
+      "instructions_ref": "agents/knowledge_manager",
+      "system": true,
+      "updated_at": 0.0
+    },
+    {
+      "id": "security",
+      "short_code": "SEC",
+      "display_name": "Security",
+      "role": "Permission evaluation, risk classification, sensitive approvals",
+      "accent_hex": "#D9A441",
+      "enabled": true,
+      "model": {
+        "provider_id": "lmstudio",
+        "model_id": "qwen3-8b",
+        "route_task": "text"
+      },
+      "tools": [],
+      "permissions": {
+        "max_risk": "MONITORED",
+        "can_write": false,
+        "can_execute": false,
+        "can_network": true,
+        "requires_approval_for": []
+      },
+      "concurrency": {
+        "max_parallel": 1,
+        "running": 0
+      },
+      "health": {
+        "status": "unknown",
+        "checked_at": 0.0,
+        "detail": ""
+      },
+      "current_task_ids": [],
+      "stats": {
+        "queued": 0,
+        "running": 0,
+        "completed": 0,
+        "failed": 0,
+        "retries": 0,
+        "last_active_at": 0.0
+      },
+      "instructions_ref": "agents/security",
+      "system": true,
+      "updated_at": 0.0
+    },
+    {
+      "id": "personal_manager",
+      "short_code": "PER",
+      "display_name": "Personal Manager",
+      "role": "Calendar, email, reminders, organisation, daily briefings",
+      "accent_hex": "#6B8CAE",
+      "enabled": true,
+      "model": {
+        "provider_id": "lmstudio",
+        "model_id": "qwen3-8b",
+        "route_task": "text"
+      },
+      "tools": [],
+      "permissions": {
+        "max_risk": "MONITORED",
+        "can_write": false,
+        "can_execute": false,
+        "can_network": true,
+        "requires_approval_for": []
+      },
+      "concurrency": {
+        "max_parallel": 1,
+        "running": 0
+      },
+      "health": {
+        "status": "unknown",
+        "checked_at": 0.0,
+        "detail": ""
+      },
+      "current_task_ids": [],
+      "stats": {
+        "queued": 0,
+        "running": 0,
+        "completed": 0,
+        "failed": 0,
+        "retries": 0,
+        "last_active_at": 0.0
+      },
+      "instructions_ref": "agents/personal_manager",
+      "system": true,
+      "updated_at": 0.0
+    },
+    {
+      "id": "creative",
+      "short_code": "CRE",
+      "display_name": "Creative",
+      "role": "Image, audio, video and design workflows",
+      "accent_hex": "#C46BA8",
+      "enabled": true,
+      "model": {
+        "provider_id": "lmstudio",
+        "model_id": "qwen3-8b",
+        "route_task": "text"
+      },
+      "tools": [],
+      "permissions": {
+        "max_risk": "MONITORED",
+        "can_write": false,
+        "can_execute": false,
+        "can_network": true,
+        "requires_approval_for": []
+      },
+      "concurrency": {
+        "max_parallel": 1,
+        "running": 0
+      },
+      "health": {
+        "status": "unknown",
+        "checked_at": 0.0,
+        "detail": ""
+      },
+      "current_task_ids": [],
+      "stats": {
+        "queued": 0,
+        "running": 0,
+        "completed": 0,
+        "failed": 0,
+        "retries": 0,
+        "last_active_at": 0.0
+      },
+      "instructions_ref": "agents/creative",
+      "system": true,
+      "updated_at": 0.0
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+# Testing strategy
+Existing: 379 pytest tests green (32s). Add per phase: task-engine lifecycle/recovery, routing (local-only with cloud blocked), tool-calling/structured-output evals vs brain/bench.py harness, browser structured interaction, memory retrieval/correction, skill discovery, MCP exec, timeout/cancel, restart recovery, security approvals. Metrics: completion, tool success, handoff success, avg time, failure/retry rates, memory, latency. Never mark complete on launch alone.

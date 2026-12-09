@@ -37,7 +37,10 @@ CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 # before reaching one that works costs seconds on every single request.
 _REGISTRY: dict[str, tuple[str, ...]] = {
     # Conversation, summaries, rewriting — the default for anything textual.
-    "text":   ("gemini-3.6-flash", "gemini-flash-latest"),
+    # flash-lite closes every chain: its free daily allowance is separate and
+    # larger, so when 3.6/3.5 have spent theirs (it happens: 2026-12-09) a
+    # call degrades to a lighter model instead of failing outright.
+    "text":   ("gemini-3.6-flash", "gemini-flash-latest", "gemini-flash-lite-latest"),
 
     # Writing and repairing code: Blender build scripts, dev_agent, code_helper.
     # Given the largest, most capable candidate first — a truncated or wrong
@@ -49,7 +52,7 @@ _REGISTRY: dict[str, tuple[str, ...]] = {
     # candidates were observed exhausting themselves inside a minute. Every
     # name here was checked against models.list() on this account.
     "code":   ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.7-flash",
-               "gemini-flash-latest"),
+               "gemini-flash-latest", "gemini-flash-lite-latest"),
 
     # Text -> picture. Imagen is deliberately absent: it was deprecated and
     # shut down on 2026-08-17, so listing it as a fallback would just burn a
@@ -64,7 +67,7 @@ _REGISTRY: dict[str, tuple[str, ...]] = {
     # answers a screenshot in ~2s; gemini-flash-latest was returning 503
     # *after 26-47 seconds*, which is worse than useless as a first choice
     # because every caller pays that wait before falling through.
-    "vision": ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-latest"),
+    "vision": ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest"),
 
     # Short, high-volume, low-stakes classification — "is this a click or a
     # scroll?". The lite model answers these correctly and answers them fast,
@@ -72,7 +75,7 @@ _REGISTRY: dict[str, tuple[str, ...]] = {
     "fast":   ("gemini-flash-lite-latest", "gemini-3.6-flash", "gemini-flash-latest"),
 
     # Grounded web answers.
-    "search": ("gemini-3.6-flash", "gemini-flash-latest"),
+    "search": ("gemini-3.6-flash", "gemini-flash-latest", "gemini-flash-lite-latest"),
 
     # The realtime voice session. Not used through call() — main.py hands this
     # straight to client.aio.live.connect().
@@ -80,6 +83,14 @@ _REGISTRY: dict[str, tuple[str, ...]] = {
 }
 
 DEFAULT_TASK = "text"
+
+def _safe_local_only() -> bool:
+    try:
+        from core import inference
+        return inference.local_only()
+    except Exception:
+        return False
+
 
 # Aliases, so a caller can say what it is doing rather than look up a key.
 _ALIASES = {
@@ -200,9 +211,48 @@ def client(api_key: str = ""):
         with _client_lock:
             got = _clients.get(key)
             if got is None:
-                got = genai.Client(api_key=key)
+                # A request with no deadline can stall forever (seen: 150 s
+                # and counting on an overloaded model). Generous enough for
+                # 60k-token lecture notes and long Blender scripts; call()
+                # does its own model/key fallback, so a stall now moves on.
+                from google.genai import types as _gt
+                got = genai.Client(api_key=key, http_options=_gt.HttpOptions(timeout=REQUEST_TIMEOUT_MS))
                 _clients[key] = got
     return got
+
+
+# ── route cool-down ─────────────────────────────────────────────────────────
+# A free-tier key that has spent a model's DAILY allowance answers 429 for the
+# rest of the day, and an overloaded model 503s/504s for minutes. Without a
+# memory of that, every call paid for the same failures again before reaching
+# a route that works (measured 2026-12-09: 3 x 429 + a 40-60 s 504 before
+# flash-lite answered in 0.6 s). Shared by call() and core.pet_agent.
+REQUEST_TIMEOUT_MS = 300_000
+_cool: dict[tuple[str, int | None], float] = {}
+
+
+def cooling(model: str, key_index: int) -> bool:
+    now = time.monotonic()
+    return _cool.get((model, key_index), 0) > now or _cool.get((model, None), 0) > now
+
+
+def penalise(model: str, key_index: int, error: str) -> None:
+    """Remember a failure that will not clear in seconds."""
+    now = time.monotonic()
+    if _QUOTA in error or "RESOURCE_EXHAUSTED" in error:
+        _cool[(model, key_index)] = now + (3600 if "PerDay" in error else 60)
+    elif any(t in error for t in ("503", "504", "UNAVAILABLE", "DEADLINE", "timed out", "Timeout")):
+        _cool[(model, None)] = now + 90         # overloaded for everyone: skip it on every key
+
+
+def reset_cooldowns() -> None:
+    _cool.clear()
+
+
+# Knobs a model may refuse with a bare 400 that are safe to drop. Never tools,
+# system_instruction or a response schema: dropping those turned agent turns
+# into confident tool-less guesses.
+_OPTIONAL_KNOBS = ("thinking_config",)
 
 
 # ── the convenience path ────────────────────────────────────────────────────
@@ -218,50 +268,82 @@ def call(task: str, contents, config_overrides: dict | None = None,
     Walks the candidate list on failure, so a retired model id degrades to the
     next one instead of surfacing as an error. Returns the raw genai response;
     raises RuntimeError only when every candidate has failed.
+
+    Phase 6 (core/inference.py): plain-text tasks may divert to the shared
+    local model (LM Studio) when configured `prefer_local`/`local_first`, and
+    MUST divert when Local Only Mode is on — in which case a local failure is
+    an error, never a silent cloud fallback. Tool-history/image contents stay
+    on the Gemini path (their part types are Gemini-specific).
     """
+    try:
+        from core import inference as _inf
+        if _inf.should_use_local(task, contents):
+            try:
+                return _inf.local_response(task, contents, config_overrides)
+            except _inf.LocalOnlyError:
+                raise
+            except Exception:
+                if _inf.local_only():
+                    raise
+                # prefer_local only: local failed, fall through to cloud.
+    except RuntimeError:
+        raise
+    except Exception:
+        pass  # inference layer unavailable — behave exactly as before
+    if _safe_local_only():
+        raise RuntimeError(
+            "Local Only Mode is on and this task cannot be completed locally "
+            "(tool history or images require a cloud model). Disable Local "
+            "Only Mode in config to allow it.")
     keys = [api_key.strip()] if api_key and api_key.strip() else api_keys()
     if not keys:
         raise RuntimeError("No Gemini API key is configured.")
     failures: list[str] = []
 
     # Model is the outer loop: a better model on a spare key beats a worse
-    # model on the primary one.
-    for model in candidates(task):
-        for key_index, key in enumerate(keys):
-            cl = client(key)
-            for attempt in range(max(1, retries) + 1):
-                try:
-                    return cl.models.generate_content(
-                        model=model, contents=contents,
-                        config=config_overrides or None,
-                    )
-                except Exception as exc:
-                    text = str(exc)
-                    # Not every model accepts every knob. `thinking_config`
-                    # in particular is rejected outright by the lite and 3.6
-                    # models with a bare 400, which used to look exactly like
-                    # a broken model and sent the whole call down the fallback
-                    # chain -- turning a 2-second screen read into forty. If
-                    # an option is refused, drop the options and ask again
-                    # before giving up on the model.
-                    if ("400" in text or "INVALID_ARGUMENT" in text) and config_overrides:
-                        try:
-                            return cl.models.generate_content(
-                                model=model, contents=contents, config=None)
-                        except Exception as exc2:
-                            text = str(exc2)
-                    # An exhausted quota is a property of the key, so move to
-                    # the next key rather than sleeping and retrying this one.
-                    if _QUOTA in text or "RESOURCE_EXHAUSTED" in text:
-                        failures.append(f"{model}/key{key_index + 1}: quota")
-                        break
-                    if any(t in text for t in _TRANSIENT) and attempt < retries:
-                        time.sleep(1.5 * (attempt + 1))
-                        continue
-                    failures.append(
-                        f"{model}/key{key_index + 1}: {text.splitlines()[0][:90]}"
-                    )
+    # model on the primary one. Routes that just failed for a while are
+    # skipped -- unless every route is cooling, then all are tried anyway.
+    routes = [(m, i, k) for m in candidates(task) for i, k in enumerate(keys)]
+    fresh = [r for r in routes if not cooling(r[0], r[1])]
+    for model, key_index, key in (fresh or routes):
+        cl = client(key)
+        for attempt in range(max(1, retries) + 1):
+            try:
+                return cl.models.generate_content(
+                    model=model, contents=contents,
+                    config=config_overrides or None,
+                )
+            except Exception as exc:
+                text = str(exc)
+                # Not every model accepts every knob. `thinking_config`
+                # in particular is rejected outright by the lite and 3.6
+                # models with a bare 400, which used to look exactly like
+                # a broken model and sent the whole call down the fallback
+                # chain -- turning a 2-second screen read into forty. If
+                # an optional knob is refused, drop just those and ask again
+                # before giving up on the model (tools and instructions stay).
+                lean = {k: v for k, v in (config_overrides or {}).items() if k not in _OPTIONAL_KNOBS}
+                if ("400" in text or "INVALID_ARGUMENT" in text) and config_overrides \
+                        and len(lean) < len(config_overrides):
+                    try:
+                        return cl.models.generate_content(
+                            model=model, contents=contents, config=lean or None)
+                    except Exception as exc2:
+                        text = str(exc2)
+                # An exhausted quota is a property of the key, so move to
+                # the next key rather than sleeping and retrying this one.
+                if _QUOTA in text or "RESOURCE_EXHAUSTED" in text:
+                    failures.append(f"{model}/key{key_index + 1}: quota")
+                    penalise(model, key_index, text)
                     break
+                if any(t in text for t in _TRANSIENT) and attempt < retries:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                failures.append(
+                    f"{model}/key{key_index + 1}: {text.splitlines()[0][:90]}"
+                )
+                penalise(model, key_index, text)
+                break
 
     raise RuntimeError(
         f"Every model for task '{_normalise(task)}' failed — " + "; ".join(failures)

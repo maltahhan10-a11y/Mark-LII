@@ -31,6 +31,8 @@ ACTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("graphics",  "Graphics: auto / eco / full",  "",                 "Visuals"),
     ("camera",    "Camera + gestures on / off",   "ctrl+alt+c",       "Camera"),
     ("meeting",   "Meeting mode",                 "ctrl+alt+shift+m", "Camera"),
+    ("pet",       "Pet mode on / off",            "ctrl+alt+p",       "Assistant"),
+    ("pet_chat",  "Pet chat panel",               "ctrl+alt+space",   "Assistant"),
 )
 IDS = tuple(a[0] for a in ACTIONS)
 DEFAULTS = {a[0]: a[2] for a in ACTIONS}
