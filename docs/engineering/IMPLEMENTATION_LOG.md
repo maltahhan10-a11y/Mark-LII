@@ -97,3 +97,11 @@
 - `0c5227d` `core/models.call`: route cool-down (daily quota 1 h, RPM 60 s, 503/504 90 s), 400 retry drops only `thinking_config` (was: dropped tools + system instruction), 300 s request deadline, `gemini-flash-lite-latest` at the end of every chain. Measured with every 3.6-flash key at its daily limit: before, both calls failed (3.3 s, 2.7 s); after, answered in 4.3 s then 0.55 s. 6 tests.
 - Full suite 521 passed. The one failure (`test_mission_control_paints_offscreen`) comes from uncommitted work in `plugins/agent_team.py:433` (QPen given a str); it passes on the committed tree.
 - `import main`: ~850 ms today (google.genai 388 ms of it, sounddevice 140 ms) vs 560.8 ms recorded 2026-12-06; not changed in this pass.
+
+## 2026-12-09 — Making pipelines, skills, extension vetting
+- `db6005f` `core/pipelines/`: stage engine that records only checked artefacts and derives done/degraded/failed; keyword router (no model call) so simple asks stay one tool call; `research_report`, `data_to_chart`, `brief_to_image`, `brief_to_video`; `plugins/pipelines.py` voice tool `pipeline`. Design and measurements: `docs/operations/PIPELINES.md`.
+- `02e7be2` Six skills (research-report, data-to-chart, brief-to-image, brief-to-video, pipeline-routing, extension-vetting), each the top match for its trigger phrases; research from the user's own PDF/Word/PowerPoint/Excel files.
+- `03b8eb0` agent_team products `brief`, `sheet`, `images`, `video` run through the pipelines (committed as a patch on HEAD; the working tree still carries other uncommitted agent_team edits).
+- Installed after vetting: trafilatura 2.4.0, pypdf 7.3.1. Rejected: blender-mcp (2026 CVEs, telemetry), @playwright/mcp (CVE-2025-9611, open SSRF report), mcp-server-fetch (stale, no SSRF guard), Anthropic document skills (licence). Deferred: markitdown (forces Pillow 13). Log: `docs/research/EXTENSION_VETTING.md`.
+- Found: this Mac's IPv6 route is broken; Python waited minutes per Gemini call. `core/pipelines/net.py` puts IPv4 first only when an IPv6 probe fails. Live research run 65 s, video 29 s (title cards: image quota used up).
+- Tests: `tests/test_pipelines.py` 62 passed. Full suite: the only failure is still `test_mission_control_paints_offscreen` from the uncommitted `agent_team.py` edits.

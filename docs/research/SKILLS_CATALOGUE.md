@@ -265,3 +265,14 @@ allowed-tools: web_fetch web_search memory_recall write_file
 - OWASP MCP Security Cheat Sheet — https://cheatsheetseries.owasp.org/cheatsheets/MCP_Security_Cheat_Sheet.html
 - OWASP practical guide to third-party MCP servers (v1.0) — https://genai.owasp.org/resource/cheatsheet-a-practical-guide-for-securely-using-third-party-mcp-servers-1-0/
 - `anthropics/skills` — https://github.com/anthropics/skills (no detected licence; reference only)
+
+---
+
+## 10. Shipped 2026-12-09
+
+Making skills, backed by `core/pipelines` (see `docs/operations/PIPELINES.md`):
+`research-report` (4.2 `research-brief`), `data-to-chart` (new),
+`brief-to-image` and `brief-to-video` (4.5 `image-prompt` / `video-script`,
+extended to finished files), `pipeline-routing` (new), and `extension-vetting`
+(4.6 `mcp-onboard`, generalised to any package or skill). Vetting decisions:
+`docs/research/EXTENSION_VETTING.md`.
