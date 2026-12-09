@@ -351,3 +351,30 @@ def test_skill_triggers(ask, skill):
     from core import skills
     top = skills.discover_and_match(ask, 1)
     assert top and (top[0]["name"] if isinstance(top[0], dict) else top[0]) == skill
+
+
+# ── agent team: pipeline-backed deliverables ────────────────────────────────
+def test_agent_team_sheet_uses_pipeline_and_teammates_table(tmp_path):
+    from core.pipelines.llm import plugin
+    at = plugin("agent_team")
+    a = {"id": "a2", "name": "NOVA", "role": "analyst", "produces": "sheet", "task": "chart revenue by year",
+         "out": [], "summary": "", "depends_on": []}
+    at._pipeline_work(a, "sheet", "chart revenue by year", "Notes from ATLAS:\n" + TABLE + "\n", tmp_path, "nebula")
+    assert a["out"][0].suffix == ".xlsx" and a["out"][0].exists()
+    assert any(p.suffix == ".png" for p in a["out"])
+    assert a["summary"].startswith("data_to_chart done")
+
+
+def test_agent_team_pipeline_failure_raises(tmp_path):
+    from core.pipelines.llm import plugin
+    at = plugin("agent_team")
+    a = {"id": "a1", "name": "ATLAS", "produces": "sheet", "out": [], "summary": ""}
+    with pytest.raises(RuntimeError, match="data_to_chart failed"):
+        # no table, and the web gives nothing: the pipeline refuses to invent numbers
+        import core.pipelines.sources as SRC
+        orig = SRC.search
+        SRC.search = lambda q, n: []
+        try:
+            at._pipeline_work(a, "sheet", "values", "", tmp_path, "paper")
+        finally:
+            SRC.search = orig

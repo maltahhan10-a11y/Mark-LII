@@ -40,7 +40,10 @@ except ImportError:
     _s = _u.spec_from_file_location("plugins._studio", Path(__file__).with_name("_studio.py"))
     S = _u.module_from_spec(_s); _s.loader.exec_module(S)
 
-PRODUCES = ("notes", "analysis", "doc", "report", "slides", "diagram", "code", "model", "review")
+PRODUCES = ("notes", "analysis", "doc", "report", "slides", "diagram", "code", "model", "review",
+            "brief", "sheet", "images", "video")
+PIPELINE_FOR = {"brief": "research_report", "sheet": "data_to_chart", "images": "brief_to_image",
+                "video": "brief_to_video"}
 NAMES = ("ATLAS", "NOVA", "ORION", "VEGA", "LYRA", "TITAN", "ECHO")
 MAX_AGENTS, PARALLEL, AGENT_TIMEOUT = 6, 4, 300
 THEMES = ("nebula", "aurora", "sunset", "carbon", "jarvis", "paper", "mono")
@@ -50,7 +53,11 @@ CARD = """What each agent can make (pick the cheapest that does the job):
   report    a Markdown write-up                doc   a designed document (format pdf | docx)
   slides    an animated deck + PowerPoint     diagram  a flowchart / mind map / timeline / ER / Gantt image
   code      a small codebase (files + README; never executed)   model  a 3D model (.stl/.obj)
-  review    checks the others against their done_when"""
+  review    checks the others against their done_when
+  brief     a CITED research brief from real web pages (citations checked) -- better than notes for a deliverable
+  sheet     an Excel workbook + chart from data (a Markdown table from an earlier agent, or web figures)
+  images    1-4 art-directed images + contact sheet (uses image quota)
+  video     a short narrated MP4 with captions (slow: only when a video was asked for)"""
 
 PLUGIN = {
     "name": "agent_team",
@@ -214,6 +221,8 @@ def _work(a: dict, folder: Path) -> None:
         _step(a, "modelling in 3D")
         res = c3.build_builtin(brief[:2000], False)
         _keep(a, res["main"], f"3D model '{res['title']}': {res['note']}")
+    elif kind in PIPELINE_FOR:
+        _pipeline_work(a, kind, brief, ctx_text, folder, theme)
     elif kind == "review":
         _step(a, "reviewing the team's work")
         others = [x for x in M["agents"] if x["id"] != a["id"] and x["status"] == "done"]
@@ -226,6 +235,37 @@ def _work(a: dict, folder: Path) -> None:
         _save(a, folder / f"{a['name']} review.md", f"# Review -- {d.get('score', '?')}/10\n\n{d.get('notes', '')}\n")
     a["status"], a["secs"] = "done", round(time.time() - a.get("t0", time.time()))
     a["step"] = f"done in {a['secs']}s"
+
+
+def _pipeline_work(a: dict, kind: str, brief: str, ctx_text: str, folder: Path, theme: str) -> None:
+    """Hand a deliverable to a core.pipelines pipeline and keep only what it verified."""
+    import re as _re
+    from core import pipelines
+    pid = PIPELINE_FOR[kind]
+    _step(a, f"running the {pid.replace('_', ' ')} pipeline")
+    kw: dict = {}
+    if kind == "sheet":
+        m = _re.search(r"(?:^\|.*\|[ \t]*\n){3,}", ctx_text or "", _re.M)     # a Markdown table from a teammate
+        if m:
+            kw["table"] = m.group(0)
+    elif kind == "brief":
+        kw["theme"] = theme if theme in ("paper", "mono") else "paper"
+    elif kind == "images":
+        kw["variants"] = 2
+    elif kind == "video":
+        kw["shots"] = 4
+    r = pipelines.run(pid, brief[:3000], out_root=folder / f"{a['name']} {kind}", **kw)
+    if r.status not in ("done", "degraded"):
+        raise RuntimeError(f"{pid} {r.status}: {r.error[:160]}")
+    files = [Path(x["path"]) for x in r.artefacts if x["kind"] not in ("json", "text", "csv")]
+    main = files[0] if files else Path(r.artefacts[0]["path"])
+    note = f" Caveats: {'; '.join(r.warnings)}" if r.warnings else ""
+    body = ""
+    md = r.dir / "report.md"
+    if md.exists():
+        body = "\n" + md.read_text(encoding="utf-8")[:5000]
+    _keep(a, main, f"{pid} {r.status}: {r.summary}{note}{body}")
+    a["out"].extend(f for f in files[1:])
 
 
 def _web(query: str) -> str:
