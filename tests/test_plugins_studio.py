@@ -199,3 +199,24 @@ def test_registry_loads_a_new_file_and_the_host_reconnects_for_tools(tmp_path, m
     rec = host.adopt(f)
     assert rec.valid and reg.has("dice") and calls == ["new plugin dice"]
     assert "dice" in {d["name"] for d in reg.get_tool_declarations()}
+
+
+def test_blueprint_draws_exact_dimensions_and_redraws_from_a_changed_spec(out, monkeypatch):
+    bp = _load("blueprint")
+    spec = {"title": "Bracket", "solids": [{"type": "box", "x": 0, "y": 0, "z": 0, "w": 80, "d": 40, "h": 10},
+                                           {"type": "cylinder", "x": 40, "y": 20, "z": 10, "r": 8, "h": 15}],
+            "holes": [{"x": 10, "y": 10, "dia": 5}, {"x": 70, "y": 10, "dia": 5}, {"x": 40, "y": 20, "dia": 6, "depth": 20}]}
+    calls = iter([dict(spec), {**spec, "holes": [{**h, "dia": 7} if h["dia"] == 5 else h for h in spec["holes"]]},
+                  ])
+    bad = {**spec, "holes": [{"x": 500, "y": 10, "dia": 5}]}
+    monkeypatch.setattr(bp.S, "llm_json", lambda *a, **k: next(calls, bad))          # after the scripted ones it keeps returning the bad spec
+    monkeypatch.setattr(bp.S, "open_file", lambda p: None)
+    monkeypatch.setattr(bp.S, "svg_to_png", lambda svg, path, width=2400, bg=None: path.write_bytes(b"png"))
+    msg = bp.run({"action": "draw", "what": "an 80 by 40 bracket"})
+    svg = (out / "Blueprints" / "Bracket.svg").read_text()
+    assert "80 x 40 x 25 mm, 3 holes" in msg and ">80<" in svg and ">40<" in svg and ">25<" in svg and "2x D5" in svg
+    assert json.loads((out / "Blueprints" / "Bracket.json").read_text())["holes"][0]["dia"] == 5
+    assert "Drew" in bp.run({"action": "change", "what": "make the holes 7 mm"})
+    assert "2x D7" in (out / "Blueprints" / "Bracket (2).svg").read_text()
+    assert "couldn't get a drawing" in bp.run({"action": "change", "what": "move a hole outside"})
+    assert "inside any box" in bp.run({"action": "change", "what": "move a hole outside"})

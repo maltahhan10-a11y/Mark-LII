@@ -53,13 +53,13 @@ def test_every_bundled_plugin_loads_and_none_collide_with_core_tools(enabled):
     reg = discover_plugins(ROOT / "plugins", core_tool_names=core, logger=lambda m: None)
     rows = {r["name"]: r for r in reg.list_for_ui()}
     want = {"orb_skin", "weather_fx", "music_visualizer", "holo_widgets", "boot_cinematic", "interpreter", "lecture", "find_files",
-            "doc_studio", "make_presentation", "make_diagram", "model_3d", "agent_team", "plugin_creator",
+            "doc_studio", "make_presentation", "make_diagram", "model_3d", "blueprint", "agent_team", "plugin_creator",
             "reactor_show", "vision_search", "holo_lab", "holo_feeds", "workout", "nutrition", "disk_map", "flashcards"}
     assert want <= set(rows), rows
     assert all(rows[n]["valid"] for n in want), {n: rows[n]["error"] for n in want}
     tools = {d["name"] for d in reg.get_tool_declarations()}
     assert {"orb_skin", "interpreter", "lecture", "find_files", "doc_studio", "make_presentation", "make_diagram",
-            "model_3d", "agent_team", "plugin_creator", "reactor_show", "vision_search", "workout", "nutrition", "disk_map", "flashcards"} <= tools
+            "model_3d", "blueprint", "agent_team", "plugin_creator", "reactor_show", "vision_search", "workout", "nutrition", "disk_map", "flashcards"} <= tools
     assert not tools & {"weather_fx", "music_visualizer", "holo_widgets", "boot_cinematic", "holo_lab", "holo_feeds"}   # visual-only
     assert rows["weather_fx"]["kind"] == "visual + service" and "voice" in rows["orb_skin"]["kind"]
 
