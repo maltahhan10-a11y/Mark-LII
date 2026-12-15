@@ -74,7 +74,7 @@ faces/
 # vendor/ holds a full Hermes checkout, its private home dir (sessions,
 # memories, logs, state.db), Hunyuan3D, two virtualenvs and ~5.7 GB of
 # weights. None of it belongs in this repo.
-vendor/
+/vendor/
 .sidecar/
 blender_bridge/__pycache__/
 config/models/
