@@ -2,6 +2,12 @@
 a power-down when you shut it down -- HUD rings drawing in round the orb, a
 systems check typing itself out, a shockwave, and a synthesised score.
 
+On a Mac the start-up half runs in its own process, started by main.py before
+anything else (core/boot.py, core/boot_screen.py): it is on screen at once,
+stays smooth whatever JARVIS is loading, and lights each line when that part
+is really up. This plugin then only brings the reactor together as it lands.
+The version painted here is the fallback, and the power-down.
+
 Click-through and short (3.6 s up, 1.6 s down); nothing runs once it's done.
 Settings: config/plugins/boot_cinematic/settings.json  {"sound": true, "startup": true}
 """
@@ -73,11 +79,11 @@ def down_sound() -> np.ndarray:
     return np.clip((tone + click) * 0.8, -1, 1).astype(np.float32)
 
 
-def _play(buf):
-    def go():
+def _play(make):
+    def go():                                            # synthesising it takes ~50-200 ms: not on the GUI thread
         try:
             import sounddevice as sd
-            sd.play(buf, SR, blocking=False)
+            sd.play(make(), SR, blocking=False)
         except Exception as exc:
             print(f"[boot_cinematic] no sound: {exc}")
     threading.Thread(target=go, daemon=True).start()
@@ -236,8 +242,7 @@ def _lines(ctx) -> list[str]:
         n = len(plugin_host.HOST._recs) if plugin_host.HOST else 0
     except Exception:
         n = 0
-    return ["› NEURAL CORE ............ ONLINE", "› VOICE MATRIX ........... ONLINE", "› VISION · GESTURES ...... ONLINE",
-            "› MEMORY BANKS ........... ONLINE", f"› PLUGINS ({n}) ............ LOADED", "› UPLINK ................. SECURE"]
+    return ["› INTERFACE .............. READY", f"› PLUGINS ................ {n} LOADED"]      # only what is true by now
 
 
 def play(ctx, mode: str) -> float:
@@ -246,7 +251,7 @@ def play(ctx, mode: str) -> float:
     w.show()
     ctx.state["w"] = w
     if s.get("sound", True):
-        _play(boot_sound() if mode == "boot" else down_sound())
+        _play(boot_sound if mode == "boot" else down_sound)
     if mode == "boot":                                   # the reactor assembles as the score lands
         QTimer.singleShot(int(2.45 * 1000), lambda: _assemble(ctx, "ONLINE"))
     return w.dur
@@ -264,7 +269,11 @@ def _assemble(ctx, text):
 def start(ctx):
     if _settings(ctx).get("startup", True) and not ctx.state.get("played"):
         ctx.state["played"] = True
-        QTimer.singleShot(700, lambda: play(ctx, "boot"))
+        from core import boot
+        if boot.launched():
+            boot.on_landed(lambda: ctx.gui(lambda: _assemble(ctx, "ONLINE")))
+        else:
+            QTimer.singleShot(700, lambda: play(ctx, "boot"))
 
 
 def on_shutdown(ctx) -> float:

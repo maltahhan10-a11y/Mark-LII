@@ -102,9 +102,15 @@ class ScreenMarker(QWidget):
             self.update()
 
     def paintEvent(self, _) -> None:
+        p = QPainter(self)              # ended here, always: one left open takes the app down
+        try:
+            self._paint_all(p)
+        finally:
+            p.end()
+
+    def _paint_all(self, p: QPainter) -> None:
         if not self._marks:
             return
-        p = QPainter(self)
         p.setOpacity(self._alpha())
         draw_marks(p, self._marks, self.width(), self.height())
 

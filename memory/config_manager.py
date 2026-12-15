@@ -201,8 +201,24 @@ REACTOR_PARTS = ("copper", "brass", "steel", "drum")
 REACTOR_DEFAULTS = {"copper": "#c46a30", "brass": "#4a3614", "steel": "#1c2229", "drum": "#3a4a55"}
 
 
+_reactor_cache: tuple = (None, {})
+
+
 def get_reactor_colors() -> dict:
-    raw = load_api_keys().get("reactor_colors") or {}
+    """Asked for up to 20 times a second by the orb and the hub, on the GUI
+    thread: the file is only read again when it has changed."""
+    global _reactor_cache
+    try:
+        st = CONFIG_FILE.stat()
+        stamp = (str(CONFIG_FILE), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return dict(REACTOR_DEFAULTS)
+    if _reactor_cache[0] != stamp:
+        _reactor_cache = (stamp, _parse_reactor_colors(load_api_keys().get("reactor_colors") or {}))
+    return dict(_reactor_cache[1])
+
+
+def _parse_reactor_colors(raw: dict) -> dict:
     out = dict(REACTOR_DEFAULTS)
     for k in REACTOR_PARTS:
         v = str(raw.get(k, "") or "").strip().lower()

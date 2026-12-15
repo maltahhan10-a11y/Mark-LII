@@ -174,9 +174,15 @@ class ScreenView(QWidget):
         self.update()
 
     # -- paint ---------------------------------------------------------------
-    def paintEvent(self, _):
+    def paintEvent(self, _) -> None:
+        p = QPainter(self)              # ended here, always: one left open takes the app down
+        try:
+            self._paint_all(p)
+        finally:
+            p.end()
+
+    def _paint_all(self, p: QPainter) -> None:
         C = _palette()
-        p = QPainter(self)
         W, H = self.width(), self.height()
         p.fillRect(self.rect(), _c(C.BG))
         seen_live = self._seen is not None and (time.monotonic() - self._seen_at) < HOLD_SEEN_S
@@ -252,9 +258,15 @@ class CameraView(QWidget):
         self._fps_t.append(time.monotonic())
         self.update()
 
-    def paintEvent(self, _):
+    def paintEvent(self, _) -> None:
+        p = QPainter(self)              # ended here, always: one left open takes the app down
+        try:
+            self._paint_all(p)
+        finally:
+            p.end()
+
+    def _paint_all(self, p: QPainter) -> None:
         C = _palette()
-        p = QPainter(self)
         W, H = self.width(), self.height()
         p.fillRect(self.rect(), _c(C.BG))
         if self._px is None:
@@ -377,9 +389,15 @@ class TasksView(QWidget):
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
         self._hits.append((r, key))
 
-    def paintEvent(self, _):
+    def paintEvent(self, _) -> None:
+        p = QPainter(self)              # ended here, always: one left open takes the app down
+        try:
+            self._paint_all(p)
+        finally:
+            p.end()
+
+    def _paint_all(self, p: QPainter) -> None:
         C = _palette()
-        p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W, H = self.width(), self.height()
         p.fillRect(self.rect(), _c(C.BG))

@@ -57,6 +57,21 @@ def _reexec_into_venv() -> None:
 
 _reexec_into_venv()
 
+# ── The start-up screen, before anything heavy ───────────────────────────────
+# Everything below takes seconds to import. The boot sequence runs in a small
+# process of its own from here on, so it is on screen at once and nothing this
+# one does can make it stutter. See core/boot.py. The network check goes with
+# it: it can take 1.5 s and has to be finished before the first connection.
+from core import boot as _boot
+if __name__ == "__main__":
+    import threading as _threading
+    _boot.launch()
+
+    def _check_network() -> None:
+        from core import net
+        net.ensure()
+    _threading.Thread(target=_check_network, daemon=True, name="net-check").start()
+
 
 # ── Nuclear: force CREATE_NO_WINDOW on EVERY subprocess call on Windows ───────
 # This patches Popen itself, so no per-file flag is needed anywhere.
@@ -145,6 +160,7 @@ from core                      import plugin_host
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import audio_devices
+from core.background           import when_quiet
 from core.speech_output        import SpeechOutput
 from core.voice_gate           import VoiceGate
 
@@ -1588,13 +1604,20 @@ class JarvisLive:
         self._journal_turns: list[str] = []        # turns not yet written to the journal
         self._journal_busy = False
 
+        self._local_warming = False
         self._enhanced_live = True  # affective dialog + proactive audio; auto-disabled if the server rejects them
         _core_names = {t["name"] for t in TOOL_DECLARATIONS}
         self._plugin_registry = discover_plugins(
             plugins_dir=Path(__file__).resolve().parent / "plugins",
             core_tool_names=_core_names,
-            logger=lambda msg: (print(f"[Plugins] {msg}"), self.ui.write_log(f"SYS: {msg}")),
+            logger=lambda msg: print(f"[Plugins] {msg}"),
         )
+        _rows = self._plugin_registry.list_for_ui()
+        _bad = [r["name"] for r in _rows if not r["valid"]]
+        _boot.step("plugins", "fail" if _bad else "ok",
+                   f"{len(_rows) - len(_bad)} loaded" + (f", {len(_bad)} bad" if _bad else ""))
+        self.ui.write_log(f"SYS: {len(_rows) - len(_bad)} plugins loaded."
+                          + (f" Could not load: {', '.join(_bad)}." if _bad else ""))
         self.ui.get_plugins = self._plugin_registry.list_for_ui
         if getattr(self.ui, "plugins", None) is not None:
             self.ui.plugins.attach(self._plugin_registry, reconnect=self.request_reconnect)   # pages, Holo, services
@@ -1707,7 +1730,7 @@ class JarvisLive:
         return url, key, f"{url}/auto-login?key={key}", manual
 
     def _on_text_command(self, text: str):
-        if not self._loop or not self.session:
+        if not self._loop:
             return
         # The local model is the reserve, not the first choice. Measured on
         # this machine it routes in ~4.1s against ~0.5s for Gemini, so
@@ -1721,6 +1744,9 @@ class JarvisLive:
         # session is not there at all.
         if (_LOCAL_FIRST or self.session is None) and self._try_local(text):
             return
+        if self.session is None:                # offline, and not something the local model is sure of
+            self.ui.write_log("SYS: Not connected, so I couldn't act on that. Try again in a moment.")
+            return
         asyncio.run_coroutine_threadsafe(
             self.session.send_client_content(
                 turns={"parts": [{"text": text}]},
@@ -1733,6 +1759,28 @@ class JarvisLive:
         """Is there a trained local model to fall back on?"""
         return bool(_LOCAL_ROUTER)
 
+    def _warm_local(self) -> None:
+        """Get the local model ready, once, the first time it could be of use.
+
+        It takes ten seconds and 2.5 GB, only typed commands and offline use
+        ever reach it, and loading it at every launch made the first twenty
+        seconds stutter and pushed a 16 GB Mac into swap. So it loads on the
+        first typed command or the first lost connection -- in the background,
+        at low priority, and only once there is memory to spare.
+        """
+        if not _LOCAL_ROUTER or self._local_warming:
+            return
+        self._local_warming = True
+
+        def load():
+            try:
+                from brain.local_brain import get as _get_brain
+                ok = _get_brain().load()
+                print("[LocalBrain] ready" if ok else f"[LocalBrain] unavailable ({_get_brain().error})")
+            except Exception as exc:
+                print(f"[LocalBrain] unavailable ({exc})")
+        when_quiet(load, name="LocalBrain", need_gb=4.0)
+
     def _try_local(self, text: str) -> bool:
         """Run `text` locally if the small model is confident. True if handled.
 
@@ -1744,6 +1792,9 @@ class JarvisLive:
             return False
         try:
             from brain.local_brain import get as _get_brain
+            if self.session is not None and not _get_brain().ready:
+                self._warm_local()
+                return False                     # still loading: Gemini is faster than waiting for it
             call = _get_brain().route(text)      # safe tools only; see SAFE_TOOLS
             if not call:
                 return False
@@ -2001,6 +2052,8 @@ class JarvisLive:
 
         memory     = load_memory()
         mem_str    = format_memory_for_prompt(memory)
+        _facts     = sum(len(v) for v in memory.values() if isinstance(v, dict))
+        _boot.step("memory", "ok", f"{_facts} facts")
         sys_prompt = _load_system_prompt()
 
         now      = datetime.now()
@@ -3273,15 +3326,6 @@ class JarvisLive:
         self._loop = asyncio.get_event_loop()
         self._reconnect_event = asyncio.Event()
         self._start_guardian()
-        if _LOCAL_ROUTER:
-            # Loading 4B of weights takes seconds; do it now, in the
-            # background, rather than on the user's first spoken command.
-            try:
-                from brain.local_brain import warm_async
-                warm_async()
-                print("[LocalBrain] warming in background")
-            except Exception as _exc:
-                print(f"[LocalBrain] unavailable ({_exc})")
 
         # ── Wire the shared core services to the interface ───────────────────
         # The confirmation gate is useless without a way to ask, and a memory
@@ -3321,8 +3365,7 @@ class JarvisLive:
             if _mods:
                 def _bg_warmup():
                     warmup(_mods, logger=lambda msg: self.ui.write_log(f"SYS: {msg}"))
-                threading.Thread(target=_bg_warmup, daemon=True,
-                                 name="integration-warmup").start()
+                when_quiet(_bg_warmup, name="integration-warmup", delay=1.0)
         except Exception as _e:
             print(f"[Warmup] Skipped: {_e}")
 
@@ -3349,6 +3392,9 @@ class JarvisLive:
                 print("[JARVIS] Connecting...")
                 self.ui.set_state("THINKING")
                 _resumed_with = self._resume_handle is not None
+                # A different Wi-Fi may have dead IPv6 where the last one didn't.
+                from core import net as _net
+                await asyncio.to_thread(_net.ensure, 300.0)
                 config = self._build_config()
 
                 # Fresh client on every reconnect — avoids stale HTTP session state
@@ -3377,6 +3423,7 @@ class JarvisLive:
                     self._interrupted          = False
 
                     print("[JARVIS] Connected.")
+                    _boot.step("voice", "ok", "connected")
                     if _resumed_with:
                         # Say it plainly: the difference between "it reconnected"
                         # and "it reconnected and still knows what we were doing"
@@ -3446,6 +3493,8 @@ class JarvisLive:
                     continue
 
                 err_str = str(e)
+                _boot.step("voice", "fail", "offline")
+                self._warm_local()              # whatever is wrong, typed commands should still work
                 print(f"[JARVIS] Error ({type(e).__name__}): {e}")
                 traceback.print_exc()
 
@@ -3521,6 +3570,7 @@ def main():
     # Absolute, like every other path here — so the launcher behaves the same
     # whatever directory it was started from.
     ui = JarvisUI(str(BASE_DIR / "face.png"))
+    _boot.step("interface", "ok")
 
     def runner():
         ui.wait_for_api_key()

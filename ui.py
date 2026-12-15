@@ -1118,6 +1118,10 @@ class LogWidget(QTextEdit):
         self._chunk = 1 if n < 40 else (3 if n < 220 else 8)
         if self._tag in ("sys", "file", "err"):
             self._chunk = max(self._chunk, 12)
+        # Nobody watching, or a backlog (start-up): put the line in whole, so the
+        # animation never runs unseen and never holds newer lines back.
+        if not self.isVisible() or len(self._queue) > 3:
+            self._chunk = max(1, n)
         self._tmr.start(14)
 
     def _colour(self):
@@ -3295,6 +3299,7 @@ class MainWindow(QMainWindow):
     _dial_fb_sig    = pyqtSignal(str)        # dial feedback, from its worker
     _hand_sig       = pyqtSignal(int, str)   # (hands seen, pose) — gesture readiness
     _marks_sig      = pyqtSignal(list)       # annotations to draw on screen — from a tool thread
+    _gestures_ready_sig = pyqtSignal(object, bool)  # (engine, started) — from its loader thread
     _hold_sig       = pyqtSignal(str, bool)  # (held gesture, active) — e.g. fist-mute
     _resize_sig     = pyqtSignal(float)      # two-hand pinch: orb size ratio
     _sleep_sig      = pyqtSignal(bool)       # True = sleep, False = wake
@@ -3650,8 +3655,11 @@ class MainWindow(QMainWindow):
         self._awake_tmr.start(500)
 
         self._gesture_engine = None
+        self._gestures_loading = False           # the engine imports on a worker thread
+        self._gestures_want = True               # ...and what to do with the camera when it lands
+        self._gestures_ready_sig.connect(self._on_gestures_ready)
         self._dial: _SettingsDial | None = None   # built on the first dial step
-        QTimer.singleShot(1200, self._start_gestures)
+        QTimer.singleShot(400, self._start_gestures)
 
         # Highlight anything, press the ask hotkey (Option+Space by default).
         self._ask_bubble = None
@@ -4263,6 +4271,8 @@ class MainWindow(QMainWindow):
     def _toggle_gestures(self, force: bool | None = None) -> None:
         eng = self._gesture_engine
         if eng is None:
+            if force is not None and self._gestures_loading:
+                self._gestures_want = not force       # applied when the engine lands
             return
         pause = (not eng.paused) if force is None else force
         # pause() blocks until the camera is released; never on the GUI thread
@@ -4520,10 +4530,15 @@ class MainWindow(QMainWindow):
     def _authorise_camera(self) -> None:
         """Open the camera once on the GUI thread so macOS can ask the user.
 
-        Cheap and idempotent: after the grant exists this is a fraction of a
-        second, and if the user refuses, the gesture engine still starts and
-        simply reports that it has no camera.
+        Only while the question is still unanswered. Opening the camera (and
+        importing OpenCV to do it) used to happen here on every launch, in the
+        middle of the start-up animation; macOS will say whether it has been
+        asked without any of that. If the user refuses, the gesture engine
+        still starts and simply reports that it has no camera.
         """
+        from core import camera_access
+        if camera_access.status() in ("authorized", "denied", "restricted"):
+            return                                   # already answered: nothing to ask, nothing to open
         try:
             import cv2
         except Exception:
@@ -4557,12 +4572,13 @@ class MainWindow(QMainWindow):
             from core import shortcuts as _sc
             if not _sc.switch(_read_full_config(), "gestures_enabled"):
                 self._log.append_log("SYS: Camera + gestures are off (Settings → Controls).")
+                from core import boot
+                boot.step("tracking", "off")
                 return
-        try:
-            from core.gestures import GestureEngine, set_engine
-        except Exception as exc:
-            print(f"[Gestures] Not available: {exc}")
+        if self._gesture_engine is not None or self._gestures_loading:
             return
+        self._gestures_loading = True
+        self._gestures_want = True
 
         # Ask for the camera here, on the Qt main thread, before the engine's
         # worker wants it. macOS raises the permission dialog on the main run
@@ -4578,30 +4594,56 @@ class MainWindow(QMainWindow):
         # beyond emitting a queued signal.
         _px = QApplication.primaryScreen().geometry().width() * 1.6
 
-        eng = GestureEngine(
-            on_gesture=lambda name, meta: self._gesture_sig.emit(
-                name, str(meta.get("direction") or meta.get("via") or "")
-            ),
-            on_drag=lambda dx, dy: self._drag_sig.emit(int(dx * _px), int(dy * _px)),
-            on_dial=lambda kind, direction: self._dial_sig.emit(kind, direction),
-            on_presence=lambda n, pose: self._hand_sig.emit(n, pose),
-            on_hold=lambda name, active: self._hold_sig.emit(name, bool(active)),
-            on_resize=lambda ratio: self._resize_sig.emit(float(ratio)),
+        def load():
+            """Worker thread: OpenCV, MediaPipe and the pose model take more
+            than a second to import. Done on the GUI thread that was one long
+            freeze, right in the start-up animation."""
+            eng = None
+            try:
+                from core.gestures import GestureEngine
+                eng = GestureEngine(
+                    on_gesture=lambda name, meta: self._gesture_sig.emit(
+                        name, str(meta.get("direction") or meta.get("via") or "")
+                    ),
+                    on_drag=lambda dx, dy: self._drag_sig.emit(int(dx * _px), int(dy * _px)),
+                    on_dial=lambda kind, direction: self._dial_sig.emit(kind, direction),
+                    on_presence=lambda n, pose: self._hand_sig.emit(n, pose),
+                    on_hold=lambda name, active: self._hold_sig.emit(name, bool(active)),
+                    on_resize=lambda ratio: self._resize_sig.emit(float(ratio)),
+                )
+                ok = eng.start()
+            except Exception as exc:
+                print(f"[Gestures] Not available: {exc}")
+                ok = False
+            self._gestures_ready_sig.emit(eng, ok)
+
+        threading.Thread(target=load, daemon=True, name="gestures-load").start()
+
+    def _on_gestures_ready(self, eng, ok: bool) -> None:
+        """GUI thread: the engine finished loading (or could not)."""
+        from core import boot
+        self._gestures_loading = False
+        if not ok:
+            why = getattr(eng, "last_error", "") or ""
+            boot.step("tracking", "fail" if why else "off")
+            if why:
+                self._log.append_log(f"SYS: Gesture control off ({why}).")
+            return
+        from core.gestures import set_engine
+        self._gesture_engine = eng
+        self._camera_view.set_engine(eng)
+        set_engine(eng)
+        boot.step("tracking", "ok")
+        self._log.append_log(
+            "SYS: Bare-hand control armed — clap: wake / hub, palm swipe: "
+            "hide, pinch tap: wake, palm push: stop, pinch-drag: move the "
+            "orb, two fingers + thumb out turned like a knob: volume, "
+            "two fingers + thumb tucked slid up-down: brightness, "
+            "closed fist: hold to mute, both hands pinched and pulled "
+            "apart: resize the orb."
         )
-        if eng.start():
-            self._gesture_engine = eng
-            self._camera_view.set_engine(eng)
-            set_engine(eng)
-            self._log.append_log(
-                "SYS: Bare-hand control armed — clap: wake / hub, palm swipe: "
-                "hide, pinch tap: wake, palm push: stop, pinch-drag: move the "
-                "orb, two fingers + thumb out turned like a knob: volume, "
-                "two fingers + thumb tucked slid up-down: brightness, "
-                "closed fist: hold to mute, both hands pinched and pulled "
-                "apart: resize the orb."
-            )
-        elif eng.last_error:
-            self._log.append_log(f"SYS: Gesture control off ({eng.last_error}).")
+        if self._meeting or not self._gestures_want:
+            self._toggle_gestures(True)               # the camera was switched off while this loaded
 
     def _asleep(self) -> bool:
         """Is the assistant off duty rather than merely idle?"""

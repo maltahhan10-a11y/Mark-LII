@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
@@ -58,19 +59,23 @@ def _screen_off() -> bool:
 
 class PowerWatch(QObject):
     changed = pyqtSignal(dict)
+    _polled = pyqtSignal(str, dict)         # (which, readings) -- from the polling thread
 
     def __init__(self, mode: str = "auto", parent=None):
         super().__init__(parent)
         self.mode = mode if mode in MODES else "auto"
         self.meeting = False
         self.battery = _on_battery()
-        self.low_power = _low_power()
+        self.low_power = False                  # needs a subprocess: the first poll, below, asks
         self.screen_off = False
         self._last: dict | None = None
-        self._t_power = QTimer(self, timeout=self._poll_power)
+        self._polled.connect(self._take)
+        self._busy: set[str] = set()
+        self._t_power = QTimer(self, timeout=self._ask_power)
         self._t_power.start(20_000)
-        self._t_screen = QTimer(self, timeout=self._poll_screen)
+        self._t_screen = QTimer(self, timeout=self._ask_screen)
         self._t_screen.start(4_000)
+        self._ask("power")
 
     def state(self) -> dict:
         auto_eco = self.battery or self.low_power or self.meeting
@@ -90,6 +95,38 @@ class PowerWatch(QObject):
 
     def set_meeting(self, on: bool) -> None:
         self.meeting = bool(on)
+        self.emit_now()
+
+    # The readings come from a subprocess and from the window server, either of
+    # which can take hundreds of milliseconds on a busy Mac. They are taken on
+    # a short-lived thread and only the answer lands on the GUI thread.
+    def _ask(self, which: str) -> None:
+        if which in self._busy:
+            return
+        self._busy.add(which)
+
+        def read():
+            got = {}
+            try:
+                got = ({"battery": _on_battery(), "low_power": _low_power()} if which == "power"
+                       else {"screen_off": _screen_off()})
+            finally:
+                try:
+                    self._polled.emit(which, got)
+                except RuntimeError:
+                    pass                        # the app is closing
+        threading.Thread(target=read, daemon=True, name=f"power-{which}").start()
+
+    def _ask_power(self) -> None:                   # bound methods, not lambdas: PyQt drops the
+        self._ask("power")                          # connection with the object instead of calling a dead one
+
+    def _ask_screen(self) -> None:
+        self._ask("screen")
+
+    def _take(self, which: str, got: dict) -> None:
+        self._busy.discard(which)
+        for k, v in got.items():
+            setattr(self, k, v)
         self.emit_now()
 
     def _poll_power(self) -> None:

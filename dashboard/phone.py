@@ -179,11 +179,13 @@ def make_icons() -> None:
         from PIL import Image
         src = BASE_DIR / "tools" / "jarvis.icns"
         im = Image.open(src)
-        try:
-            im.size = max(im.info.get("sizes", [im.size]))
-        except Exception:
-            pass
-        im.load()
+        best = max(im.info.get("sizes") or [im.size])     # icns sizes are (w, h, scale)
+        if len(best) == 3:
+            im.size = best[:2]
+            im.load(scale=best[2])
+        else:
+            im.size = best
+            im.load()
         im = im.convert("RGBA")
         for size, path in out.items():
             bg = Image.new("RGBA", (size, size), (2, 8, 14, 255))

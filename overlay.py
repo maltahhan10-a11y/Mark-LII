@@ -330,6 +330,13 @@ class ScreenGlow(QWidget):
     # -- paint ---------------------------------------------------------------
 
     def paintEvent(self, _) -> None:
+        p = QPainter(self)              # ended here, always: one left open takes the app down
+        try:
+            self._paint_all(p)
+        finally:
+            p.end()
+
+    def _paint_all(self, p: QPainter) -> None:
         """Multi-band spectral aurora: GLOW_LAYERS independent depth passes.
 
         Each layer has its own phase, band width, and opacity envelope. Outer
@@ -339,7 +346,6 @@ class ScreenGlow(QWidget):
         """
         if self._level <= 0.005:
             return
-        p = QPainter(self)
         if not p.isActive():
             return
 
@@ -1052,7 +1058,13 @@ class FloatingOrb(QWidget):
     # -- paint ---------------------------------------------------------------
 
     def paintEvent(self, _) -> None:
-        p = QPainter(self)
+        p = QPainter(self)              # ended here, always: one left open takes the app down
+        try:
+            self._paint_all(p)
+        finally:
+            p.end()
+
+    def _paint_all(self, p: QPainter) -> None:
         if not p.isActive():
             return
         p.setRenderHint(QPainter.RenderHint.Antialiasing)

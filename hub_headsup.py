@@ -174,8 +174,14 @@ class Card(QWidget):
         p.end()
         return pm
 
-    def paintEvent(self, _):
-        p = QPainter(self)
+    def paintEvent(self, _) -> None:
+        p = QPainter(self)              # ended here, always: one left open takes the app down
+        try:
+            self._paint_all(p)
+        finally:
+            p.end()
+
+    def _paint_all(self, p: QPainter) -> None:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self._static is None:
             self._static = self._bake()
