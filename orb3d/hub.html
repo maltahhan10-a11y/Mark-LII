@@ -23,6 +23,11 @@ canvas{display:block;position:fixed;left:0;top:0;width:100%!important;height:100
 #rim{animation:spin 5s linear infinite}@keyframes spin{to{--spin:360deg}}
 #scan{position:absolute;left:0;right:0;height:120px;top:-120px;background:linear-gradient(transparent,color-mix(in srgb,var(--pri) 7%,transparent),transparent);animation:scan 7s linear infinite}
 @keyframes scan{to{top:100%}}
+.clean #scan,.clean #rim{animation:none}.clean #scan{display:none}.clean #badge .dot{animation:none}
+#lead{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .28s}#lead.on{opacity:1;transition:opacity .5s .1s}
+#lead path{fill:none;stroke:var(--pri);stroke-width:1;opacity:.55}#lead circle{fill:var(--pri);opacity:.8}
+.lbl{position:absolute;font-family:JBM,monospace;font-size:10px;letter-spacing:.22em;color:var(--pri);opacity:0;transition:opacity .28s;white-space:nowrap;text-shadow:0 0 6px #010509}
+.lbl.on{opacity:.85;transition:opacity .5s .1s}
 #vig{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.55) 100%)}
 #name,#sub{display:none}
 #name{position:absolute;left:50%;transform:translateX(-50%);top:5.5%;font-family:Orbitron,sans-serif;font-weight:700;font-size:15px;letter-spacing:.55em;
@@ -46,7 +51,7 @@ canvas{display:block;position:fixed;left:0;top:0;width:100%!important;height:100
 </style>
 </head><body><script src="three.min.js"></script><script src="fx.js"></script><script src="reactor.js"></script><script src="plugins.js"></script>
 <div id="ui">
-  <div id="scan"></div><div id="vig"></div><div id="rim"></div>
+  <div id="scan"></div><div id="vig"></div><div id="rim"></div><svg id="lead"></svg>
   <div class="corner tl"></div><div class="corner tr"></div><div class="corner bl"></div><div class="corner br"></div>
   <div id="name">J.A.R.V.I.S</div>
   <div id="sub">JUST A RATHER VERY INTELLIGENT SYSTEM</div>
@@ -91,9 +96,9 @@ const bloom = FX.Bloom(THREE, renderer, {alpha:false, strength:0.62, threshold:1
 const timed = [];                                      // shader materials: time/colour/energy each frame
 // ── backdrop: a deep hex lattice that breathes, with a slow scanning band ──
 const back = new THREE.Mesh(new THREE.PlaneGeometry(90, 60), new THREE.ShaderMaterial({
-  uniforms:{uTime:{value:0}, uColor:{value:color.clone()}, uEnergy:{value:.4}},
+  uniforms:{uTime:{value:0}, uColor:{value:color.clone()}, uEnergy:{value:.4}, uQuiet:{value:1}},
   vertexShader:`varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-  fragmentShader:`uniform float uTime, uEnergy; uniform vec3 uColor; varying vec2 vP;
+  fragmentShader:`uniform float uTime, uEnergy, uQuiet; uniform vec3 uColor; varying vec2 vP;
     float hexd(vec2 p){ p = abs(p); return max(dot(p, vec2(.5, .8660254)), p.x); }
     void main(){
       vec2 p = vP*.55; vec2 r = vec2(1., 1.7320508); vec2 h = r*.5;
@@ -101,8 +106,8 @@ const back = new THREE.Mesh(new THREE.PlaneGeometry(90, 60), new THREE.ShaderMat
       float edge = smoothstep(.465, .5, hexd(g));
       float d = length(vP);
       float fall = exp(-d*.075);
-      float band = exp(-pow(mod(vP.y*.18 - uTime*.25, 6.) - 3., 2.)*2.)*.6;
-      float pulse = .5 + .5*sin(d*.6 - uTime*1.2);
+      float band = exp(-pow(mod(vP.y*.18 - uTime*.25, 6.) - 3., 2.)*2.)*.6*(1. - uQuiet);
+      float pulse = mix(.5 + .5*sin(d*.6 - uTime*1.2), .5, uQuiet);
       vec3 c = uColor*(edge*(.018 + .03*pulse*uEnergy + .05*band)*fall) + vec3(.003,.006,.011)*fall;
       gl_FragColor = vec4(c, 1.); }`, depthWrite:false}));
 back.position.z = -22; scene.add(back); timed.push(back.material);
@@ -120,14 +125,14 @@ const ripples = []; for(let i=0;i<3;i++){ const m = new THREE.MeshBasicMaterial(
 
 // ── holotable: a perspective grid below the reactor, pulses rolling outward ─
 const table = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShaderMaterial(FX.additive(THREE, {
-  uniforms:{uTime:{value:0}, uColor:{value:color.clone()}, uEnergy:{value:.4}},
+  uniforms:{uTime:{value:0}, uColor:{value:color.clone()}, uEnergy:{value:.4}, uQuiet:{value:1}},
   vertexShader:`varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-  fragmentShader:`uniform float uTime, uEnergy; uniform vec3 uColor; varying vec2 vP;
+  fragmentShader:`uniform float uTime, uEnergy, uQuiet; uniform vec3 uColor; varying vec2 vP;
     void main(){
       vec2 g = abs(fract(vP*.8) - .5) / fwidth(vP*.8);
       float line = 1. - min(min(g.x, g.y), 1.);
       float d = length(vP);
-      float ring = exp(-pow(mod(d - uTime*(1.2 + 2.*uEnergy), 7.) - 3.5, 2.)*3.);
+      float ring = exp(-pow(mod(d - uTime*(1.2 + 2.*uEnergy), 7.) - 3.5, 2.)*3.) * (1. - uQuiet);
       float fade = exp(-d*.16);
       gl_FragColor = vec4(uColor*(line*(.18 + .5*ring) + ring*.05)*fade, 0.); }`, extensions:{derivatives:true}})));
 table.rotation.x = -Math.PI/2; table.position.y = -3.6; scene.add(table); timed.push(table.material);
@@ -136,9 +141,10 @@ table.rotation.x = -Math.PI/2; table.position.y = -3.6; scene.add(table); timed.
 const dust = FX.Particles(THREE, {count:600, mode:'field', r0:1.5, r1:14, size:34, opacity:.7}); space.add(dust.points); timed.push(dust.mat);
 
 // ── satellites on tilted orbits ─────────────────────────────────────────────
+const fullOnly = [dust.points];                            // what the clean look leaves out
 const sats = [];
 for(let i=0;i<3;i++){ const s = R.sprite(0.22, 0.9, color); R.colored.push([s.material, 1.3]); space.add(s);
-  sats.push({s, r: 3.9 + i*0.5, tilt: 0.35 + i*0.4, a: i*2.1, w: (i%2?-1:1)*(0.25+i*0.08)}); }
+  sats.push({s, r: 3.9 + i*0.5, tilt: 0.35 + i*0.4, a: i*2.1, w: (i%2?-1:1)*(0.25+i*0.08)}); fullOnly.push(s); }
 
 // ── DOM ───────────────────────────────────────────────────────────────────
 const $ = id => document.getElementById(id);
@@ -159,8 +165,14 @@ window.hub = {
     target = muted ? L(PAL.muted) : (PAL[s] ? L(PAL[s]) : accent.clone());
     energyT = (s==='speaking'||s==='listening')?1:(s==='thinking'||s==='processing'?0.75:(s==='sleeping'?0.15:0.45));
     if(s==='listening'||s==='speaking') waveT=0;
-    if(was==='sleeping') assembleWith('ONLINE'); else if(was==='initialising') R.boot();
+    clearTimeout(sleepTimer);
+    if (s === 'sleeping') sleepTimer = setTimeout(() => { if (mode === 'sleeping') R.sleep(true, calm); }, 4000);
+    else if (R.sleeping()) { leadOn(false); R.sleep(false, calm); waveT = 0; energy = 1.6; }
+    if(was==='initialising') R.boot();
     refreshBadge(); },
+  setStyle(st){ clean = st !== 'full'; R.setClean(clean); document.documentElement.classList.toggle('clean', clean);
+    bloom.uniforms.rays.value = (eco || clean) ? 0 : 1.1; R.shield.visible = !eco && !clean;
+    for (const o of fullOnly) o.visible = !clean; },
   setLevel(v){ level = Math.max(0, Math.min(1, v)); },
   setMuted(m){ muted = !!m; target = muted ? L(PAL.muted) : (PAL[mode] ? L(PAL[mode]) : accent.clone()); refreshBadge(); },
   setHands(n, p){ hands = n|0; pose = p||''; },
@@ -179,11 +191,11 @@ window.hub = {
   setPower(p){ p = p || {}; const e = !!p.eco; calm = !!p.calm;
     if (e !== eco){ eco = e; renderer.setPixelRatio(eco ? 1 : Math.min(devicePixelRatio, 1.25)); resize();
       // eco: the extras go first -- shafts, lens finish, the shield shell
-      bloom.uniforms.rays.value = eco ? 0 : 1.1; bloom.uniforms.ca.value = eco ? 0 : .012;
-      bloom.uniforms.grain.value = eco ? 0 : .018; R.shield.visible = !eco; }
+      bloom.uniforms.rays.value = (eco || clean) ? 0 : 1.1; bloom.uniforms.ca.value = eco ? 0 : .012;
+      bloom.uniforms.grain.value = eco ? 0 : .018; R.shield.visible = !eco && !clean; }
     powerPaused = !!p.paused; if (!powerPaused && visible && !running){ running = true; last = performance.now(); requestAnimationFrame(frame); } },
 };
-let eco = false, powerPaused = false, calm = false, vt = 0, lastBusy = performance.now();
+let camZ = 13.5, eco = false, powerPaused = false, calm = false, clean = true, sleepTimer = 0, sleepSpin = 0, wasSettled = false, vt = 0, lastBusy = performance.now();
 const MAXPX = 64;
 // ── assembly word: decodes in the middle while the reactor is apart ───────
 const asmEl = document.createElement('div'); asmEl.id = 'asm'; document.body.appendChild(asmEl);
@@ -208,12 +220,37 @@ function assembleWith(text){
 }
 let asmDone = true;
 
+// ── the sleeping diagram's labels: a name per part, joined to it by a thin line ──
+const lead = document.getElementById('lead'), lbls = [];
+for (const a of R.anchors()) { const d = document.createElement('div'); d.className = 'lbl'; d.textContent = a.name; document.getElementById('ui').appendChild(d); lbls.push({a, d}); }
+const _v = new THREE.Vector3();
+let leadVisible = false;
+function leadOn(on){ leadVisible = on; lead.classList.toggle('on', on); for (const l of lbls) l.d.classList.toggle('on', on); }
+function leadFrame(){
+  if (!(R.sleeping() && !calm) || innerWidth < 520) { if (leadVisible) leadOn(false); return; }
+  if (!leadVisible && !R.sleepSettled()) return;
+  const W = innerWidth, H = innerHeight, cx = W/2;
+  const pts = lbls.map(l => { l.a.obj.updateWorldMatrix(true, false); _v.set(...l.a.local); l.a.obj.localToWorld(_v); _v.project(cam);
+    return {l, x: (_v.x*.5 + .5)*W, y: (-_v.y*.5 + .5)*H}; });
+  const side = p => p.x < cx ? -1 : 1;
+  for (const s of [-1, 1]) {                               // keep each side's labels apart
+    const col = pts.filter(p => side(p) === s).sort((a, b) => a.y - b.y);
+    col.forEach((p, i) => { p.ly = i && p.y < col[i - 1].ly + 26 ? col[i - 1].ly + 26 : p.y; });
+  }
+  let d = '';
+  for (const p of pts) { const s = side(p), lx = s < 0 ? Math.min(p.x - 60, cx - 300) : Math.max(p.x + 60, cx + 300);
+    d += `<path d="M${p.x.toFixed(1)} ${p.y.toFixed(1)}L${lx.toFixed(1)} ${p.ly.toFixed(1)}L${(lx + s*18).toFixed(1)} ${p.ly.toFixed(1)}"/><circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.5"/>`;
+    p.l.d.style.left = (s < 0 ? lx - 18 - 120 : lx + 18 + 6) + 'px'; p.l.d.style.top = (p.ly - 7) + 'px'; p.l.d.style.width = '120px'; p.l.d.style.textAlign = s < 0 ? 'right' : 'left'; }
+  lead.innerHTML = d;
+}
+
 JP.init({page: 'hub', THREE, scene, rig, R, cam, renderer, bloom, accent: () => accent, mode: () => mode});
 refreshBadge();
 addEventListener('mousemove', e => { mouse.tx = (e.clientX/innerWidth-0.5)*2; mouse.ty = (e.clientY/innerHeight-0.5)*2; });
 function resize(){ const w=innerWidth||1,h=innerHeight||1; renderer.setSize(w,h,false); cam.aspect=w/h;
-  const fit = Math.min(w/h, 1); cam.position.z = 13.5 / fit; cam.updateProjectionMatrix(); bloom.setSize(); }
+  const fit = Math.min(w/h, 1); camZ = 13.5 / fit; cam.position.z = camZ; cam.updateProjectionMatrix(); bloom.setSize(); }
 addEventListener('resize', resize); resize(); setTimeout(resize,100); setTimeout(resize,600);
+window.hub.setStyle("clean");
 R.boot();
 
 let last = performance.now();
@@ -233,19 +270,31 @@ function frame(now){
   energy += (energyT-energy)*(1-Math.pow(0.01, dt));
   const amp = 0.3*energy + 0.9*levelDisp;
   if(waveT < 1) waveT += dt*1.4;
-  R.update(t, calm ? dt*.12 : dt, {color, energy, level: levelDisp, amp, waveT});
+  const active = mode==='speaking' || mode==='thinking' || mode==='processing';
+  const modeI = muted ? 0 : mode==='listening' ? 1 : (mode==='thinking'||mode==='processing') ? 2 : mode==='speaking' ? 3 : 0;
+  R.update(t, calm ? dt*.12 : dt, {color, energy, level: levelDisp, amp, waveT, active, modeI});
   for(const m of timed){ const u = m.uniforms; u.uTime.value = t; if(u.uColor) u.uColor.value.copy(color); if(u.uEnergy) u.uEnergy.value = energy;
     if(u.uLevel) u.uLevel.value = levelDisp; if(u.uAmp) u.uAmp.value = amp; }
   hudOuter.uniforms.uBoot.value = R.hud.uniforms.uBoot.value;
+  // the one status ring: hudOuter, drawn small and close round the reactor in the clean look
+  hudOuter.uniforms.uClean.value = clean ? 1 : 0; hudOuter.uniforms.uMode.value = modeI;
+  ringO.scale.setScalar(clean ? .6 : 1); ringO.position.z = clean ? -.2 : -1.6;
+  const quiet = clean && !active ? 1 : 0;                    // backdrop and floor only stir while JARVIS speaks or thinks
+  for (const m of [back.material, table.material]) m.uniforms.uQuiet.value += (quiet - m.uniforms.uQuiet.value)*(1 - Math.pow(.02, dt));
 
   // presence: a set tilt plus mouse parallax; the instrument lags the reactor
   mouse.x += (mouse.tx-mouse.x)*(1-Math.pow(0.02,dt)); mouse.y += (mouse.ty-mouse.y)*(1-Math.pow(0.02,dt));
-  const ak = R.asmK();
-  rig.rotation.x = 0.38 + 0.10*Math.sin(t*0.45) + mouse.y*0.18 + 0.22*ak; rig.rotation.y = (0.55*Math.sin(t*0.27) + mouse.x*0.30)*(1 - ak) + 0.95*ak;
+  const ak = R.asmK(), sk = R.sleepK();
+  // clean: a slight three-quarter angle (about 8 degrees) that only the mouse nudges
+  let rx = (clean ? .14 + mouse.y*.10 : .38 + .10*Math.sin(t*.45) + mouse.y*.18) + .22*ak;
+  let ry = (clean ? .14 + mouse.x*.16 : .55*Math.sin(t*.27) + mouse.x*.30)*(1 - ak) + .95*ak*(1 - sk);
+  if (sk > 0) { sleepSpin += dt * .105 * (R.sleepSettled() ? 1 : 0); rx += (-.436 - rx)*sk; ry += (.61 + sleepSpin - ry)*sk; }   // -25 and 35 degrees, then 6 degrees a second
+  rig.rotation.x = rx; rig.rotation.y = ry;
   asmTick(); if (!asmDone && R.asmPhase() < 0) { asmDone = true; waveT = 0; energy = 1.6; }
   hud.rotation.x = rig.rotation.x*0.35; hud.rotation.y = rig.rotation.y*0.35;
-  space.rotation.y = t*0.02 + mouse.x*0.08; space.rotation.x = mouse.y*0.06;
-  cam.position.x = mouse.x*0.35; cam.position.y = -mouse.y*0.25; cam.lookAt(0, 0, 0);
+  space.rotation.y = (clean ? 0 : t*0.02) + mouse.x*0.08; space.rotation.x = mouse.y*0.06;
+  leadFrame();
+  cam.position.x = mouse.x*0.35; cam.position.y = -mouse.y*0.25; cam.position.z = camZ*(1 + .22*sk); cam.lookAt(0, 0, 0);   // asleep: stand back to see the whole diagram
 
   const listening = (mode==='listening'||mode==='speaking') && !muted;
   ripples.forEach(r=>{ r.t += dt*(0.3+0.5*amp); if(r.t>1) r.t -= 1; r.m.scale.setScalar(1.2 + 3.2*r.t); r.m.material.opacity = listening ? (1-r.t)*(0.35+0.5*amp) : 0; });
@@ -265,10 +314,12 @@ function frame(now){
   const plugBusy = JP.frame(t, dt, {color, energy, level: levelDisp, amp, mode, waveT});
   bloom.render(scene, cam);
   const busy = mode==='speaking'||mode==='thinking'||mode==='processing'||levelDisp>0.05||waveT<1||plugBusy||R.asmPhase() >= 0;
+  const settled = R.sleepSettled();                          // asleep and apart: 30 fps at pixel ratio 1
+  if (settled !== wasSettled) { wasSettled = settled; renderer.setPixelRatio((eco || settled) ? 1 : Math.min(devicePixelRatio, 1.25)); resize(); if (settled) leadOn(true); }
   if (busy) lastBusy = now;
   const deep = now - lastBusy > 45000;
-  const show = !eco && (R.asmPhase() >= 0 || waveT < 1 || R.booting());      // seconds long, fast: every refresh
-  interval = show ? 16.6 : busy ? 33.3 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
+  const show = !eco && (R.asmPhase() >= 0 || waveT < 1 || R.booting() || (R.sleeping() && !R.sleepSettled()));      // seconds long, fast: every refresh
+  interval = show ? 16.6 : settled ? (eco ? 50 : 33.3) : busy ? 33.3 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
 }
 running = true; requestAnimationFrame(frame);
 </script></body></html>

@@ -468,6 +468,7 @@ class HudCanvas(QWidget):
         self._js(f"window.hub.setMuted({str(bool(self._muted)).lower()})")
         self._js(f"window.hub.setState({self._state.lower()!r})")
         self._js(f"window.hub.setHands({int(self._hands_seen)}, {self._hand_pose!r})")
+        self._js(f"window.hub.setStyle({_ov.hud_style()!r})")
         self._web_accent = ""
 
     def _web_tick(self) -> None:
@@ -3316,6 +3317,7 @@ class MainWindow(QMainWindow):
 
         # Load customization from config
         _cfg = _read_full_config()
+        _ov.set_hud_style(_cfg.get("hud_style") or "clean")
         self._assistant_name: str = (_cfg.get("assistant_name") or "JARVIS").strip()
         _display = self._assistant_name.upper()
 
@@ -4174,6 +4176,10 @@ class MainWindow(QMainWindow):
         elif key == "graphics_mode":
             self._power.set_mode(value)
             self.orb.graphics_mode = value
+        elif key == "hud_style":
+            style = _ov.set_hud_style(value)
+            self.orb._js(f"window.orb && window.orb.setStyle({style!r})")
+            self.hud._js(f"window.hub.setStyle({style!r})")
         elif key in sc.AUDIO_KEYS:
             if self.on_audio_device_change:              # reopen the mic with the new setting
                 threading.Thread(target=self.on_audio_device_change, daemon=True).start()

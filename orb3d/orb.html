@@ -101,10 +101,15 @@ reticle.position.z = .9; reticle.renderOrder = 25; reticle.visible = false; scen
 let handsSeen = 0, poseHeld = false;
 
 window.orb = {
-  setState(s){ s = (s||'idle').toLowerCase(); const was = mode; mode = s; target = colourFor(s);
+  setState(s){ s = (s||'idle').toLowerCase(); mode = s; target = colourFor(s);
     energyT = (s==='speaking'||s==='listening')?1:(s==='thinking'||s==='processing'?0.75:(s==='sleeping'?0.15:0.45));
     if(s==='listening'||s==='speaking') waveT=0;
-    if(was==='sleeping' && s!=='sleeping') assembleWith('ONLINE'); },
+    // Asleep for a few seconds: the reactor comes apart into a labelled diagram.
+    // The wait keeps a reconnect, which also reads "sleeping", from flapping it.
+    clearTimeout(sleepTimer);
+    if (s === 'sleeping') sleepTimer = setTimeout(() => { if (mode === 'sleeping') R.sleep(true, calm); }, 4000);
+    else if (R.sleeping()) { R.sleep(false, calm); waveT = 0; energy = 1.6; } },
+  setStyle(st){ clean = st !== 'full'; R.setClean(clean); bloom.uniforms.rays.value = (eco || clean) ? 0 : .9; R.shield.visible = !eco && !clean; },
   setLevel(v){ level = Math.max(0, Math.min(1, v)); },
   setMuted(m){ muted = !!m; target = colourFor(mode); },
   setAccent(hex){ accent = L(hex); target = colourFor(mode); },
@@ -125,10 +130,10 @@ window.orb = {
   // calm: macOS Reduce Motion -- it glows and breathes, but nothing spins or flies apart.
   setPower(p){ p = p || {}; const e = !!p.eco, pz = !!p.paused; calm = !!p.calm;
     if (e !== eco){ eco = e; renderer.setPixelRatio(eco ? 1 : Math.min(devicePixelRatio, 1.5)); resize();
-      bloom.uniforms.rays.value = eco ? 0 : .9; R.shield.visible = !eco; }   // eco drops the extras first
+      bloom.uniforms.rays.value = (eco || clean) ? 0 : .9; R.shield.visible = !eco && !clean; }   // eco drops the extras first
     const was = paused; paused = pz; if (was && !paused) { last = performance.now(); requestAnimationFrame(frame); } },
 };
-let eco = false, paused = false, calm = false, vt = 0, lastBusy = performance.now();
+let eco = false, paused = false, calm = false, clean = true, sleepTimer = 0, sleepSpin = 0, wasSettled = false, vt = 0, lastBusy = performance.now();
 let pet = false, petK = 0, blinkAt = 2.5, blinkT = -1;
 const gazeT = {x: 0, y: 0}, gaze = {x: 0, y: 0};
 const MAXPX = 30;
@@ -158,6 +163,7 @@ let asmDone = true;
 JP.init({page: 'orb', THREE, scene, rig, R, cam, renderer, bloom, accent: () => accent, mode: () => mode});
 function resize(){ const w=innerWidth||1,h=innerHeight||1; renderer.setSize(w,h,false); cam.aspect=w/h; cam.updateProjectionMatrix(); bloom.setSize(); }
 addEventListener('resize', resize); resize(); setTimeout(resize,100); setTimeout(resize,600);
+window.orb.setStyle('clean');
 R.boot();
 
 let last = performance.now();
@@ -177,7 +183,8 @@ function frame(now){
   energy += (energyT-energy)*(1-Math.pow(0.01, dt));
   const amp = 0.3*energy + 0.9*levelDisp;
   if(waveT < 1) waveT += dt*1.4;
-  R.update(calm ? vt : t, calm ? dt*.12 : dt, {color, energy, level: levelDisp, amp, waveT});
+  const active = mode==='speaking' || mode==='thinking' || mode==='processing';
+  R.update(calm ? vt : t, calm ? dt*.12 : dt, {color, energy, level: levelDisp, amp, waveT, active, modeI: muted ? 0 : mode==='listening' ? 1 : (mode==='thinking'||mode==='processing') ? 2 : mode==='speaking' ? 3 : 0});
   timerOn += ((timer ? 1 : 0) - timerOn) * (1 - Math.pow(0.02, dt));
   retU.uSeen.value += ((handsSeen ? 1 : 0) - retU.uSeen.value) * (1 - Math.pow(0.002, dt));
   retU.uHeld.value += ((poseHeld ? 1 : 0) - retU.uHeld.value) * (1 - Math.pow(0.0005, dt));
@@ -200,8 +207,12 @@ function frame(now){
   // tipped toward you and swinging slowly, so the coils' sides and the
   // drum's depth stay in view
   const ak = R.asmK();                                   // turn side-on while it's apart: the layers read
-  const st = calm ? vt : t;
-  rig.rotation.x = 0.40 + 0.12*Math.sin(st*0.45) + 0.25*ak; rig.rotation.y = 0.60*Math.sin(st*0.27)*(1 - ak) + 0.95*ak;
+  const st = calm ? vt : t, sk = R.sleepK();
+  // clean: a slight three-quarter angle (about 8 degrees) and no swinging
+  const swing = clean ? 0 : 1;
+  let rx = (clean ? .14 : .40) + .12*Math.sin(st*0.45)*swing + .25*ak, ry = (clean ? .14 : 0) + .60*Math.sin(st*0.27)*(1 - ak)*swing + .95*ak*(1 - sk);
+  if (sk > 0) { sleepSpin += dt * .105 * (R.sleepSettled() ? 1 : 0); rx += (-.436 - rx) * sk; ry += (.61 + sleepSpin - ry) * sk; }   // -25 and 35 degrees, then 6 degrees a second
+  rig.rotation.x = rx; rig.rotation.y = ry;
   petK += ((pet ? 1 : 0) - petK) * (1 - Math.pow(0.02, dt));
   if (petK > 0.001) {                                    // pet: a creature, not a machine on a turntable
     gaze.x += (gazeT.x - gaze.x) * (1 - Math.pow(0.01, dt)); gaze.y += (gazeT.y - gaze.y) * (1 - Math.pow(0.01, dt));
@@ -230,8 +241,10 @@ function frame(now){
   // idle save by frame cost (1x pixels) long before they save by frame rate.
   // The short showpieces -- taking apart, snapping together, a wave, a timer
   // landing -- last seconds and move fast: they get every refresh.
-  const show = !eco && (R.asmPhase() >= 0 || waveT < 1 || burstT >= 0 || R.booting());
-  interval = show ? 16.6 : busy ? 33.3 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
+  const show = !eco && (R.asmPhase() >= 0 || waveT < 1 || burstT >= 0 || R.booting() || (R.sleeping() && !R.sleepSettled()));
+  const settled = R.sleepSettled();                      // asleep and apart: turning at 6 degrees a second, drawn at pixel ratio 1
+  if (settled !== wasSettled) { wasSettled = settled; renderer.setPixelRatio((eco || settled) ? 1 : Math.min(devicePixelRatio, 1.5)); resize(); }
+  interval = show ? 16.6 : settled ? (eco ? 50 : 33.3) : busy ? 33.3 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
 }
 requestAnimationFrame(frame);
 </script></body></html>

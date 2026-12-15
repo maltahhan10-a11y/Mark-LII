@@ -101,6 +101,10 @@ class ControlsPage(QWidget):
         self._switch(lay, "clipboard_panel", "Ask panel when you copy", "Copying text offers Explain · Answer · Write · Grade from the orb")
         self._seg(lay, "graphics_mode", "Graphics", (("auto", "Auto"), ("eco", "Eco"), ("full", "Full")),
                   self.cfg.get("graphics_mode") or "auto")
+        self._seg(lay, "hud_style", "Reactor", (("clean", "Clean"), ("full", "Full instrument")),
+                  self.cfg.get("hud_style") or "clean")
+        self._hint(lay, "Clean keeps the housing, coils and core, and one ring that shows what JARVIS is doing. "
+                        "Nothing moves unless something just happened.")
         lay.addWidget(self._head("MICROPHONE & CAMERA"))
         self._seg(lay, "mute_mode", "Mute key", tuple((k, l) for k, l, _d in sc.MUTE_MODES), sc.mute_mode(self.cfg))
         self._mute_hint = self._hint(lay, "")

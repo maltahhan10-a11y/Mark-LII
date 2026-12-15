@@ -67,6 +67,17 @@ _AURORA_BASE = "#00d4ff"
 
 
 _parts_live: dict = {}
+_hud_style = ["clean"]
+
+
+def hud_style() -> str:
+    """"clean" (one status ring, nothing loops on its own) or "full" (the whole instrument)."""
+    return _hud_style[0]
+
+
+def set_hud_style(style: str) -> str:
+    _hud_style[0] = "full" if str(style).lower() == "full" else "clean"
+    return _hud_style[0]
 
 
 def reactor_colors() -> dict:
@@ -618,7 +629,8 @@ class FloatingOrb(QWidget):
             v.loadFinished.connect(lambda ok: ok and (self._js(
                 f"window.orb && (window.orb.setState({self.state.lower()!r}),"
                 f" window.orb.setMuted({str(bool(self.muted)).lower()}),"
-                f" window.orb.setPet && window.orb.setPet({str(bool(self.pet)).lower()}))"),
+                f" window.orb.setPet && window.orb.setPet({str(bool(self.pet)).lower()}),"
+                f" window.orb.setStyle && window.orb.setStyle({hud_style()!r}))"),
                 setattr(self, "_accent_sent", None), self._sync_accent(), self._plugins_ready()))
             v.setUrl(QUrl.fromLocalFile(str(html)))
             v.lower()                                  # panels paint over it

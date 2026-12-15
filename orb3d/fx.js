@@ -188,7 +188,7 @@ const FX = (() => {
   // ── instrument rings ──────────────────────────────────────────────────
   // uVar picks a layout so two stacked planes never look identical.
   const hudFS = `
-    uniform float uTime, uEnergy, uLevel, uAlpha, uBoot, uVar, uInner;
+    uniform float uTime, uEnergy, uLevel, uAlpha, uBoot, uVar, uInner, uClean, uMode, uProg;
     uniform vec3 uColor, uHot;
     varying vec2 vUv;
     #define TAU 6.28318530718
@@ -207,6 +207,22 @@ const FX = (() => {
       // map the free band [uInner, 1] to [0, 1] so layouts scale with the plane
       float q = (r - uInner) / (1. - uInner);
       float qa = aa / (1. - uInner);
+      if (uClean > .5) {
+        // The clean instrument: ONE hairline ring that says what JARVIS is doing and
+        // nothing else. Idle: faint. Listening: an arc, centred on the top, as long as
+        // the voice is loud. Thinking: a comet running round. Speaking: the whole ring
+        // brightens with the voice. A task with progress: the ring fills clockwise.
+        float ang = mod(1.5707963 - atan(p.y, p.x), TAU);
+        float ring = band(q, .5, .0065 + .004*step(.5, uMode), qa);
+        float d = min(ang, TAU - ang), len = (.03 + .97*uLevel) * TAU * .5;
+        float lis = smoothstep(len + aaA*2., len - aaA*2., d);
+        float hd = mod(t * 3.14159265 - ang, TAU);
+        float comet = exp(-hd * 2.6);
+        float lit = uMode < .5 ? .16 : uMode < 1.5 ? .16 + 1.2*lis : uMode < 2.5 ? .16 + 1.4*comet : .5 + 1.2*uLevel;
+        if (uProg >= 0.) lit = .16 + 1.2*smoothstep(uProg*TAU + aaA*2., uProg*TAU - aaA*2., ang);
+        gl_FragColor = vec4(uColor * ring * lit * uAlpha * reveal, 0.);
+        return;
+      }
       float v = 0., hot = 0.;
       // 1. inner hairline
       v += band(q, .02, .004, qa) * .55;
@@ -237,7 +253,7 @@ const FX = (() => {
     }`;
   function hudMaterial(THREE, o = {}) {
     return new THREE.ShaderMaterial(additive(THREE, {
-      uniforms: {uTime: {value: 0}, uEnergy: {value: .4}, uLevel: {value: 0}, uAlpha: {value: o.alpha ?? 1}, uBoot: {value: 1},
+      uniforms: {uTime: {value: 0}, uEnergy: {value: .4}, uLevel: {value: 0}, uAlpha: {value: o.alpha ?? 1}, uBoot: {value: 1}, uClean: {value: 0}, uMode: {value: 0}, uProg: {value: -1},
         uVar: {value: o.variant || 0}, uInner: {value: o.inner ?? .55}, uColor: {value: new THREE.Color(0x00d4ff)}, uHot: {value: lin(THREE, 0xff6b00)}},
       vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
       fragmentShader: hudFS, extensions: {derivatives: true}, side: THREE.DoubleSide}));

@@ -98,8 +98,9 @@ function buildReactor(THREE, rig, opts = {}) {
 
   // ── turned bezels front and back, and the machined face plate ───────────
   const bezelGeo = lathe([[1.33, 0], [1.33, .035], [1.37, .06], [1.47, .06], [1.50, .045], [1.555, .045], [1.585, .02], [1.585, 0]]);
+  const housingParts = [];                                    // the front bezel: what the sleeping diagram labels HOUSING
   for (const zf of [1, -1]) {
-    const b = new THREE.Mesh(bezelGeo, steel()); b.position.z = zf*FRONT*.96; if (zf < 0) b.rotation.y = Math.PI; spin.add(b);
+    const b = new THREE.Mesh(bezelGeo, steel()); b.position.z = zf*FRONT*.96; if (zf < 0) b.rotation.y = Math.PI; spin.add(b); housingParts.push(b);
     const plate = new THREE.Mesh(new THREE.RingGeometry(.95, 1.35, 128, 1), steel());
     plate.material.bumpMap = plateBump; plate.material.bumpScale = .012; plate.material.side = THREE.DoubleSide;
     plate.position.z = zf*FRONT*1.01; if (zf < 0) plate.rotation.y = Math.PI; spin.add(plate);
@@ -325,9 +326,13 @@ function buildReactor(THREE, rig, opts = {}) {
       const z = o.position.z, r = Math.hypot(o.position.x, o.position.y);
       const dz = z > .2 ? 1.15 + z * 2 : z < -.15 ? -1.05 + z * 2 : (o.isInstancedMesh ? (i % 2 ? .38 : -.38) : 0);
       const open = o.isInstancedMesh ? .46 : (Math.abs(z) <= .2 ? .2 : .08);
+      let size = 0;
+      if (o.geometry) { o.geometry.computeBoundingSphere(); size = o.geometry.boundingSphere ? o.geometry.boundingSphere.radius * Math.max(o.scale.x, o.scale.y) + r : r; }
       return {o, dz, open, turn: (i % 2 ? 1 : -1) * (.45 + (i % 4) * .18), dir: r > .02 ? [o.position.x / r, o.position.y / r] : null,
-              base: o.scale.clone(), pz: 0, pr: 0, px: 0, py: 0};
+              base: o.scale.clone(), pz: 0, pr: 0, px: 0, py: 0, size, band: 0};
     });
+    const order = layers.map(L => L.size).sort((a, b) => b - a);          // outermost first
+    for (const L of layers) L.band = Math.min(BANDS - 1, Math.floor(order.indexOf(L.size) * BANDS / order.length));
   }
   const assemble = (dur = 3.6) => { if (!layers) buildLayers(); asm = {t: 0, t0: null, dur}; };
   const asmK = () => {
@@ -335,23 +340,80 @@ function buildReactor(THREE, rig, opts = {}) {
     const u = asm.t / asm.dur;
     return u < .26 ? easeOut(u / .26) : u < .64 ? 1 : Math.max(0, 1 - backOut((u - .64) / .36));
   };
+  // ── sleep: the same layers, held apart as a labelled diagram ────────────
+  // Going under takes 1.6 s (power3 in-out, the outer parts first, 0.06 s apart);
+  // waking takes 0.6 s (power2 out, everything at once). calm = Reduce Motion:
+  // the lights dim and nothing moves.
+  const SLEEP_IN = 1.6, SLEEP_OUT = .6, STAGGER = .06, BANDS = 8, SLEEP_SPREAD = .6;   // a diagram, not an explosion: 60% of the assembly's throw
+  const power3io = x => x < .5 ? 4*x*x*x : 1 - Math.pow(-2*x + 2, 3)/2, power2out = x => 1 - (1 - x)*(1 - x);
+  let slp = {on: false, t: 0, k: 0, from: 0, calm: false, spin: 0};
+  const sleep = (on, calm = false) => {
+    if (!layers) buildLayers();
+    slp.calm = !!calm;
+    if (!!on === slp.on) return;
+    slp.on = !!on; slp.t = 0; slp.from = slp.k;
+  };
+  const sleepK = () => slp.k;                              // 0 awake .. 1 fully apart (eased, no stagger)
+  function stepSleep(dt) {
+    const dur = slp.on ? SLEEP_IN : SLEEP_OUT, target = slp.on ? 1 : 0;
+    if (slp.k === target && slp.t >= dur) return;
+    slp.t = Math.min(dur + STAGGER*BANDS, slp.t + dt);
+    const u = Math.min(1, slp.t / dur), e = slp.on ? power3io(u) : power2out(u);
+    slp.k = slp.from + (target - slp.from) * e;
+    if (slp.t >= dur) slp.k = target;
+  }
+  // one layer's share of the sleep move: the staggered, eased progress for its band
+  const layerSleep = L => {
+    if (slp.calm) return 0;
+    if (!slp.on) return slp.k * SLEEP_SPREAD;               // waking: together
+    const u = Math.max(0, Math.min(1, (slp.t - L.band*STAGGER) / (SLEEP_IN - STAGGER*BANDS)));
+    return (slp.from + (1 - slp.from) * power3io(u)) * SLEEP_SPREAD;
+  };
   function applyAssembly(dt, t) {
-    if (!asm) return;
-    if (asm.t0 === null) asm.t0 = t;
-    asm.t = t - asm.t0;                                  // wall clock: same length on any GPU
-    const done = asm.t >= asm.dur, k = done ? 0 : asmK(), hold = asm.t / asm.dur > .2 && asm.t / asm.dur < .7;
+    stepSleep(dt);
+    if (!asm && slp.k === 0 && !slp.on) return;
+    let ak = 0, hold = false;
+    if (asm) {
+      if (asm.t0 === null) asm.t0 = t;
+      asm.t = t - asm.t0;                                  // wall clock: same length on any GPU
+      const done = asm.t >= asm.dur; ak = done ? 0 : asmK(); hold = asm.t / asm.dur > .2 && asm.t / asm.dur < .7;
+    }
+    const still = slp.k > .98 && !slp.calm;               // fully apart: it turns slowly, nothing wobbles
     for (const L of layers) {
-      const o = L.o, wob = hold ? .12 * Math.sin(t * 1.6 + L.turn * 3) : 0;
+      const k = Math.max(ak, layerSleep(L));
+      const o = L.o, wob = (hold || still) ? .12 * Math.sin(t * 1.6 + L.turn * 3) * (still ? .35 : 1) : 0;
       const z = L.dz * k, rz = (L.turn + wob) * k, x = L.dir ? L.dir[0] * L.open * k * 1.6 : 0, y = L.dir ? L.dir[1] * L.open * k * 1.6 : 0;
       o.position.z += z - L.pz; o.position.x += x - L.px; o.position.y += y - L.py; o.rotation.z += rz - L.pr;
       L.pz = z; L.px = x; L.py = y; L.pr = rz;
       if (o.isInstancedMesh && o !== bladeMesh) o.scale.set(L.base.x * (1 + L.open * k), L.base.y * (1 + L.open * k), L.base.z);
     }
-    if (done) asm = null;
+    if (asm && asm.t >= asm.dur) asm = null;
   }
+
+  // ── the clean look: four things and one status ring ──────────────────────
+  // housing, coil array, core, and the hairline ring that carries the state.
+  // Nothing turns, sweeps, blinks or flies round on its own; motion means
+  // something just happened. clean=false is the full instrument.
+  let clean = false;
+  const setClean = on => {
+    clean = !!on; hudMat.uniforms.uClean.value = clean ? 1 : 0;
+    for (const g of gyros) g.g.visible = !clean;
+    motes.points.visible = !clean;
+    for (const A of arcs) if (clean) A.l.visible = false;
+  };
+  // the sleeping diagram's labels: a name, the part, and a point on it
+  const anchors = () => [
+    {name: 'CORE', obj: core, local: [0, 0, 0]},
+    {name: 'COIL ARRAY', obj: windOut, local: [R_COIL + .3, 0, 0]},
+    {name: 'HOUSING', obj: housingParts[0], local: [1.5, 0, .05]},
+    {name: 'BACK PLATE', obj: board, local: [.7, .7, 0]},
+    {name: 'FASTENERS', obj: bolts, local: [1.15, 0, FRONT*1.05]},
+  ];
 
   function update(t, dt, s) {
     const {color, energy, level, amp} = s;
+    const active = !!s.active;                           // speaking or thinking: the only times a clean reactor moves by itself
+    hudMat.uniforms.uMode.value = s.modeI || 0; hudMat.uniforms.uProg.value = s.prog == null ? -1 : s.prog;
     for (const [m, gain] of colored) m.color.copy(color).multiplyScalar(gain);
     shared.uTime.value = t; shared.uEnergy.value = energy; shared.uColor.value.copy(color);
     for (const m of shaders) { const u = m.uniforms;
@@ -361,30 +423,31 @@ function buildReactor(THREE, rig, opts = {}) {
     const bootE = bootT*bootT*(3 - 2*bootT);
     hudMat.uniforms.uBoot.value = bootE;
 
-    coreLight.color.copy(color); coreLight.intensity = (2.4 + 4*amp)*(.3 + .7*bootE);
-    backLight.color.copy(color); backLight.intensity = 1 + 2*amp;
-    spin.rotation.z += (.1 + .5*energy + (1 - bootE)*3)*dt;
+    const dim = 1 - .7*slp.k;                            // asleep: the lights drop to 30%
+    coreLight.color.copy(color); coreLight.intensity = (2.4 + 4*amp)*(.3 + .7*bootE)*dim;
+    backLight.color.copy(color); backLight.intensity = (1 + 2*amp)*dim;
+    spin.rotation.z += ((clean ? .0175 : .1 + .5*energy) + (1 - bootE)*3)*dt*(slp.k > .5 ? .35 : 1);
 
     // core: breathe, shimmer, flare with the voice
     const shimmer = .06*Math.sin(t*13.1) + .04*Math.sin(t*7.3 + 1.7) + .03*Math.sin(t*23.7);
-    const pulse = 1 + .05*Math.sin(t*2.2) + .3*level + shimmer*amp;
+    const pulse = 1 + (clean ? .03 : .05)*Math.sin(t*2.2) + .3*level + shimmer*amp + .08*Math.sin(t*Math.PI/2)*slp.k;   // asleep: one breath every 4 s
     core.scale.setScalar(pulse); heart.scale.setScalar(.9 + .5*amp + shimmer);
     coronaMat.uniforms.uScale.value = 1.7 + 1.6*amp + .12*Math.sin(t*1.7);
-    coronaMat.uniforms.uGain.value = (.45 + .8*amp)*bootE;
-    halo.material.color.copy(color); halo.scale.setScalar(5.6 + 2.6*amp); halo.material.opacity = (.12 + .3*amp)*bootE;
+    coronaMat.uniforms.uGain.value = (.45 + .8*amp)*bootE*dim;
+    halo.material.color.copy(color); halo.scale.setScalar(5.6 + 2.6*amp); halo.material.opacity = (.12 + .3*amp)*bootE*dim;
 
     // drum: a bright chase runs round the segments; during boot they light in turn
-    const chase = t*(1 + 3*energy);
+    const chase = clean ? t*2.2 : t*(1 + 3*energy), chaseOn = clean && !active ? 0 : 1;
     segMats.forEach((m, i) => { const ph = Math.cos(chase - i*Math.PI*2/10);
       const on = bootT < 1 ? THREE.MathUtils.clamp(bootT*10*1.2 - i, 0, 1) : 1;
-      m.emissive.copy(color); m.emissiveIntensity = on*(.9 + 1.4*Math.pow(Math.max(0, ph), 3) + 1.2*level + .4*amp); });
+      m.emissive.copy(color); m.emissiveIntensity = on*(.9 + chaseOn*1.4*Math.pow(Math.max(0, ph), 3) + 1.2*level + .4*amp)*(.35 + .65*dim); });
     boardMat.emissive.copy(color); boardMat.emissiveIntensity = (.45 + .6*Math.pow(.5 + .5*Math.sin(t*1.3), 2) + 1.1*amp)*bootE;
-    ledsF.material.opacity = .45 + .55*Math.abs(Math.sin(t*2.5));
-    ledsB.material.opacity = .45 + .55*Math.abs(Math.cos(t*1.9));
+    ledsF.material.opacity = clean ? .7 : .45 + .55*Math.abs(Math.sin(t*2.5));
+    ledsB.material.opacity = clean ? .7 : .45 + .55*Math.abs(Math.cos(t*1.9));
 
     // aperture: counter-rotates and irises with the voice
-    blades.rotation.z -= (.25 + .7*energy)*dt;
-    const open = .47 + .08*Math.sin(t*1.6) + .14*level + (1 - bootE)*.2;
+    blades.rotation.z -= (clean ? (active ? .25 : 0) : .25 + .7*energy)*dt;
+    const open = .47 + (clean && !active ? 0 : .08*Math.sin(t*1.6)) + .14*level + (1 - bootE)*.2;
     for (let i = 0; i < N_BLADES; i++) { const a = i/N_BLADES*Math.PI*2;
       bladeMesh.setMatrixAt(i, place(Math.cos(a)*open, Math.sin(a)*open, (i % 2)*.014, 0, 0, a + Math.PI/2 + .6)); }
     bladeMesh.instanceMatrix.needsUpdate = true;
@@ -396,7 +459,7 @@ function buildReactor(THREE, rig, opts = {}) {
 
     // arcs: short-lived jagged discharges between neighbouring coils
     for (const A of arcs) {
-      if (t > A.next) {
+      if (t > A.next && !clean) {
         A.until = t + .06 + .07*Math.random(); A.next = t + .2 + Math.random()*(1.6 - 1.3*amp);
         const i = Math.floor(Math.random()*10), a0 = i/10*Math.PI*2 + .2, a1 = (i + 1)/10*Math.PI*2 - .2, z = (Math.random() - .5)*DEPTH*.8;
         for (let k = 0; k < 16; k++) { const f = k/15, a = a0 + (a1 - a0)*f, jit = (k > 0 && k < 15) ? 1 : 0;
@@ -404,7 +467,7 @@ function buildReactor(THREE, rig, opts = {}) {
           A.p[k*3] = Math.cos(a)*r; A.p[k*3 + 1] = Math.sin(a)*r; A.p[k*3 + 2] = z + (Math.random() - .5)*.12*jit; }
         A.l.geometry.attributes.position.needsUpdate = true;
       }
-      A.l.visible = t < A.until;
+      A.l.visible = !clean && t < A.until;
     }
     if (s.waveT < 1) { wave.scale.setScalar(.9 + 2.8*s.waveT); wave.material.opacity = (1 - s.waveT)*.9; } else wave.material.opacity = 0;
 
@@ -412,7 +475,7 @@ function buildReactor(THREE, rig, opts = {}) {
     const want = .14 + .48*Math.min(1, level*1.6) + (s.waveT < 1 ? .55*(1 - s.waveT) : 0);
     shieldV += (want - shieldV)*(1 - Math.pow(.02, dt));
     shieldU.uShield.value = shieldV*bootE; shieldU.uLevel.value = level;
-    shield.rotation.y += .05*dt; shield.rotation.x = .2*Math.sin(t*.13);
+    if (!clean) { shield.rotation.y += .05*dt; shield.rotation.x = .2*Math.sin(t*.13); }
     vringU.uLevel.value = level*bootE;
     vring.visible = level > .004 || bootT < 1;
     applyAssembly(dt, t);
@@ -431,5 +494,6 @@ function buildReactor(THREE, rig, opts = {}) {
   const parts = {spin, core, heart, flare, halo, blades, ring, ringGlow, gyros, motes, wave, hudMesh: hud, segMats, boardMat,
     coreLight, backLight, plasmaMat, coronaMat, PARTS, vringU, shieldU};
   return {update, setParts, boot, colored, sprite, glowTex, coreLight, spin, hud: hudMat, DEFAULTS, shield, vring, parts,
-    assemble, asmK, asmPhase: () => asm ? asm.t / asm.dur : -1, booting: () => bootT < 1};
+    assemble, asmK: () => Math.max(asmK(), slp.calm ? 0 : slp.k), asmPhase: () => asm ? asm.t / asm.dur : -1, booting: () => bootT < 1,
+    setClean, isClean: () => clean, sleep, sleepK: () => slp.calm ? 0 : slp.k, sleeping: () => slp.on || slp.k > .001, sleepSettled: () => slp.on && slp.k > .98 && !slp.calm, anchors};
 }
