@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import (
 import overlay as _ov
 from hub_fonts import F as _F
 from hub_nav import CommandPalette, NavRail
+from core.turn_timing import TIMER as turn_timer
 from overlay import FloatingOrb, ScreenGlow, ORB_SCALE_MIN, ORB_SCALE_MAX
 
 
@@ -1239,7 +1240,8 @@ class TelemetryMatrix(QWidget):
         p.drawText(QRectF(18, 12, W - 36, 20), Qt.AlignmentFlag.AlignLeft, "◈  LIVE TELEMETRY")
         p.setFont(_F(7.5, mono=True)); p.setPen(qcol(C.TEXT_DIM))
         p.drawText(QRectF(18, 12, W - 36, 20), Qt.AlignmentFlag.AlignRight,
-                   f"{platform.node().split('.')[0].upper()}  ·  T+{self._tick * 0.5:,.0f}s")
+                   (f"ANSWERS IN {wait:.1f} s  ·  " if (wait := turn_timer.typical()) else "")
+                   + f"{platform.node().split('.')[0].upper()}  ·  T+{self._tick * 0.5:,.0f}s")
         vals = getattr(self, "_vals", None)
         if not vals:
             p.setPen(qcol(C.TEXT_DIM)); p.setFont(_F(9))
@@ -3341,6 +3343,7 @@ class MainWindow(QMainWindow):
         self._confirm_overlay  = None   # live ConfirmBanner, if one is on screen
         self.get_plugins       = None   # callable: () -> list[dict], set by JarvisLive
         self._muted            = False
+        self._slept            = False   # muted by going to sleep, not by the user's own mute
         # True only while the fist gesture owns the mute, so releasing
         # the fist never undoes a mute the user set deliberately.
         self._fist_muted       = False
@@ -4220,7 +4223,7 @@ class MainWindow(QMainWindow):
 
     # ── power, meeting mode, gestures ───────────────────────────────────────
     def _apply_power(self, s: dict) -> None:
-        arg = json.dumps({"eco": s["eco"], "paused": s["paused"]})
+        arg = json.dumps({"eco": s["eco"], "paused": s["paused"], "calm": s["calm"]})
         self.orb._js(f"window.orb && window.orb.setPower({arg})")
         self.hud._js(f"window.hub.setPower({arg})")
         gv = getattr(self, "_globe_view", None)
@@ -4504,6 +4507,7 @@ class MainWindow(QMainWindow):
 
         if not self._muted:
             self._muted = True
+            self._slept = True
             self.hud.muted = True
             self._sync_mute_to_orb()
             self._style_mute_btn()
@@ -4511,7 +4515,8 @@ class MainWindow(QMainWindow):
         self._apply_state("SLEEPING")
         self.orb.flash_gesture("sleeping")
         self._log.append_log(
-            "SYS: Sleeping. Clap, pinch-tap, click the orb or press F4 to wake me."
+            "SYS: Sleeping. " + ("Say “Hey Jarvis”, clap" if _read_full_config().get("wake_word") else "Clap")
+            + ", pinch-tap, click the orb or press F4 to wake me."
         )
 
     def _do_wake(self) -> None:
@@ -4544,7 +4549,7 @@ class MainWindow(QMainWindow):
         except Exception:
             return
         try:
-            cam = int(get_camera_index()) if callable(globals().get("get_camera_index")) else 0
+            cam = int(_read_full_config().get("camera_index") or 0)
         except Exception:
             cam = 0
         cap = None
@@ -6564,6 +6569,7 @@ class MainWindow(QMainWindow):
 
     def _toggle_mute(self):
         self._muted = not self._muted
+        self._slept = False
         self.hud.muted = self._muted
         self._sync_mute_to_orb()
         self._style_mute_btn()
@@ -6668,6 +6674,24 @@ class MainWindow(QMainWindow):
         self._assistant_name = _read_full_config().get("assistant_name", "JARVIS") or "JARVIS"
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
 
+def _stay_awake() -> None:
+    """Tell macOS this app is working even when its windows are covered or
+    hidden. Otherwise App Nap may stretch its timers, and the orb, the clock
+    and the reminders wake up late. The Mac itself may still sleep."""
+    global _ACTIVITY
+    if sys.platform != "darwin":
+        return
+    try:
+        from Foundation import NSProcessInfo
+        _ACTIVITY = NSProcessInfo.processInfo().beginActivityWithOptions_reason_(
+            0x00EFFFFF, "Listening, timers and the orb")     # NSActivityUserInitiatedAllowingIdleSystemSleep
+    except Exception as exc:
+        print(f"[UI] App Nap guard unavailable: {exc}")
+
+
+_ACTIVITY = None                 # held for the life of the process
+
+
 class _RootShim:
     def __init__(self, app: QApplication):
         self._app = app
@@ -6699,6 +6723,7 @@ class JarvisUI:
                 pass
         self._app = QApplication.instance() or QApplication(sys.argv)
         self._app.setStyle("Fusion")
+        _stay_awake()
         # Closing the hub must not end the process — the orb is the app.
         self._app.setQuitOnLastWindowClosed(False)
         self._win = MainWindow(face_path)
@@ -6782,6 +6807,11 @@ class JarvisUI:
     @property
     def asleep(self) -> bool:
         return self._win._asleep()
+
+    @property
+    def sleeping(self) -> bool:
+        """Put to sleep -- not merely muted, which is the user's own switch."""
+        return bool(self._win._muted and self._win._slept)
 
     @property
     def on_wake(self):

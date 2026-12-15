@@ -41,3 +41,19 @@
 
 ## Local-model target budget (Qwen3-8B Q4_K_M, 8K ctx, M5/16 GB)
 Weights ~4.9 GB + KV ~0.4–0.8 GB + runtime ~0.5 GB ≈ **6 GB**; plus macOS ~3.5 GB, app ~1.5 GB, browser 1–2 GB ⇒ fits, ~3 GB headroom. Benchmark tokens/s + TTFT **after install** (Phase 5) — record in `research/model-evaluations/`. Do not publish estimates as measurements.
+
+## Start-up (2026-12-15)
+`venv/bin/python tools/startup_bench.py --native` runs the real interface in real but unseen windows, with the camera, microphone, network and config writes stubbed. Before = commit 3fd69de. Two or three runs each on a busy Mac (9-11 GB of swap in use).
+
+| | Before | After |
+|---|---|---|
+| Boot sequence first on screen after launch | 3.3-4.1 s | 0.30-0.46 s |
+| Its frame rate | 14-43 fps | 60 fps |
+| Longest freeze in it | 0.77-1.4 s | 28 ms (none over 33 ms) |
+| Interface blocked by the hand-tracking import | 0.75-1.4 s | 0 (worker thread) |
+| Interface thread blocked in total, first 12 s | 1.1-1.4 s | 0.32-0.39 s |
+| Reactor assembly, orb and hub | 29-30 fps | 60 fps |
+| Memory at launch for the 4B router | about 2.5 GB | 0 until first used |
+
+The "before" figures leave out the camera check that also ran on the interface thread, so the real thing was worse. Frame rate after is the helper process's display link; the animations themselves run in the window server.
+

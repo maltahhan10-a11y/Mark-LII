@@ -57,6 +57,17 @@ def _screen_off() -> bool:
         return False
 
 
+def _reduce_motion() -> bool:
+    """System Settings > Accessibility > Display > Reduce motion."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        from AppKit import NSWorkspace
+        return bool(NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion())
+    except Exception:
+        return False
+
+
 class PowerWatch(QObject):
     changed = pyqtSignal(dict)
     _polled = pyqtSignal(str, dict)         # (which, readings) -- from the polling thread
@@ -68,6 +79,7 @@ class PowerWatch(QObject):
         self.battery = _on_battery()
         self.low_power = False                  # needs a subprocess: the first poll, below, asks
         self.screen_off = False
+        self.calm = False
         self._last: dict | None = None
         self._polled.connect(self._take)
         self._busy: set[str] = set()
@@ -81,7 +93,7 @@ class PowerWatch(QObject):
         auto_eco = self.battery or self.low_power or self.meeting
         eco = {"eco": True, "full": False}.get(self.mode, auto_eco) or self.meeting
         return {"eco": bool(eco), "paused": bool(self.screen_off), "battery": self.battery,
-                "low_power": self.low_power, "meeting": self.meeting, "mode": self.mode}
+                "low_power": self.low_power, "meeting": self.meeting, "mode": self.mode, "calm": self.calm}
 
     def emit_now(self, force: bool = False) -> None:
         s = self.state()
@@ -108,7 +120,7 @@ class PowerWatch(QObject):
         def read():
             got = {}
             try:
-                got = ({"battery": _on_battery(), "low_power": _low_power()} if which == "power"
+                got = ({"battery": _on_battery(), "low_power": _low_power(), "calm": _reduce_motion()} if which == "power"
                        else {"screen_off": _screen_off()})
             finally:
                 try:
@@ -132,6 +144,7 @@ class PowerWatch(QObject):
     def _poll_power(self) -> None:
         self.battery = _on_battery()
         self.low_power = _low_power()
+        self.calm = _reduce_motion()
         self.emit_now()
 
     def _poll_screen(self) -> None:

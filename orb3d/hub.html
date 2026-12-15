@@ -176,14 +176,14 @@ window.hub = {
   boot(){ R.boot(); },
   assemble(text){ assembleWith(text); if(visible && !running){ running = true; last = performance.now(); requestAnimationFrame(frame); } },
   setParts(parts){ R.setParts(parts); },
-  setPower(p){ p = p || {}; const e = !!p.eco;
+  setPower(p){ p = p || {}; const e = !!p.eco; calm = !!p.calm;
     if (e !== eco){ eco = e; renderer.setPixelRatio(eco ? 1 : Math.min(devicePixelRatio, 1.25)); resize();
       // eco: the extras go first -- shafts, lens finish, the shield shell
       bloom.uniforms.rays.value = eco ? 0 : 1.1; bloom.uniforms.ca.value = eco ? 0 : .012;
       bloom.uniforms.grain.value = eco ? 0 : .018; R.shield.visible = !eco; }
     powerPaused = !!p.paused; if (!powerPaused && visible && !running){ running = true; last = performance.now(); requestAnimationFrame(frame); } },
 };
-let eco = false, powerPaused = false, lastBusy = performance.now();
+let eco = false, powerPaused = false, calm = false, vt = 0, lastBusy = performance.now();
 const MAXPX = 64;
 // ── assembly word: decodes in the middle while the reactor is apart ───────
 const asmEl = document.createElement('div'); asmEl.id = 'asm'; document.body.appendChild(asmEl);
@@ -200,6 +200,7 @@ function asmTick(){
   if (s !== asmShown) { asmShown = s; asmEl.textContent = s; }
 }
 function assembleWith(text){
+  if (calm) { waveT = 0; energy = 1.6; return; }                 // Reduce Motion: a pulse of light instead
   asmWord = String(text || 'ONLINE').toUpperCase().slice(0, 28);
   const fit = Math.min(MAXPX, (innerWidth * .82) / Math.max(4, asmWord.length * .95));
   asmEl.style.fontSize = Math.max(9, fit) + 'px';
@@ -225,13 +226,14 @@ function frame(now){
   requestAnimationFrame(frame);
   if (now - lastDraw < interval - 3) return;
   lastDraw = now;
-  const dt = Math.min(0.05,(now-last)/1000); last = now; const t = now/1000;
+  const dt = Math.min(0.05,(now-last)/1000); last = now;
+  vt = calm ? vt + dt*.12 : now/1000; const t = vt;       // calm: everything on one slow clock
   color.lerp(target, 1-Math.pow(0.001, dt));
   levelDisp += (level-levelDisp)*(1-Math.pow(0.0005, dt)); level *= Math.pow(0.02, dt);
   energy += (energyT-energy)*(1-Math.pow(0.01, dt));
   const amp = 0.3*energy + 0.9*levelDisp;
   if(waveT < 1) waveT += dt*1.4;
-  R.update(t, dt, {color, energy, level: levelDisp, amp, waveT});
+  R.update(t, calm ? dt*.12 : dt, {color, energy, level: levelDisp, amp, waveT});
   for(const m of timed){ const u = m.uniforms; u.uTime.value = t; if(u.uColor) u.uColor.value.copy(color); if(u.uEnergy) u.uEnergy.value = energy;
     if(u.uLevel) u.uLevel.value = levelDisp; if(u.uAmp) u.uAmp.value = amp; }
   hudOuter.uniforms.uBoot.value = R.hud.uniforms.uBoot.value;
@@ -265,7 +267,8 @@ function frame(now){
   const busy = mode==='speaking'||mode==='thinking'||mode==='processing'||levelDisp>0.05||waveT<1||plugBusy||R.asmPhase() >= 0;
   if (busy) lastBusy = now;
   const deep = now - lastBusy > 45000;
-  interval = busy ? 33.3 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
+  const show = !eco && (R.asmPhase() >= 0 || waveT < 1 || R.booting());      // seconds long, fast: every refresh
+  interval = show ? 16.6 : busy ? 33.3 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
 }
 running = true; requestAnimationFrame(frame);
 </script></body></html>

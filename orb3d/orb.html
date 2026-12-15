@@ -122,12 +122,13 @@ window.orb = {
   setGaze(x, y){ gazeT.x = Math.max(-1, Math.min(1, +x || 0)); gazeT.y = Math.max(-1, Math.min(1, +y || 0)); },
   // eco: battery / Low Power / meeting -- fewer frames, 1x pixels.
   // paused: screen locked or display asleep -- nothing renders at all.
-  setPower(p){ p = p || {}; const e = !!p.eco, pz = !!p.paused;
+  // calm: macOS Reduce Motion -- it glows and breathes, but nothing spins or flies apart.
+  setPower(p){ p = p || {}; const e = !!p.eco, pz = !!p.paused; calm = !!p.calm;
     if (e !== eco){ eco = e; renderer.setPixelRatio(eco ? 1 : Math.min(devicePixelRatio, 1.5)); resize();
       bloom.uniforms.rays.value = eco ? 0 : .9; R.shield.visible = !eco; }   // eco drops the extras first
     const was = paused; paused = pz; if (was && !paused) { last = performance.now(); requestAnimationFrame(frame); } },
 };
-let eco = false, paused = false, lastBusy = performance.now();
+let eco = false, paused = false, calm = false, vt = 0, lastBusy = performance.now();
 let pet = false, petK = 0, blinkAt = 2.5, blinkT = -1;
 const gazeT = {x: 0, y: 0}, gaze = {x: 0, y: 0};
 const MAXPX = 30;
@@ -146,6 +147,7 @@ function asmTick(){
   if (s !== asmShown) { asmShown = s; asmEl.textContent = s; }
 }
 function assembleWith(text){
+  if (calm) { waveT = 0; energy = 1.6; return; }
   asmWord = String(text || 'ONLINE').toUpperCase().slice(0, 28);
   const fit = Math.min(MAXPX, (innerWidth * .82) / Math.max(4, asmWord.length * .95));
   asmEl.style.fontSize = Math.max(9, fit) + 'px';
@@ -169,12 +171,13 @@ function frame(now){
   if (now - lastDraw < interval - 3) return;
   lastDraw = now;
   const dt = Math.min(0.05,(now-last)/1000); last = now; const t = now/1000;
+  vt += dt * (calm ? .12 : 1);                           // the reactor's own clock: slow in calm mode
   color.lerp(target, 1-Math.pow(0.001, dt));
   levelDisp += (level-levelDisp)*(1-Math.pow(0.0005, dt));
   energy += (energyT-energy)*(1-Math.pow(0.01, dt));
   const amp = 0.3*energy + 0.9*levelDisp;
   if(waveT < 1) waveT += dt*1.4;
-  R.update(t, dt, {color, energy, level: levelDisp, amp, waveT});
+  R.update(calm ? vt : t, calm ? dt*.12 : dt, {color, energy, level: levelDisp, amp, waveT});
   timerOn += ((timer ? 1 : 0) - timerOn) * (1 - Math.pow(0.02, dt));
   retU.uSeen.value += ((handsSeen ? 1 : 0) - retU.uSeen.value) * (1 - Math.pow(0.002, dt));
   retU.uHeld.value += ((poseHeld ? 1 : 0) - retU.uHeld.value) * (1 - Math.pow(0.0005, dt));
@@ -197,7 +200,8 @@ function frame(now){
   // tipped toward you and swinging slowly, so the coils' sides and the
   // drum's depth stay in view
   const ak = R.asmK();                                   // turn side-on while it's apart: the layers read
-  rig.rotation.x = 0.40 + 0.12*Math.sin(t*0.45) + 0.25*ak; rig.rotation.y = 0.60*Math.sin(t*0.27)*(1 - ak) + 0.95*ak;
+  const st = calm ? vt : t;
+  rig.rotation.x = 0.40 + 0.12*Math.sin(st*0.45) + 0.25*ak; rig.rotation.y = 0.60*Math.sin(st*0.27)*(1 - ak) + 0.95*ak;
   petK += ((pet ? 1 : 0) - petK) * (1 - Math.pow(0.02, dt));
   if (petK > 0.001) {                                    // pet: a creature, not a machine on a turntable
     gaze.x += (gazeT.x - gaze.x) * (1 - Math.pow(0.01, dt)); gaze.y += (gazeT.y - gaze.y) * (1 - Math.pow(0.01, dt));
@@ -224,7 +228,10 @@ function frame(now){
   const deep = now - lastBusy > 45000;
   // Smooth first: a rotating object below ~20 fps reads as lag, so eco and
   // idle save by frame cost (1x pixels) long before they save by frame rate.
-  interval = busy ? 33.3 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
+  // The short showpieces -- taking apart, snapping together, a wave, a timer
+  // landing -- last seconds and move fast: they get every refresh.
+  const show = !eco && (R.asmPhase() >= 0 || waveT < 1 || burstT >= 0 || R.booting());
+  interval = show ? 16.6 : busy ? 33.3 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
 }
 requestAnimationFrame(frame);
 </script></body></html>

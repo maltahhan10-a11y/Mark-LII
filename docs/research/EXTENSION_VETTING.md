@@ -38,3 +38,53 @@ xlsxwriter, matplotlib, python-docx.
 - @playwright/mcp: https://nvd.nist.gov/vuln/detail/CVE-2025-9611, https://seclists.org/fulldisclosure/2026/May/22
 - mcp-server-fetch: https://pypi.org/project/mcp-server-fetch
 - markitdown: https://github.com/microsoft/markitdown, plus a local `pip install --dry-run --report` for its dependency set
+
+## 2026-12-15: the Jarvis research folder (repositories, models, speed, HUD)
+
+Source: the owner's "Jarvis research folder" doc and the eleven docs it links.
+The notes assume a Flask + Electron + Ollama build; this one is PyQt6 +
+Gemini Live + LM Studio/MLX, so some advice does not apply as written.
+
+### Installed
+
+| Name | Version | Licence | Why | Checks |
+|---|---|---|---|---|
+| pywebrtc-audio | 0.2.0 | Apache-2.0 | Echo cancelling: interrupt JARVIS through speakers, not only headphones | One wheel, needs only numpy. Young project (26 stars), so it is pinned and optional. Simulated rooms (6: 60-260 ms delay, with and without speaker distortion): his own voice leaked in 0 of 277 blocks, an interruption was heard after 96 ms. Not yet tried on the real speakers |
+| pyobjc-framework-Vision, -CoreML | 12.2.2 | MIT | Apple's offline text recogniser | Held at 12.2.2: 13.1 would pull every pyobjc package up with it. 165 ms for a Retina window once warm, 2.8 s the first time |
+
+### Adopted as ideas, written here
+
+| From the notes | In JARVIS |
+|---|---|
+| Keep readers apart from doers, with a check in code | `core/turn_guard.py`: irreversible calls right after reading outside content go to the on-screen confirmation; locks, doors and alarms always do |
+| Per-stage timing | `core/turn_timing.py`: your last word to his first, split into model and speaker; on the SYSTEMS page and in `system_status` |
+| Silent microphone after a USB drop | `main._listen_audio` reopens a stream that sends exact zeros for 10 s |
+| Stop loading things twice, run background work in quiet moments | `core/background.py`; the 4B router loads on first use |
+| Respect Reduce Motion, nothing endless | Boot screen, orb and hub |
+| First skills: morning brief, email triage | `skills/morning-brief`, `skills/email-triage` |
+
+### Rejected or deferred
+
+| Name | Verdict | Reason |
+|---|---|---|
+| livekit-wakeword 2.1.4 + hey_jarvis.onnx (Apache-2.0) | Tried, removed | Caught 25 of 56 calls from 28 synthetic voices at its default threshold; the Whisper model already installed caught 54 with no false wakes in 112. Real voices may suit it better |
+| Peekaboo (MIT) | Not needed | `screen_agent`, `computer_control` and now offline reading cover it; a second app would need its own Screen Recording and Accessibility grants |
+| iMCP (MIT) | Not needed | Calendar, reminders, contacts, messages, maps and weather are already native here. It also fixed two approval-bypass advisories recently (GHSA-pfc6-qp66-c2ff, GHSA-q4pc-f59f-9xmw): use 1.8.2 or later if it is ever added |
+| spotify-mcp-server (MIT) | Not needed | spotipy is already installed |
+| Windows-MCP, winremote-mcp (MIT) | Deferred | Needs setting up on the Windows PC |
+| python-broadlink (MIT), SmartIR (MIT), ha-mcp (MIT) | Deferred | The hardware is not bought yet |
+| python-kasa | Deferred | Same, and it is GPL-3.0-or-later (the notes had this as unclear): call it as a separate program, do not import it |
+| smart-turn (BSD-2) | Not applicable yet | Gemini Live decides when you have finished; this would mean taking turn-taking away from it |
+| catap, macloop (MIT) | Deferred | Only for cancelling film audio. catap pulls pyobjc 13; macloop is alpha |
+| speechbrain (Apache-2.0) | Not needed | The voice lock already checks who is speaking (sherpa-onnx); this adds PyTorch |
+| parakeet-mlx (Apache-2.0) | Deferred | Local speech-to-text is only the offline path here, and it takes 0.5 s already. Worth it if JARVIS goes local-first |
+| kokoro-mlx | Cannot install | No build for Python 3.14 |
+| Qwen3.5, Gemma 4, Qwen3 embedder and reranker | Not tested | Several GB each on a Mac that was already using 9-11 GB of swap; the trained router has its own benchmark (`brain/bench.py`) to beat first |
+| Ollama settings (keep-alive, q8_0, loaded models) | Not applicable | Ollama is not the runtime here |
+| sqlite-vec, Mem0, Letta | Not needed | Memory, journal and semantic index exist |
+| Phoenix (ELv2), promptfoo (MIT) | Deferred | Timing and the tool log cover today's need without another server or a Node project |
+| ntfy (Apache-2.0) | Not needed | The phone app and iMessage already reach the phone |
+| screenpipe | Reject | Source-available licence, 5-20% CPU all day |
+| skills-ref 0.1.1 (Apache-2.0) | Reference only | Run against `skills/`: it refuses `version` and bracketed tool lists, which our loader allows on purpose |
+| Arwes, ElevenLabs UI, uPlot, electron-liquid-glass, Electron settings | Not applicable | There is no Electron or React here |
+

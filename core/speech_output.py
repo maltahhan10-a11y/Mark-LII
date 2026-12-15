@@ -88,12 +88,14 @@ class SpeechOutput:
         keepalive: bool = True,
         edge_ms: float = 6.0,
         min_latency_ms: float = 180.0,
+        tap=None,
     ):
         self.samplerate = samplerate
         self.channels = channels
         self._frame_bytes = 2 * channels                    # int16
         self._bytes_per_ms = samplerate * self._frame_bytes / 1000.0
 
+        self._tap = tap                    # gets every byte the card gets (echo reference)
         self._buf = bytearray()
         self._lock = threading.Lock()
         # Voice style (speed / robotic) is applied on the way in, before the
@@ -363,3 +365,8 @@ class SpeechOutput:
             outdata[len(chunk):] = self._quiet(need - len(chunk), idle)
             if not chunk:
                 self.level = 0.0
+        if self._tap is not None:
+            try:
+                self._tap(bytes(outdata))
+            except Exception:
+                self._tap = None           # a broken listener must never cost the voice

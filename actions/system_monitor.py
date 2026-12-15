@@ -122,7 +122,9 @@ def get_system_status() -> dict:
     uptime_h    = int(uptime_secs // 3600)
     uptime_m    = int((uptime_secs % 3600) // 60)
 
+    from core.turn_timing import TIMER
     return {
+        **TIMER.summary(),
         "cpu_percent":   round(cpu, 1),
         "ram_percent":   round(ram.percent, 1),
         "ram_used_gb":   round(ram.used   / 1024 ** 3, 1),

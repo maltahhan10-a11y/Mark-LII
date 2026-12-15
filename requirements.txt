@@ -44,3 +44,7 @@ matplotlib
 python-docx
 trafilatura>=2.4.0   # Apache-2.0 since 1.8 (older releases were GPL)
 pypdf>=7.3.1         # BSD-3; 7.1.1+ fixes the 2026 resource-exhaustion CVEs
+# Vetted 2026-12-15, see docs/research/EXTENSION_VETTING.md.
+pywebrtc-audio==0.2.0                                        # Apache-2.0: echo cancelling, so you can talk over JARVIS
+pyobjc-framework-Vision==12.2.2; sys_platform == 'darwin'    # MIT: offline text recognition. Same version as the
+pyobjc-framework-CoreML==12.2.2; sys_platform == 'darwin'    # other pyobjc packages, or pip upgrades them all

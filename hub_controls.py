@@ -110,6 +110,9 @@ class ControlsPage(QWidget):
         self._seg(lay, "barge_in", "Talk over JARVIS to interrupt",
                   (("auto", "With headphones"), ("on", "Always"), ("off", "Never")),
                   str(self.cfg.get("barge_in") or "auto"))
+        self._hint(lay, "Always also works through speakers: JARVIS's own voice is cancelled out of the microphone.")
+        self._switch(lay, "wake_word", "“Hey Jarvis” wakes him from sleep",
+                     "Heard on this Mac only while he is asleep; a mic you muted stays muted")
         self._switch(lay, "start_muted", "Start muted", "Launch with the microphone off")
         self._switch(lay, "gestures_enabled", "Camera + hand gestures", "Off releases the camera entirely")
 

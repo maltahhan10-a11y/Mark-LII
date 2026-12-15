@@ -133,7 +133,7 @@ def test_typed_command_with_no_session_is_answered_not_swallowed(monkeypatch):
     import main
     said = []
     j = main.JarvisLive.__new__(main.JarvisLive)
-    j._loop, j.session = object(), None
+    j._loop, j.session, j._guard = object(), None, main.TurnGuard()
     j.ui = type("U", (), {"write_log": lambda self, m: said.append(m)})()
     monkeypatch.setattr(j, "_try_local", lambda text: False)
     j._on_text_command("what's the weather")

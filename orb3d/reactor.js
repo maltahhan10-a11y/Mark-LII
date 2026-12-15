@@ -431,5 +431,5 @@ function buildReactor(THREE, rig, opts = {}) {
   const parts = {spin, core, heart, flare, halo, blades, ring, ringGlow, gyros, motes, wave, hudMesh: hud, segMats, boardMat,
     coreLight, backLight, plasmaMat, coronaMat, PARTS, vringU, shieldU};
   return {update, setParts, boot, colored, sprite, glowTex, coreLight, spin, hud: hudMat, DEFAULTS, shield, vring, parts,
-    assemble, asmK, asmPhase: () => asm ? asm.t / asm.dur : -1};
+    assemble, asmK, asmPhase: () => asm ? asm.t / asm.dur : -1, booting: () => bootT < 1};
 }

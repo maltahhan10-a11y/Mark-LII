@@ -161,6 +161,8 @@ from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import audio_devices
 from core.background           import when_quiet
+from core.turn_guard           import TurnGuard, describe as describe_call
+from core.turn_timing          import TIMER as turn_timer
 from core.speech_output        import SpeechOutput
 from core.voice_gate           import VoiceGate
 
@@ -216,6 +218,7 @@ CHUNK_SIZE          = 512    # 32 ms blocks: half the wait before a word starts 
 PARALLEL_SAFE = frozenset({"web_search", "maps", "weather_report", "system_status", "recall_memory", "journal",
                            "public_data", "world", "apple_notes", "apple_reminders", "apple_native",
                            "todoist_control", "youtube_video", "watch", "highlight"})
+MIC_SILENT_S = 10.0        # this long at exactly zero is a dead stream, not a quiet room
 REALTIME_QUEUE_SIZE = 60   # ~0.4 s of mic audio — stale frames are dropped anyway
 
 # Speech going *out* is the opposite case. The model sends a whole answer in
@@ -1500,6 +1503,14 @@ TOOL_DECLARATIONS = [
     },
 ]
 
+class _ConfirmedCall:
+    """A tool call the user has confirmed on screen; _execute_tool takes it as is."""
+    confirmed = True
+
+    def __init__(self, id_, name: str, args: dict):
+        self.id, self.name, self.args = id_, name, args
+
+
 class _ReconnectSignal(Exception):
     """Raised inside the session TaskGroup to force a clean, voluntary reconnect
     (e.g. the user picked a new voice — the voice is fixed at connect time, so
@@ -1605,6 +1616,10 @@ class JarvisLive:
         self._journal_busy = False
 
         self._local_warming = False
+        self._guard = TurnGuard()       # what JARVIS reads may not give him orders
+        self._echo = None               # EchoGuard while "talk over JARVIS" runs through speakers
+        self._wake_ear = None           # local "Hey Jarvis", built the first time he sleeps
+        self._mic_alive = time.monotonic()
         self._enhanced_live = True  # affective dialog + proactive audio; auto-disabled if the server rejects them
         _core_names = {t["name"] for t in TOOL_DECLARATIONS}
         self._plugin_registry = discover_plugins(
@@ -1732,6 +1747,7 @@ class JarvisLive:
     def _on_text_command(self, text: str):
         if not self._loop:
             return
+        self._guard.user_spoke()
         # The local model is the reserve, not the first choice. Measured on
         # this machine it routes in ~4.1s against ~0.5s for Gemini, so
         # preferring it would make every command slower -- but it has no
@@ -2190,6 +2206,21 @@ class JarvisLive:
                 cfg["thinking_config"] = types.ThinkingConfig(thinking_budget=_tb)
         return types.LiveConnectConfig(**cfg)
 
+    def _ask_first(self, fc, name: str, args: dict, why: str) -> types.FunctionResponse:
+        """Park a call behind the on-screen confirmation (see core/turn_guard.py)."""
+        call = _ConfirmedCall(fc.id, name, args)
+        loop = asyncio.get_running_loop()
+
+        def go() -> str:
+            fr = asyncio.run_coroutine_threadsafe(self._execute_tool(call), loop).result(timeout=180)
+            return str((fr.response or {}).get("result", ""))[:200]
+        title, detail = describe_call(name, args)
+        print(f"[Guard] {title}: asking first, because {why}")
+        result = confirm_gate.request(f"guard-{name}", title, detail, go)
+        if not self.ui.muted:
+            self.ui.set_state("LISTENING")
+        return types.FunctionResponse(id=fc.id, name=name, response={"result": f"{result} (Asked because {why}.)"})
+
     async def _execute_tool(self, fc) -> types.FunctionResponse:
         name = fc.name
         args = dict(fc.args or {})
@@ -2205,6 +2236,10 @@ class JarvisLive:
                 response={"result": ("The Mac is locked by the guardian. Only the owner can "
                                      "unlock it, from their phone. Say so, briefly.")},
             )
+
+        why = "" if getattr(fc, "confirmed", False) else self._guard.reason(name, args)
+        if why:
+            return self._ask_first(fc, name, args, why)
 
         if name == "save_memory":
             category = args.get("category", "notes")
@@ -2564,6 +2599,7 @@ class JarvisLive:
         if not self.ui.muted:
             self.ui.set_state("LISTENING")
 
+        self._guard.finished(name, args)
         print(f"[JARVIS] 📤 {name} → {str(result)[:80]}")
         return types.FunctionResponse(
             id=fc.id, name=name,
@@ -2623,7 +2659,28 @@ class JarvisLive:
                      else audio_devices.default_name("output"))      # what is really playing
         _bi = str(_mcfg.get("barge_in", "auto")).lower()
         self._duplex = _bi in ("on", "true", "1") or (_bi == "auto" and audio_devices.is_headphones(_out_name))
-        print(f"[JARVIS] 🎧 Barge-in {'on' if self._duplex else 'off'} (output: {_out_name or 'default'})")
+        # Through speakers the microphone does hear him. With "Always" chosen,
+        # his own voice is cancelled out of it, so talking over him works there
+        # too instead of him interrupting himself.
+        self._echo = None
+        if self._duplex and not audio_devices.is_headphones(_out_name):
+            try:
+                from core import echo
+                if echo.available():
+                    self._echo = echo.EchoGuard()
+            except Exception as _exc:
+                print(f"[Echo] unavailable ({_exc})")
+        print(f"[JARVIS] 🎧 Barge-in {'on' if self._duplex else 'off'}"
+              f"{' with echo cancelling' if self._echo else ''} (output: {_out_name or 'default'})")
+
+        def _wake() -> None:
+            if getattr(self.ui, "sleeping", False):
+                self.ui.wake()
+        if _mcfg.get("wake_word") and self._wake_ear is None:
+            from core.wake_word import WakeEar
+            self._wake_ear = WakeEar(_wake, log=lambda m: (print(f"[Wake] {m}"), self.ui.write_log(f"SYS: {m}.")))
+        elif not _mcfg.get("wake_word"):
+            self._wake_ear = None
 
         def callback(indata, frames, time_info, status):
             # Read the flag without a lock — this callback fires on the audio
@@ -2631,17 +2688,27 @@ class JarvisLive:
             # priority inversion with the asyncio thread and add latency.
             # _is_speaking is written under the lock elsewhere but reading a
             # bool in CPython is atomic enough for this guard.
+            mono = indata[:, 0]
+            if mono.any():               # a live microphone is never exactly zero
+                self._mic_alive = time.monotonic()
+            if self._echo is not None:   # always, or it loses track of the room
+                mono = self._echo.clean(mono, self._is_speaking)
+            if self._wake_ear is not None and self.ui.muted and getattr(self.ui, "sleeping", False):
+                self._wake_ear.feed(mono)
             if ((self._is_speaking and not self._duplex) or self.ui.muted or self._phone_active
                     or self._mic_hold or _guardian.state.locked):
                 return
-            samples = cond.process(indata[:, 0]) if cond.enabled else indata[:, 0]
+            samples = cond.process(mono) if cond.enabled else mono
             data = samples.tobytes()
             if gate is not None:
                 gate.feed(data)          # a queue put; the gate's own thread decides
             else:
                 _send(data)
+            level = _pcm_level(samples)
+            if not self._is_speaking:
+                turn_timer.voice(level)
             try:
-                self.ui.set_audio_level(_pcm_level(samples))
+                self.ui.set_audio_level(level)
             except Exception:
                 pass
 
@@ -2690,10 +2757,37 @@ class JarvisLive:
                 )
                 _mic_stream = _open_mic(None)
 
-            with _mic_stream:
-                print("[JARVIS] 🎤 Mic stream open")
-                while True:
-                    await asyncio.sleep(0.1)
+            # A microphone that drops off USB or Bluetooth and comes back can
+            # leave this stream "running" on pure digital silence, with no error:
+            # JARVIS simply stops hearing. A real room is never exactly zero, so
+            # ten seconds of it means the stream is dead: open it again. If that
+            # does not help (permission refused, a hardware mute), say so once and
+            # keep trying quietly.
+            _tries = 0
+            while True:
+                self._mic_alive = time.monotonic()
+                with _mic_stream:
+                    print("[JARVIS] 🎤 Mic stream open")
+                    wait_s = MIC_SILENT_S if _tries < 2 else MIC_SILENT_S * 6
+                    while time.monotonic() - self._mic_alive < wait_s:
+                        await asyncio.sleep(0.1)
+                        if _tries and time.monotonic() - self._mic_alive < 0.5:
+                            print("[JARVIS] 🎤 Mic is delivering sound again")
+                            _tries = 0
+                _tries += 1
+                print(f"[JARVIS] 🎤 Mic has sent only silence for {wait_s:.0f}s — reopening it (#{_tries})")
+                if _tries == 2:
+                    self.ui.notify("The microphone is sending silence",
+                                   "Check the cable, its mute switch, or System Settings > Privacy & Security > "
+                                   "Microphone. I'll keep trying.", kind="warn", key="mic-silent")
+                try:
+                    _mic_stream = _open_mic(_mic_dev)
+                except Exception as _e:
+                    if _mic_dev is None:
+                        raise
+                    print(f"[JARVIS] ⚠️  Mic '{_mic_name}' would not reopen: {_e} — using default")
+                    _mic_dev = None
+                    _mic_stream = _open_mic(None)
         except Exception as e:
             print(f"[JARVIS] ❌ Mic: {e}")
             raise
@@ -2723,6 +2817,7 @@ class JarvisLive:
                         if self._interrupted:
                             pass  # discard: interrupted
                         else:
+                            turn_timer.model_audio()
                             if self._turn_done_event and self._turn_done_event.is_set():
                                 self._turn_done_event.clear()
                             # Whole burst, no eviction: the speaker buffers it
@@ -2753,6 +2848,7 @@ class JarvisLive:
                                 in_buf.append(txt)
                                 plugin_host.emit("transcript", "user", txt)
                                 self._last_user_speech = time.monotonic()
+                                self._guard.user_spoke()
 
                         if sc.turn_complete:
                             if self._turn_done_event:
@@ -2881,6 +2977,7 @@ class JarvisLive:
             return SpeechOutput(
                 samplerate=RECEIVE_SAMPLE_RATE, channels=CHANNELS,
                 device=dev, level_fn=_pcm_level,
+                tap=lambda pcm: self._echo.played(pcm) if self._echo is not None else None,
                 # See core.speech_output: headroom stops the resampler
                 # clipping Gemini's hot peaks, keepalive stops the amplifier
                 # sleeping between answers and popping on the first word.
@@ -2935,6 +3032,9 @@ class JarvisLive:
                     if not speaking:
                         speaking = True
                         self.set_speaking(True)
+
+                if speaking and out.level > 0:
+                    turn_timer.speaker()
 
                 # The HUD waveform follows what is leaving the speaker, not
                 # what is arriving -- arrival is bursty and would flicker.
