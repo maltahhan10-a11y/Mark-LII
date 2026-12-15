@@ -821,7 +821,8 @@ class TTSPlayer:
                 self._playing = True
             if on_start:
                 on_start()
-            self._engine.speak(text)
+            from core.text_clean import strip_emoji
+            self._engine.speak(strip_emoji(text))
         except Exception as e:
             print(f"[TTS] Error: {e}")
         finally:

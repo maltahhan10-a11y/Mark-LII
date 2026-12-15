@@ -29,6 +29,8 @@ def _inline(t: str) -> str:
 
 def md_html(md: str) -> str:
     """The Markdown a model writes (paragraphs, lists, headers, fenced code) as styled HTML."""
+    from core.text_clean import strip_emoji
+    md = strip_emoji(md)
     out, para, lst, code = [], [], None, None
     def flush():
         nonlocal para, lst

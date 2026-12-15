@@ -340,7 +340,7 @@ def _screen_find(description: str) -> tuple[int, int] | None:
         if pt is not None:
             return to_screen(*pt)
     except Exception as e:
-        print(f"[ComputerControl] ⚠️ screen_find failed: {e}")
+        print(f"[ComputerControl] screen_find failed: {e}")
     return None
 
 
@@ -483,7 +483,7 @@ def computer_control(
         if action == "random_data":
             dt     = params.get("type", "name")
             result = _random_data(dt)
-            print(f"[ComputerControl] 🎲 random {dt} → {result}")
+            print(f"[ComputerControl] random {dt} → {result}")
             return result
 
         if action == "user_data":
@@ -492,12 +492,12 @@ def computer_control(
             value   = profile.get(field, "")
             if not value:
                 value = _random_data(field)
-                print(f"[ComputerControl] ⚠️ No '{field}' in memory, using random: {value}")
+                print(f"[ComputerControl] No '{field}' in memory, using random: {value}")
             return value
 
         return f"Unknown action: '{action}'"
 
     except Exception as e:
-        print(f"[ComputerControl] ❌ {action}: {e}")
+        print(f"[ComputerControl]{action}: {e}")
         return f"computer_control '{action}' failed: {e}"
     

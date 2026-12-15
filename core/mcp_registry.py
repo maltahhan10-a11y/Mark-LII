@@ -74,11 +74,11 @@ def load_config(path: Optional[Path] = None) -> dict:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as e:
-        print(f"[MCP] ⚠️ Could not read {path.name} ({e}) -- ignoring it")
+        print(f"[MCP] Could not read {path.name} ({e}) -- ignoring it")
         return {}
     servers = doc.get("servers") if isinstance(doc, dict) else None
     if not isinstance(servers, dict):
-        print(f"[MCP] ⚠️ {path.name}: expected {{\"servers\": {{...}}}}")
+        print(f"[MCP]{path.name}: expected {{\"servers\": {{...}}}}")
         return {}
     out = {}
     for name, spec in servers.items():
@@ -89,11 +89,11 @@ def load_config(path: Optional[Path] = None) -> dict:
         args = [] if args is None else args
         env = {} if env is None else env
         if not isinstance(command, str) or not command.strip():
-            print(f"[MCP] ⚠️ {name}: missing command -- skipped")
+            print(f"[MCP]{name}: missing command -- skipped")
         elif not isinstance(args, list) or not all(isinstance(a, str) for a in args):
-            print(f"[MCP] ⚠️ {name}: args must be a list of strings -- skipped")
+            print(f"[MCP]{name}: args must be a list of strings -- skipped")
         elif not isinstance(env, dict):
-            print(f"[MCP] ⚠️ {name}: env must be an object -- skipped")
+            print(f"[MCP]{name}: env must be an object -- skipped")
         else:
             out[name] = {"command": command, "args": list(args),
                          "env": {str(k): str(v) for k, v in env.items()},

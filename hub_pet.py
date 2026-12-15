@@ -9,7 +9,7 @@ tether and comet style as the Ask panel (hub_ask.paint_tethered_card):
     │  [allow / deny bar when an action is risky] │
     │  [file chip] [folder chip] [screen chip]    │
     │  type here…                                 │
-    │  📎 File  🗂 Folder  🖥 Screen        ↑ Send │
+    │  File  Folder  Screen                 ↑ Send │
     └─────────────────────────────────────────────┘
 
 ASK streams one grounded model call (core.pet_agent.ask). DO runs the agent
@@ -114,8 +114,9 @@ class PetPanel(QWidget):
         self._sugg = QWidget(); sl = QGridLayout(self._sugg); sl.setContentsMargins(0, 0, 0, 0); sl.setSpacing(6)
         self._sugg_btns = []
         for i, (label, att, mode, prompt) in enumerate(SUGGESTIONS):
-            glyph = {"screen": "🖥", "file": "📄", "folder": "🗂"}.get(att, "⚡")
-            b = QPushButton(f"{glyph}  {label}"); b.setFont(F(8)); b.setFixedHeight(28)
+            b = QPushButton(label); b.setFont(F(8)); b.setFixedHeight(28)
+            from hub_icons import icon as _icon
+            b.setIcon(_icon({"screen": "monitor", "file": "file-text", "folder": "folder"}.get(att, "sparkles"), "#9fc4d4", 15))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, a=att, m=mode, p=prompt: self._suggest(a, m, p))
             sl.addWidget(b, i // 2, i % 2); self._sugg_btns.append(b)
@@ -152,7 +153,10 @@ class PetPanel(QWidget):
         lay.addWidget(self._input)
 
         bar = QHBoxLayout(); bar.setSpacing(5)
-        self._b_file = QPushButton("📎 File"); self._b_dir = QPushButton("🗂 Folder"); self._b_scr = QPushButton("🖥 Screen")
+        self._b_file = QPushButton(" File"); self._b_dir = QPushButton(" Folder"); self._b_scr = QPushButton(" Screen")
+        from hub_icons import icon as _icon
+        for b, ic in ((self._b_file, "paperclip"), (self._b_dir, "folder"), (self._b_scr, "monitor")):
+            b.setIcon(_icon(ic, "#9fc4d4", 14))
         for b in (self._b_file, self._b_dir, self._b_scr):
             b.setFont(F(7.5)); b.setFixedHeight(24); b.setCursor(Qt.CursorShape.PointingHandCursor); bar.addWidget(b)
         self._b_file.clicked.connect(self._pick_file)
@@ -327,9 +331,10 @@ class PetPanel(QWidget):
             if w:
                 w.deleteLater()
         for i, (kind, path) in enumerate(self.pending):
-            glyph = {"file": "📄", "folder": "🗂", "screen": "🖥"}[kind]
             name = Path(path).name if path else "Screen (taken when you send)"
-            b = QPushButton(f"{glyph} {name[:28]}  ✕"); b.setFont(F(7.5)); b.setFixedHeight(22)
+            b = QPushButton(f"{name[:28]}  ✕"); b.setFont(F(7.5)); b.setFixedHeight(22)
+            from hub_icons import icon as _icon
+            b.setIcon(_icon({"file": "file-text", "folder": "folder", "screen": "monitor"}[kind], "#ffffff", 13))
             b.setToolTip(path or "A fresh screenshot is taken when you send, with JARVIS's windows hidden")
             b.setStyleSheet(f"QPushButton {{ color: {C.WHITE}; background: rgba(0,212,255,0.10); border: 1px solid "
                             f"{C.BORDER_B}; border-radius: 11px; padding: 0 8px; }} QPushButton:hover "
@@ -395,8 +400,7 @@ class PetPanel(QWidget):
         mode = self.mode if self.mode != "auto" else pet_agent.classify(text)
         shown = text or "(attachments)"
         if pending:
-            shown += "  \n" + " · ".join(("🖥 screen" if k == "screen" else f"{'🗂' if k == 'folder' else '📄'} "
-                                          f"{Path(p).name}") for k, p in pending)
+            shown += "  \n" + " · ".join(("screen" if k == "screen" else f"{k}: {Path(p).name}") for k, p in pending)
         self.msgs.append({"role": "you", "text": shown, "mode": mode})
         self.msgs.append({"role": "jarvis", "text": ""})
         self._busy, self._busy_t0 = True, time.monotonic()

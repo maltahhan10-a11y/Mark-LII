@@ -16,7 +16,7 @@ import time
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QConicalGradient, QPainter, QPen, QRadialGradient
-from PyQt6.QtWidgets import (QGridLayout, QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget)
 
 from core import scheduler as sch
 from hub_cards import C, GlassCard, button, label, line_edit, qc, scroll_qss
@@ -156,7 +156,12 @@ class Row(GlassCard):
         super().__init__(accent=accent, radius=10)
         self.setFixedHeight(48)
         lay = QHBoxLayout(self); lay.setContentsMargins(14, 6, 10, 6); lay.setSpacing(10)
-        g = label(glyph, 12); g.setFixedWidth(20)
+        from hub_icons import PREFIX, is_icon, pixmap
+        if is_icon(glyph):
+            g = QLabel(); g.setPixmap(pixmap(glyph[len(PREFIX):], accent or C().PRI, 16)); g.setStyleSheet("background: transparent;")
+        else:
+            g = label(glyph, 12)
+        g.setFixedWidth(20)
         lay.addWidget(g)
         col = QVBoxLayout(); col.setSpacing(0)
         col.addWidget(label(title, 9.5, color=C().WHITE))
@@ -187,7 +192,7 @@ class PlannerView(QWidget):
         root = QVBoxLayout(body); root.setContentsMargins(18, 14, 18, 14); root.setSpacing(12)
 
         top = QHBoxLayout()
-        top.addWidget(label("⏱  PLANNER", 13, display=True, color=c.PRI))
+        top.addWidget(label("PLANNER", 13, display=True, color=c.PRI))
         top.addStretch()
         self._clock = label("", 11, display=True, color=c.WHITE)
         top.addWidget(self._clock)
@@ -320,7 +325,7 @@ class PlannerView(QWidget):
         for i in sched:
             when = time.strftime("%a %H:%M", time.localtime(i.due))
             rep = f" · {i.repeat}" if i.repeat else ""
-            glyph = "⏰" if i.kind == "alarm" else "▶"
+            glyph = "icon:alarm-clock" if i.kind == "alarm" else "icon:play"
             self._alarms.addWidget(Row(glyph, i.label if i.kind == "alarm" else f"Routine · {i.label}", f"{when}{rep}",
                                        [("✕", lambda _=False, k=i.id: (s.cancel(k), self.refresh(force=True)), "ghost")],
                                        accent="#ffb347" if i.kind == "alarm" else "#3ddc97"))

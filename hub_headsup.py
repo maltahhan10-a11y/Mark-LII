@@ -23,8 +23,9 @@ from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 from hub_fonts import F
 
 KINDS = {  # kind -> (colour or None for the accent, glyph)
-    "info": (None, "✦"), "timer": (None, "⏱"), "alarm": ("#ffb347", "⏰"), "focus": ("#9d7bff", "◎"),
-    "break": ("#3ddc97", "☕"), "routine": ("#3ddc97", "▶"), "warn": ("#ff6b5a", "⚠"), "done": ("#3ddc97", "✓"),
+    "info": (None, "icon:sparkles"), "timer": (None, "icon:timer"), "alarm": ("#ffb347", "icon:alarm-clock"),
+    "focus": ("#9d7bff", "icon:target"), "break": ("#3ddc97", "icon:coffee"), "routine": ("#3ddc97", "icon:play"),
+    "warn": ("#ff6b5a", "icon:triangle-alert"), "done": ("#3ddc97", "icon:check"),
 }
 W = 340
 _PAD = 14
@@ -158,8 +159,9 @@ class Card(QWidget):
         d0 = QColor(col); d0.setAlpha(120); d1 = QColor(col); d1.setAlpha(18)
         disc.setColorAt(0, d0); disc.setColorAt(1, d1)
         p.setPen(QPen(col, 1.2)); p.setBrush(disc); p.drawEllipse(ic)
-        p.setPen(QColor("#ffffff")); p.setFont(F(13))
-        p.drawText(ic, Qt.AlignmentFlag.AlignCenter, KINDS[self.kind][1])
+        from hub_icons import draw_glyph
+        p.setFont(F(13))
+        draw_glyph(p, ic, KINDS[self.kind][1], "#ffffff", size=20)
 
         tx = ic.right() + _PAD
         tw = r.right() - _PAD - tx

@@ -149,7 +149,7 @@ def _read() -> dict:
                 doc.setdefault("version", 1)
                 doc.setdefault("orchestrator", _default_doc()["orchestrator"])
             except Exception as e:
-                print(f"[Agents] ⚠️ Could not read {STORE.name} ({e}) — using defaults")
+                print(f"[Agents] Could not read {STORE.name} ({e}) — using defaults")
                 doc = _default_doc()
         else:
             doc = _default_doc()

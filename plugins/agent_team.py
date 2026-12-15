@@ -358,7 +358,7 @@ def report(folder: Path) -> Path:
     lines = [f"# {M['title']}", "", f"*Mission:* {M['goal']}", f"*Ran:* {datetime.fromtimestamp(M['started']):%d %B %Y %H:%M}"
              f" · {(M.get('ended', time.time()) - M['started']) / 60:.1f} min", "", "## The team"]
     for a in M["agents"]:
-        mark = {"done": "✅", "failed": "⚠️"}.get(a["status"], "•")
+        mark = {"done": "[done]", "failed": "[failed]"}.get(a["status"], "•")
         links = ", ".join(f"[{Path(p).name}](<{Path(p).relative_to(folder) if folder in Path(p).parents else p}>)" for p in a["out"])
         lines.append(f"- {mark} **{a['name']}** ({a['role']}) -- {a['task'][:140]}" + (f"\n  → {links}" if links else "")
                      + (f"\n  → error: {a['error'][:120]}" if a.get("error") else ""))

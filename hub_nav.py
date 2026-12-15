@@ -15,6 +15,7 @@ from PyQt6.QtGui import QColor, QKeyEvent, QLinearGradient, QPainter, QPainterPa
 from PyQt6.QtWidgets import QLineEdit, QWidget
 
 from hub_fonts import F
+from hub_icons import draw_glyph
 
 
 def _C():
@@ -29,16 +30,16 @@ def _q(hexs: str, a: int = 255) -> QColor:
 
 
 GROUPS = (
-    ("COMMAND", (("overview", "◉", "Overview"), ("tasks", "☰", "Tasks"), ("screen", "▣", "Screen"),
-                 ("camera", "◎", "Holo Desk"), ("globe", "◍", "Globe"),
-                 ("command", "⌘", "Command"))),
-    ("ASSIST", (("skills", "✦", "Skills"), ("planner", "⏱", "Planner"), ("sketch", "✎", "Sketchlab"),
-                ("memory", "◆", "Memory"))),
-    ("SYSTEMS", (("telemetry", "◈", "Systems"), ("logs", "≡", "Logs"), ("files", "⇪", "Files"),
-                 ("content", "▤", "Content"))),
-    ("CONFIG", (("plugins", "⬡", "Plugins"), ("audio", "♫", "Audio"),
-                ("settings", "⚙", "Settings"), ("remote", "⌁", "Remote"),
-                ("controls", "⋯", "Controls"))),
+    ("COMMAND", (("overview", "icon:layout-dashboard", "Overview"), ("tasks", "icon:list-checks", "Tasks"),
+                 ("screen", "icon:monitor", "Screen"), ("camera", "icon:hand", "Holo Desk"),
+                 ("globe", "icon:globe", "Globe"), ("command", "icon:command", "Command"))),
+    ("ASSIST", (("skills", "icon:sparkles", "Skills"), ("planner", "icon:timer", "Planner"),
+                ("sketch", "icon:pen-tool", "Sketchlab"), ("memory", "icon:brain", "Memory"))),
+    ("SYSTEMS", (("telemetry", "icon:activity", "Systems"), ("logs", "icon:scroll-text", "Logs"),
+                 ("files", "icon:folder", "Files"), ("content", "icon:file-text", "Content"))),
+    ("CONFIG", (("plugins", "icon:puzzle", "Plugins"), ("audio", "icon:audio-lines", "Audio"),
+                ("settings", "icon:settings", "Settings"), ("remote", "icon:radio", "Remote"),
+                ("controls", "icon:sliders-horizontal", "Controls"))),
 )
 WIDE, NARROW = 176, 58
 ROW, HEAD, TOP = 29, 22, 56
@@ -199,7 +200,7 @@ class NavRail(QWidget):
             col = _q(C.PRI) if on else (_q(C.TEXT) if hov else _q(C.TEXT_MED))
             p.setPen(col); p.setFont(F(10.5, mono=False))
             gx = r.left() + (14 if wide else (r.width() - 18) / 2)
-            p.drawText(QRectF(gx, r.top(), 18, r.height()), Qt.AlignmentFlag.AlignCenter, glyph)
+            draw_glyph(p, QRectF(gx, r.top(), 18, r.height()), glyph, col, size=16)
             if wide:
                 p.setFont(F(9.5, weight=None))
                 p.drawText(r.adjusted(40, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, label.upper())
@@ -398,7 +399,7 @@ class CommandPalette(QWidget):
                 p.setPen(Qt.PenStyle.NoPen); p.setBrush(gg); p.drawRoundedRect(r, 8, 8)
                 p.setBrush(_q(C.PRI)); p.drawRoundedRect(QRectF(r.left(), r.top() + 8, 3, r.height() - 16), 1.5, 1.5)
             p.setPen(_q(C.ACC if key == "__ask" else C.PRI)); p.setFont(F(11))
-            p.drawText(QRectF(r.left() + 10, r.top(), 26, r.height()), Qt.AlignmentFlag.AlignCenter, glyph)
+            draw_glyph(p, QRectF(r.left() + 10, r.top(), 26, r.height()), glyph, _q(C.ACC if key == "__ask" else C.PRI), size=17)
             p.setPen(_q(C.WHITE if i == self._sel else C.TEXT)); p.setFont(F(10))
             p.drawText(r.adjusted(46, 0, -150, 0), Qt.AlignmentFlag.AlignVCenter, title)
             p.setPen(_q(C.TEXT_DIM)); p.setFont(F(7.5, mono=True))

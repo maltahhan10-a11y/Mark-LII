@@ -33,14 +33,14 @@ from hub_fonts import F
 
 # (name, glyph, instruction, replaceable, accent)
 MAIN_ACTIONS = (
-    ("Explain", "✦", "Explain this clearly: what it means and why, with a quick example if it helps. "
+    ("Explain", "icon:sparkles", "Explain this clearly: what it means and why, with a quick example if it helps. "
      "Keep it short.", False, None),
-    ("Answer", "?", "Answer the question(s) in this directly. For maths or science, show the key working "
+    ("Answer", "icon:circle-help", "Answer the question(s) in this directly. For maths or science, show the key working "
      "briefly and state the final answer clearly.", False, "#5ab0ff"),
-    ("Write", "✎", "Write what this calls for. If it is a prompt, question or assignment, write a strong, "
+    ("Write", "icon:pen-line", "Write what this calls for. If it is a prompt, question or assignment, write a strong, "
      "well-structured response. If it is a draft, rewrite it to be clearer and better in the same voice. "
      "Return only the written text.", True, "#3ddc97"),
-    ("Grade / Mark", "✓", "Mark this like a fair but strict teacher. Give a mark (out of 10, or a letter grade "
+    ("Grade / Mark", "icon:clipboard-check", "Mark this like a fair but strict teacher. Give a mark (out of 10, or a letter grade "
      "if that fits better), then: what's good, what's wrong (quote it and give the correction), and the two most "
      "useful ways to improve. If the text includes a question, rubric or mark scheme, mark against it.",
      False, "#ffb347"),
@@ -66,9 +66,9 @@ def build_prompt(text: str, app: str, instruction: str, source: str = "highlight
         return (f"You are JARVIS. The user {what}{where}:\n<<<\n{text[:12000]}\n>>>\n\n"
                 f"Their instruction: {instruction.strip() or 'Explain this.'}\n"
                 "Answer directly. Use Markdown only where it helps (short lists, bold for the key point). If the "
-                "instruction asks for written or rewritten text, return only that text, with no preamble.")
+                "instruction asks for written or rewritten text, return only that text, with no preamble. Never use emoji.")
     return (f"You are JARVIS. The user asks: {instruction.strip()}\n"
-            "Answer directly and concisely, using Markdown only where it helps.")
+            "Answer directly and concisely, using Markdown only where it helps. Never use emoji.")
 
 
 def _C():
@@ -217,10 +217,10 @@ class _Tile(QPushButton):
             p.fillPath(path, glow)
         p.setPen(QPen(_qc(self.accent, 230 if hov else 110), 1.4 if hov else 1))
         p.drawPath(path)
-        p.setPen(a.lighter(150) if hov else a)
+        from hub_icons import draw_glyph
         p.setFont(F(15))
-        p.drawText(QRectF(r.left(), r.top() + 3 + (1 if down else 0), r.width(), 26), Qt.AlignmentFlag.AlignCenter,
-                   self.glyph)
+        draw_glyph(p, QRectF(r.left(), r.top() + 3 + (1 if down else 0), r.width(), 26), self.glyph,
+                   a.lighter(150) if hov else a, size=22)
         p.setPen(QColor(C.WHITE) if hov else QColor(C.TEXT))
         p.setFont(F(7.5, display=True))
         p.drawText(QRectF(r.left() + 2, r.top() + 28, r.width() - 4, 20), Qt.AlignmentFlag.AlignCenter, self.name.upper())
@@ -315,7 +315,9 @@ class OrbAskPanel(QWidget):
         foot = QHBoxLayout(); foot.setSpacing(6)
         self._copy = QPushButton("⧉  Copy")
         self._replace = QPushButton("⇄  Replace selection")
-        self._speak = QPushButton("🔊  Speak")
+        self._speak = QPushButton("  Speak")
+        from hub_icons import icon as _icon
+        self._speak.setIcon(_icon("volume-2", "#9fc4d4", 15))
         self._again = QPushButton("↺  Another action")
         for b in (self._copy, self._replace, self._speak, self._again):
             b.setFont(F(7.5)); b.setFixedHeight(24); b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -458,6 +460,8 @@ class OrbAskPanel(QWidget):
     def _show_answer(self, text: str, ok: bool) -> None:
         self._busy = False
         self.on_thinking(False)
+        from core.text_clean import strip_emoji
+        text = strip_emoji(text)
         self.answer = text
         self._result.setMarkdown(text)
         self._fit_result()

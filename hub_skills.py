@@ -19,97 +19,97 @@ from hub_fonts import F
 
 # (tool, name, glyph, category, what it does, example phrases)
 CATALOGUE: tuple[tuple[str, str, str, str, str, tuple[str, ...]], ...] = (
-    ("timer", "Timers & alarms", "⏱", "Everyday", "Countdowns, alarms, a stopwatch and focus sessions.",
+    ("timer", "Timers & alarms", "icon:timer", "Everyday", "Countdowns, alarms, a stopwatch and focus sessions.",
      ("Set a pasta timer for 8 minutes", "Wake me at 7 on weekdays", "Focus mode for an hour")),
-    ("routine", "Routines", "▶", "Everyday", "Name a list of steps, run it with one phrase or on a schedule.",
+    ("routine", "Routines", "icon:play", "Everyday", "Name a list of steps, run it with one phrase or on a schedule.",
      ("Make a routine called study mode: open Notes; volume 20; focus mode", "What routines do I have?")),
-    ("weather_report", "Weather", "☁", "Everyday", "Forecast for where you are, or anywhere.",
+    ("weather_report", "Weather", "icon:cloud-sun", "Everyday", "Forecast for where you are, or anywhere.",
      ("What's the weather today?", "Will it rain tomorrow in London?")),
-    ("apple_reminders", "Reminders", "☑", "Everyday", "Your Reminders list, synced to your iPhone.",
+    ("apple_reminders", "Reminders", "icon:square-check", "Everyday", "Your Reminders list, synced to your iPhone.",
      ("Remind me to submit the essay tomorrow at 5pm", "What's on my to-do list?")),
-    ("apple_native", "Calendar & Mail", "📅", "Everyday", "Read your calendar, draft mail (never sends on its own).",
+    ("apple_native", "Calendar & Mail", "icon:calendar", "Everyday", "Read your calendar, draft mail (never sends on its own).",
      ("What's on my calendar today?", "Draft an email to my teacher asking for an extension")),
-    ("apple_notes", "Notes", "🗒", "Everyday", "Search, read and create Apple Notes.",
+    ("apple_notes", "Notes", "icon:notebook-pen", "Everyday", "Search, read and create Apple Notes.",
      ("Make a note: chemistry test on Friday", "Find my note about the trip")),
-    ("todoist_control", "Todoist", "✓", "Everyday", "Tasks with due dates and priorities in Todoist.",
+    ("todoist_control", "Todoist", "icon:list-checks", "Everyday", "Tasks with due dates and priorities in Todoist.",
      ("Add 'buy milk' to Todoist for tonight",)),
-    ("highlight", "Ask about a selection", "✎", "Everyday", "Highlight text anywhere, then ask. Or press ⌥Space.",
+    ("highlight", "Ask about a selection", "icon:pen-line", "Everyday", "Highlight text anywhere, then ask. Or press ⌥Space.",
      ("Explain what I highlighted", "Summarise the selected text")),
 
-    ("open_app", "Open apps", "⧉", "Computer", "Launch any app by name.", ("Open Spotify", "Open Visual Studio Code")),
-    ("computer_settings", "Volume, brightness, windows", "🔆", "Computer", "System controls and window management.",
+    ("open_app", "Open apps", "icon:app-window", "Computer", "Launch any app by name.", ("Open Spotify", "Open Visual Studio Code")),
+    ("computer_settings", "Volume, brightness, windows", "icon:sun-medium", "Computer", "System controls and window management.",
      ("Set volume to 30", "Turn brightness down", "Put this window on the left half")),
-    ("file_controller", "Files & folders", "📁", "Computer", "Find, open, move, rename and tidy files.",
+    ("file_controller", "Files & folders", "icon:folder-open", "Computer", "Find, open, move, rename and tidy files.",
      ("Find my physics worksheet", "Open my Downloads folder")),
-    ("desktop_control", "Desktop", "🖥", "Computer", "Wallpaper, clean-up and stats for the desktop.",
+    ("desktop_control", "Desktop", "icon:monitor", "Computer", "Wallpaper, clean-up and stats for the desktop.",
      ("Clean up my desktop", "Change my wallpaper")),
-    ("browser_control", "Browser", "🌐", "Computer", "Open sites and drive the browser.",
+    ("browser_control", "Browser", "icon:globe", "Computer", "Open sites and drive the browser.",
      ("Open YouTube", "Go to my school portal")),
-    ("screen_agent", "Do it on screen", "🖱", "Computer", "Understands what's on screen and clicks, types and scrolls.",
+    ("screen_agent", "Do it on screen", "icon:mouse-pointer-2", "Computer", "Understands what's on screen and clicks, types and scrolls.",
      ("Click the submit button", "Fill this form with my details")),
-    ("computer_control", "Keyboard & mouse", "⌨", "Computer", "Typing, hotkeys, scrolling and clicks.",
+    ("computer_control", "Keyboard & mouse", "icon:keyboard", "Computer", "Typing, hotkeys, scrolling and clicks.",
      ("Type 'see you at 6'", "Press command shift 4")),
-    ("undo", "Undo", "↺", "Computer", "Reverse the last change JARVIS made.", ("Undo that",)),
-    ("game_updater", "Steam & Epic", "🎮", "Computer", "Install, update and launch games.",
+    ("undo", "Undo", "icon:undo-2", "Computer", "Reverse the last change JARVIS made.", ("Undo that",)),
+    ("game_updater", "Steam & Epic", "icon:gamepad-2", "Computer", "Install, update and launch games.",
      ("Update my Steam games",)),
-    ("home_assistant", "Smart home", "💡", "Computer", "Lights and devices through Home Assistant.",
+    ("home_assistant", "Smart home", "icon:lightbulb", "Computer", "Lights and devices through Home Assistant.",
      ("Turn off the bedroom lights",)),
 
-    ("phone", "On your iPhone", "📱", "Messages", "Directions in Apple Maps, calls, texts and Shortcuts — one tap in the JARVIS phone app.",
+    ("phone", "On your iPhone", "icon:smartphone", "Messages", "Directions in Apple Maps, calls, texts and Shortcuts — one tap in the JARVIS phone app.",
      ("Directions to the mall", "Call Mom from my phone", "Run my Good Morning shortcut")),
-    ("imessage", "iMessage", "💬", "Messages", "Read and send iMessages.",
+    ("imessage", "iMessage", "icon:message-circle", "Messages", "Read and send iMessages.",
      ("Read my last messages", "Text Mom I'm on my way")),
-    ("send_message", "WhatsApp & others", "✉", "Messages", "Message people on WhatsApp, Telegram and more.",
+    ("send_message", "WhatsApp & others", "icon:mail", "Messages", "Message people on WhatsApp, Telegram and more.",
      ("Send a WhatsApp to Ali: running late",)),
-    ("improvise", "Write it for me", "✍", "Messages", "Drafts a message or email from a rough idea; reads it back first.",
+    ("improvise", "Write it for me", "icon:pen-line", "Messages", "Drafts a message or email from a rough idea; reads it back first.",
      ("Write my teacher a polite email saying I was sick",)),
 
-    ("create_document", "Documents & images", "📄", "Create", "Real documents, slides and images, saved where you can find them.",
+    ("create_document", "Documents & images", "icon:file-text", "Create", "Real documents, slides and images, saved where you can find them.",
      ("Make a one-page study sheet on photosynthesis", "Make a poster for the science fair")),
-    ("code_helper", "Write code", "⌘", "Create", "Programs and scripts, built and tested.",
+    ("code_helper", "Write code", "icon:code-xml", "Create", "Programs and scripts, built and tested.",
      ("Code me a calculator in Python",)),
-    ("dev_agent", "Build a project", "🏗", "Create", "Whole multi-file projects: plans, writes, runs and fixes.",
+    ("dev_agent", "Build a project", "icon:hammer", "Create", "Whole multi-file projects: plans, writes, runs and fixes.",
      ("Build me a to-do web app",)),
-    ("sketchlab", "Sketchlab", "✎", "Create", "A shared whiteboard: solves, graphs and draws with you.",
+    ("sketchlab", "Sketchlab", "icon:pen-tool", "Create", "A shared whiteboard: solves, graphs and draws with you.",
      ("Explain this problem on Sketchlab", "Graph y = x squared")),
 
-    ("web_search", "Search the web", "⌕", "Knowledge", "Current facts, news, prices and answers.",
+    ("web_search", "Search the web", "icon:search", "Knowledge", "Current facts, news, prices and answers.",
      ("Who won the game last night?", "What's the price of an iPhone 17?")),
-    ("youtube_video", "YouTube", "▶", "Knowledge", "Play, find and summarise videos.",
+    ("youtube_video", "YouTube", "icon:play", "Knowledge", "Play, find and summarise videos.",
      ("Summarise this YouTube video", "Play lofi beats")),
-    ("public_data", "Public data", "📊", "Knowledge", "Facts from free public sources: countries, words, numbers.",
+    ("public_data", "Public data", "icon:chart-column", "Knowledge", "Facts from free public sources: countries, words, numbers.",
      ("What's the population of Japan?",)),
-    ("maps", "Maps & directions", "🗺", "Everyday", "Routes with travel time by car, bike, foot or plane, places near you, saved destinations, and Ask JARVIS picks — on JARVIS's own map.",
+    ("maps", "Maps & directions", "icon:map", "Everyday", "Routes with travel time by car, bike, foot or plane, places near you, saved destinations, and Ask JARVIS picks — on JARVIS's own map.",
      ("How long to school by bike?", "Somewhere for dinner with the family", "Save 1 Main Street as work")),
-    ("world", "Globe & flights", "◍", "Knowledge", "Planes overhead, flight tracking, earthquakes, the ISS.",
+    ("world", "Globe & flights", "icon:globe", "Knowledge", "Planes overhead, flight tracking, earthquakes, the ISS.",
      ("What planes are above me?", "Where's the ISS?", "Show me the flight radar")),
-    ("watch", "Watch a video with me", "🎬", "Knowledge", "Reads the video on your screen — transcript, where you are, the frames — and explains it or gives the steps.",
+    ("watch", "Watch a video with me", "icon:clapperboard", "Knowledge", "Reads the video on your screen — transcript, where you are, the frames — and explains it or gives the steps.",
      ("What's this video about?", "How do I set this up?", "What did he just say?")),
-    ("screen_process", "Look at my screen", "◉", "Knowledge", "Sees your screen or camera and answers about it.",
+    ("screen_process", "Look at my screen", "icon:scan-eye", "Knowledge", "Sees your screen or camera and answers about it.",
      ("What's on my screen?", "Read this error for me")),
-    ("file_processor", "Read a file", "⇪", "Knowledge", "Summarises or answers questions about a dropped file.",
+    ("file_processor", "Read a file", "icon:file-up", "Knowledge", "Summarises or answers questions about a dropped file.",
      ("Summarise the file I dropped",)),
-    ("manage_monitor", "Watch a topic", "📡", "Knowledge", "Keeps an eye on news about something for you.",
+    ("manage_monitor", "Watch a topic", "icon:satellite-dish", "Knowledge", "Keeps an eye on news about something for you.",
      ("Monitor news about SpaceX",)),
 
-    ("save_memory", "Memory", "◆", "Personal", "Remembers things about you and recalls them later.",
+    ("save_memory", "Memory", "icon:brain", "Personal", "Remembers things about you and recalls them later.",
      ("Remember that my locker code is 1234", "What do you know about me?")),
-    ("journal", "Journal", "📖", "Personal", "Remembers what you did each day; recalls it only when you ask.",
+    ("journal", "Journal", "icon:book-open", "Personal", "Remembers what you did each day; recalls it only when you ask.",
      ("What did we do yesterday?", "What did we work on on October 5th?", "When did we work on the essay?")),
-    ("face_id", "Face ID", "☺", "Personal", "Recognises you (and people you enrol) at the camera.",
+    ("face_id", "Face ID", "icon:scan-face", "Personal", "Recognises you (and people you enrol) at the camera.",
      ("Who am I?", "Scan nearby faces")),
-    ("guardian", "Guardian", "🛡", "Personal", "Locks the Mac when someone else sits down.",
+    ("guardian", "Guardian", "icon:shield", "Personal", "Locks the Mac when someone else sits down.",
      ("Lock my Mac", "Who's at my computer?")),
-    ("voice_lock", "Voice lock", "🎙", "Personal", "Only your voice gets through to JARVIS.",
+    ("voice_lock", "Voice lock", "icon:mic", "Personal", "Only your voice gets through to JARVIS.",
      ("Learn my voice", "Turn off voice lock")),
-    ("gesture_learn", "Teach gestures", "✋", "Personal", "Learns your hand gestures on the camera.",
+    ("gesture_learn", "Teach gestures", "icon:hand", "Personal", "Learns your hand gestures on the camera.",
      ("Learn my gestures", "Learn my pinch again")),
 
-    ("hub_control", "Hub", "◳", "JARVIS", "Open the hub on any tab.", ("Open the planner", "Show me the globe")),
-    ("orb_control", "Orb", "◉", "JARVIS", "Show, hide, expand the floating orb.", ("Hide the orb", "Expand the orb")),
-    ("system_status", "System status", "◈", "JARVIS", "CPU, memory, temperature, battery.",
+    ("hub_control", "Hub", "icon:layout-dashboard", "JARVIS", "Open the hub on any tab.", ("Open the planner", "Show me the globe")),
+    ("orb_control", "Orb", "icon:target", "JARVIS", "Show, hide, expand the floating orb.", ("Hide the orb", "Expand the orb")),
+    ("system_status", "System status", "icon:activity", "JARVIS", "CPU, memory, temperature, battery.",
      ("How's my computer doing?",)),
-    ("self_dev", "Self-improvement", "⚙", "JARVIS", "Checks its own systems; proposes fixes you confirm.",
+    ("self_dev", "Self-improvement", "icon:settings", "JARVIS", "Checks its own systems; proposes fixes you confirm.",
      ("Check your systems", "Improve how you handle timers")),
 )
 # Real tools deliberately not shown as cards (internal, or covered by another card).
@@ -155,6 +155,19 @@ class _Phrase(QLabel):
         self.run.emit(self.text_)
 
 
+def _glyph_label(glyph: str, accent) -> QLabel:
+    """A card's icon: a Lucide line icon in the category colour, or a character."""
+    from hub_icons import PREFIX, is_icon, pixmap
+    if is_icon(glyph):
+        g = QLabel()
+        g.setPixmap(pixmap(glyph[len(PREFIX):], qc(accent).lighter(135).name(), 20))
+        g.setStyleSheet("background: transparent;")
+    else:
+        g = label(glyph, 13)
+    g.setFixedWidth(22); g.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    return g
+
+
 class SkillCard(GlassCard):
     def __init__(self, entry, on_put, on_run, parent=None):
         from hub_cards import C
@@ -164,7 +177,7 @@ class SkillCard(GlassCard):
         self.entry = entry
         lay = QVBoxLayout(self); lay.setContentsMargins(16, 13, 14, 12); lay.setSpacing(5)
         head = QHBoxLayout(); head.setSpacing(9)
-        g = label(glyph, 13); g.setFixedWidth(22); g.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        g = _glyph_label(glyph, accent)
         head.addWidget(g)
         head.addWidget(label(name, 10, display=True, color=qc(accent).lighter(135).name()), 1)
         head.addWidget(label(cat.upper(), 6.5, mono=True, color=C().TEXT_DIM))

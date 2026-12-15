@@ -902,7 +902,7 @@ class HudCanvas(QWidget):
             p.setPen(qcol(C.PRI, int(230 * min(self._hand_tint, 1.0))))
             p.setFont(_F(7, QFont.Weight.Bold))
             p.drawText(QRectF(off + 4, H - off - 20, 220, 14),
-                       Qt.AlignmentFlag.AlignLeft, f"✋ {label}")
+                       Qt.AlignmentFlag.AlignLeft, f"{label}")
 
 
 class MetricBar(QWidget):
@@ -1152,13 +1152,13 @@ class LogWidget(QTextEdit):
         sb = self.verticalScrollBar()
         sb.setValue(sb.maximum())
 
-_FILE_ICONS = {
-    "image":   ("🖼", "#00d4ff"), "video":   ("🎬", "#ff6b00"),
-    "audio":   ("🎵", "#cc44ff"), "pdf":     ("📄", "#ff4444"),
-    "word":    ("📝", "#4488ff"), "excel":   ("📊", "#44bb44"),
-    "code":    ("💻", "#ffcc00"), "archive": ("📦", "#ff8844"),
-    "pptx":    ("📊", "#ff6622"), "text":    ("📃", "#aaaaaa"),
-    "data":    ("🔧", "#88ddff"), "unknown": ("📎", "#888888"),
+_FILE_ICONS = {                      # category -> (Lucide icon, colour)
+    "image":   ("file-image", "#00d4ff"), "video":   ("file-video", "#ff6b00"),
+    "audio":   ("file-audio", "#cc44ff"), "pdf":     ("file-text", "#ff4444"),
+    "word":    ("file-text", "#4488ff"), "excel":   ("file-spreadsheet", "#44bb44"),
+    "code":    ("file-code", "#ffcc00"), "archive": ("file-archive", "#ff8844"),
+    "pptx":    ("presentation", "#ff6622"), "text":    ("file-text", "#aaaaaa"),
+    "data":    ("database", "#88ddff"), "unknown": ("paperclip", "#888888"),
 }
 _EXT_TO_CAT = {
     **dict.fromkeys(["jpg","jpeg","png","gif","webp","bmp","tiff","svg","ico"], "image"),
@@ -1450,7 +1450,8 @@ class _DropCanvas(QWidget):
         cx, cy = W / 2, H / 2
         p.setFont(_F(20))
         p.setPen(QPen(qcol(C.PRI), 1))
-        p.drawText(QRectF(0, cy - 24, W, 32), Qt.AlignmentFlag.AlignCenter, "⬇")
+        import hub_icons
+        hub_icons.paint(p, "file-up", QRectF(W / 2 - 16, cy - 30, 32, 32), qcol(C.PRI))
         p.setFont(_F(8, QFont.Weight.Bold))
         p.setPen(QPen(qcol(C.PRI), 1))
         p.drawText(QRectF(0, cy + 12, W, 16), Qt.AlignmentFlag.AlignCenter, "Release to load")
@@ -1463,9 +1464,8 @@ class _DropCanvas(QWidget):
         ext_str  = path.suffix.upper().lstrip(".") or "FILE"
 
         block_x, block_w = 10, 60
-        p.setFont(QFont("Segoe UI Emoji", 22) if _OS == "Windows" else QFont("Arial", 22))
-        p.setPen(QPen(qcol(icon_col), 1))
-        p.drawText(QRectF(block_x, 0, block_w, H), Qt.AlignmentFlag.AlignCenter, icon)
+        import hub_icons
+        hub_icons.paint(p, icon, QRectF(block_x, H / 2 - 17, block_w, 34), icon_col)
 
         tx = block_x + block_w + 6
         tw = W - tx - 38
@@ -1637,7 +1637,7 @@ class SetupOverlay(QWidget):
 
         os_row = QHBoxLayout(); os_row.setSpacing(6)
         self._os_btns: dict[str, QPushButton] = {}
-        for key, label in [("windows","⊞  Windows"),("mac","  macOS"),("linux","🐧  Linux")]:
+        for key, label in [("windows","⊞  Windows"),("mac","  macOS"),("linux","Linux")]:
             btn = QPushButton(label)
             btn.setFont(_F(9, QFont.Weight.Bold))
             btn.setFixedHeight(32)
@@ -1834,7 +1834,7 @@ class CustomizeOverlay(QWidget):
                f"border: 1px solid {C.BORDER}; border-radius: 3px; padding: 4px 8px; }}"
                f"QLineEdit:focus {{ border: 1px solid {C.PRI}; }}")
 
-        outer.addWidget(_lbl("⚙  SETTINGS", 12, True))
+        outer.addWidget(_lbl("SETTINGS", 12, True))
         tabs = QHBoxLayout(); tabs.setSpacing(0)
         self._tab_btns: list[QPushButton] = []
         for _i, _name in enumerate(("GENERAL", "CONTROLS && HOTKEYS")):
@@ -2222,7 +2222,7 @@ class PluginManagerOverlay(QWidget):
         lay.setContentsMargins(20, 16, 20, 16)
         lay.setSpacing(6)
 
-        hdr = QLabel("🧩  PLUGIN MANAGER")
+        hdr = QLabel("PLUGIN MANAGER")
         hdr.setFont(_F(12, QFont.Weight.Bold))
         hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         lay.addWidget(hdr)
@@ -2258,7 +2258,7 @@ class PluginManagerOverlay(QWidget):
     def _build_row(self, p: dict) -> QHBoxLayout:
         row = QHBoxLayout(); row.setSpacing(6)
 
-        label_text = p["name"] if p["valid"] else f"{p['name']}  (⚠ {p['file']})"
+        label_text = p["name"] if p["valid"] else f"{p['name']}  ({p['file']})"
         lbl = QLabel(label_text)
         lbl.setFont(_F(8))
         lbl.setStyleSheet(f"color: {C.TEXT if p['valid'] else C.TEXT_DIM}; background: transparent;")
@@ -2366,7 +2366,7 @@ class ConfirmBanner(_HudOverlay):
         lay.setContentsMargins(20, 16, 20, 16)
         lay.setSpacing(8)
 
-        hdr = QLabel("⚠  CONFIRM")
+        hdr = QLabel("CONFIRM")
         hdr.setFont(_F(11, QFont.Weight.Bold))
         hdr.setStyleSheet(f"color: {C.ACC}; background: transparent;")
         lay.addWidget(hdr)
@@ -2447,7 +2447,7 @@ class AudioDeviceOverlay(_HudOverlay):
         lay.setContentsMargins(20, 16, 20, 16)
         lay.setSpacing(6)
 
-        hdr = QLabel("🎧  AUDIO DEVICES")
+        hdr = QLabel("AUDIO DEVICES")
         hdr.setFont(_F(12, QFont.Weight.Bold))
         hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         lay.addWidget(hdr)
@@ -2641,7 +2641,7 @@ class MemoryOverlay(_HudOverlay):
 
         from memory.memory_manager import all_entries_for_ui
 
-        hdr = QLabel("🧠  WHAT JARVIS REMEMBERS")
+        hdr = QLabel("WHAT JARVIS REMEMBERS")
         hdr.setFont(_F(12, QFont.Weight.Bold))
         hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         self._lay.addWidget(hdr)
@@ -3899,24 +3899,24 @@ class MainWindow(QMainWindow):
 
 
     _ACTIONS = (
-        ("mute",       "🎙", "Mute / unmute microphone", "F4"),
-        ("interrupt",  "✋", "Interrupt",                 "esc"),
-        ("fullscreen", "⛶", "Toggle fullscreen",         "F11"),
-        ("autostart",  "⏻", "Toggle auto-start at login", "action"),
-        ("brief",      "☀", "Toggle morning brief",      "action"),
-        ("shortcut",   "⊞", "Create desktop shortcut",   "action"),
-        ("rail",       "⇤", "Collapse / expand the rail", "⌘\\"),
-        ("hide",       "▾", "Close the hub (keep the orb)", "action"),
-        ("meeting",    "🎧", "Meeting mode on / off",     "⌘⇧M"),
-        ("pet",        "🐾", "Pet mode on / off (quiet orb, click to chat)", "⌃⌥P"),
-        ("pet_chat",   "💬", "Open the pet chat panel",    "⌃⌥space"),
-        ("graphics",   "🔋", "Graphics: auto / eco / full", "action"),
-        ("gestures",   "✋", "Pause / resume gestures",   "action"),
-        ("logs",       "🗒", "Open the log file",         "action"),
-        ("ask",        "✦", "Ask about highlighted text", "⌥space"),
-        ("focus",      "◎", "Focus session on / off",    "⌃⌥F"),
-        ("agenda",     "⏱", "Timers & alarms",           "⌃⌥T"),
-        ("stop_tasks", "■", "Stop running tasks",        "⌃⌥⌫"),
+        ("mute",       "icon:mic", "Mute / unmute microphone", "F4"),
+        ("interrupt",  "icon:hand", "Interrupt",                 "esc"),
+        ("fullscreen", "icon:maximize", "Toggle fullscreen",         "F11"),
+        ("autostart",  "icon:power", "Toggle auto-start at login", "action"),
+        ("brief",      "icon:sun", "Toggle morning brief",      "action"),
+        ("shortcut",   "icon:app-window", "Create desktop shortcut",   "action"),
+        ("rail",       "icon:panel-left-close", "Collapse / expand the rail", "⌘\\"),
+        ("hide",       "icon:chevron-down", "Close the hub (keep the orb)", "action"),
+        ("meeting",    "icon:headphones", "Meeting mode on / off",     "⌘⇧M"),
+        ("pet",        "icon:paw-print", "Pet mode on / off (quiet orb, click to chat)", "⌃⌥P"),
+        ("pet_chat",   "icon:message-circle", "Open the pet chat panel",    "⌃⌥space"),
+        ("graphics",   "icon:battery-charging", "Graphics: auto / eco / full", "action"),
+        ("gestures",   "icon:hand", "Pause / resume gestures",   "action"),
+        ("logs",       "icon:scroll-text", "Open the log file",         "action"),
+        ("ask",        "icon:sparkles", "Ask about highlighted text", "⌥space"),
+        ("focus",      "icon:target", "Focus session on / off",    "⌃⌥F"),
+        ("agenda",     "icon:timer", "Timers & alarms",           "⌃⌥T"),
+        ("stop_tasks", "icon:square", "Stop running tasks",        "⌃⌥⌫"),
     )
 
     def _palette_entries(self) -> list[tuple]:
@@ -4877,7 +4877,7 @@ class MainWindow(QMainWindow):
     VIEWS = (("reactor", "◉  REACTOR", 0), ("screen", "▣  SCREEN", 2),
              ("camera", "◎  HOLO DESK", 3), ("tasks", "≡  TASKS", 4),
              ("telemetry", "◈  SYSTEMS", 5), ("globe", "◍  GLOBE", 6),
-             ("sketch", "✎  SKETCHLAB", 7), ("planner", "⏱  PLANNER", 8),
+             ("sketch", "✎  SKETCHLAB", 7), ("planner", "PLANNER", 8),
              ("skills", "✦  SKILLS", 9), ("command", "⌘  COMMAND", 10))
     # Old or spoken names that land on a current tab.
     SECTION_ALIASES = {"holodesk": "camera", "holo": "camera", "desk": "camera", "holo desk": "camera",
@@ -5198,7 +5198,7 @@ class MainWindow(QMainWindow):
             )
             return True
         except Exception as e:
-            print(f"[Shortcut] ⚠️  Icon generation failed: {e}")
+            print(f"[Shortcut] Icon generation failed: {e}")
             return False
 
     @staticmethod
@@ -5583,7 +5583,9 @@ class MainWindow(QMainWindow):
         lay.addLayout(left_col)
         lay.addSpacing(6)
 
-        self._drawer_btn = QPushButton("⚙")
+        self._drawer_btn = QPushButton()
+        from hub_icons import icon as _icon
+        self._drawer_btn.setIcon(_icon("settings", C.PRI, 16))
         self._drawer_btn.setFixedSize(28, 28)
         self._drawer_btn.setFont(_F(12))
         self._drawer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -5871,7 +5873,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(f_cmd)
         cmd_lay = f_cmd.body
 
-        self._interrupt_btn = QPushButton("✋  INTERRUPT  [ESC]")
+        self._interrupt_btn = QPushButton("INTERRUPT  [ESC]")
         self._interrupt_btn.setFixedHeight(34)
         self._interrupt_btn.setFont(_F(8, QFont.Weight.Bold))
         self._interrupt_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -5890,7 +5892,7 @@ class MainWindow(QMainWindow):
         self._interrupt_btn.clicked.connect(self._do_interrupt)
         cmd_lay.addWidget(self._interrupt_btn)
 
-        self._mute_btn = QPushButton("🎙  MICROPHONE ACTIVE")
+        self._mute_btn = QPushButton("MICROPHONE ACTIVE")
         self._mute_btn.setFixedHeight(30)
         self._mute_btn.setFont(_F(8, QFont.Weight.Bold))
         self._mute_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -5901,7 +5903,7 @@ class MainWindow(QMainWindow):
         return w
 
     def _build_quick_drawer(self) -> QWidget:
-        """Floating overlay panel shown when the ⚙ header button is toggled."""
+        """Floating overlay panel shown when the header button is toggled."""
         _BTN_STYLE_PRI = f"""
             QPushButton {{
                 background: #00091a; color: {C.PRI};
@@ -5971,7 +5973,7 @@ class MainWindow(QMainWindow):
         self._autostart_btn.clicked.connect(self._toggle_autostart)
         lay.addWidget(self._autostart_btn)
 
-        cust_btn = QPushButton("⚙  CUSTOMISE ASSISTANT")
+        cust_btn = QPushButton("CUSTOMISE ASSISTANT")
         cust_btn.setFixedHeight(26)
         cust_btn.setFont(_F(7))
         cust_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -5986,7 +5988,7 @@ class MainWindow(QMainWindow):
         self._brief_btn.clicked.connect(self._toggle_brief)
         lay.addWidget(self._brief_btn)
 
-        audio_btn = QPushButton("🎧  AUDIO DEVICES")
+        audio_btn = QPushButton("AUDIO DEVICES")
         audio_btn.setFixedHeight(26)
         audio_btn.setFont(_F(7))
         audio_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -5994,7 +5996,7 @@ class MainWindow(QMainWindow):
         audio_btn.clicked.connect(self._open_audio_devices)
         lay.addWidget(audio_btn)
 
-        mem_btn = QPushButton("🧠  MEMORY")
+        mem_btn = QPushButton("MEMORY")
         mem_btn.setFixedHeight(26)
         mem_btn.setFont(_F(7))
         mem_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -6002,7 +6004,7 @@ class MainWindow(QMainWindow):
         mem_btn.clicked.connect(self._open_memory_panel)
         lay.addWidget(mem_btn)
 
-        plugin_btn = QPushButton("🧩  PLUGINS")
+        plugin_btn = QPushButton("PLUGINS")
         plugin_btn.setFixedHeight(26)
         plugin_btn.setFont(_F(7))
         plugin_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -6188,9 +6190,8 @@ class MainWindow(QMainWindow):
         self._current_file = path
         p    = Path(path)
         cat  = _file_category(p)
-        icon, _ = _FILE_ICONS.get(cat, _FILE_ICONS["unknown"])
         size = _fmt_size(p.stat().st_size)
-        self._file_hint.setText(f"{icon}  {p.name}  ·  {size}  ·  Tell {self._assistant_name} what to do with it")
+        self._file_hint.setText(f"{p.name}  ·  {size}  ·  Tell {self._assistant_name} what to do with it")
         self._log.append_log(f"FILE: {p.name} ({size}) loaded")
         if self.on_text_command:
             msg = (
@@ -6347,7 +6348,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, '_brief_btn'):
             return
         if enabled:
-            self._brief_btn.setText("☀  MORNING BRIEF: ON")
+            self._brief_btn.setText("MORNING BRIEF: ON")
             self._brief_btn.setStyleSheet(f"""
                 QPushButton {{
                     background: #001a08; color: {C.GREEN};
@@ -6357,7 +6358,7 @@ class MainWindow(QMainWindow):
                 QPushButton:hover {{ background: #002010; }}
             """)
         else:
-            self._brief_btn.setText("☀  MORNING BRIEF: OFF")
+            self._brief_btn.setText("MORNING BRIEF: OFF")
             self._brief_btn.setStyleSheet(f"""
                 QPushButton {{
                     background: transparent; color: {C.TEXT_DIM};
@@ -6591,7 +6592,7 @@ class MainWindow(QMainWindow):
 
     def _style_mute_btn(self):
         if self._muted:
-            self._mute_btn.setText("🔇  MICROPHONE MUTED")
+            self._mute_btn.setText("MICROPHONE MUTED")
             self._mute_btn.setStyleSheet(f"""
                 QPushButton {{
                     background: #140006; color: {C.MUTED_C};
@@ -6599,7 +6600,7 @@ class MainWindow(QMainWindow):
                 }}
             """)
         else:
-            self._mute_btn.setText("🎙  MICROPHONE ACTIVE")
+            self._mute_btn.setText("MICROPHONE ACTIVE")
             self._mute_btn.setStyleSheet(f"""
                 QPushButton {{
                     background: #00140a; color: {C.GREEN};
