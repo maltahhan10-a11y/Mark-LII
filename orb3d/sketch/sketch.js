@@ -6,11 +6,13 @@
 // images are DOM items above it (so maths can be real KaTeX). Python owns
 // storage, the clipboard and the screen (hub_sketch.Bridge over QWebChannel).
 const PW = 1600, $ = id => document.getElementById(id);
-const COLORS = ['#e8f4ff', '#00d4ff', '#ffd23f', '#ff6b6b', '#7cff6b', '#b18cff', '#ff9f1c', '#ff5ec4'];
+const COLORS = ['#e9ebee', '#6cb2eb', '#d8b25c', '#e4717a', '#58b98a', '#a78bfa', '#e89a62', '#e391b8'];
+// what JARVIS wrote before the redesign keeps its meaning and loses its neon
+const OLD_INK = {'#00d4ff': '#8cc3ee', '#ffe89a': '#e6cf8f', '#ffd23f': '#d8b25c'};
 const SIZES = [2, 4, 8, 14];
 let J = null, tree = {folders: []}, folder = 'Notes', page = null;
 let tool = 'pen', color = COLORS[0], size = 4, scale = 1, dpr = Math.min(devicePixelRatio || 1, 2);
-let undo = [], redo = [], saveT = 0, selected = null, jarvisColor = '#00d4ff';
+let undo = [], redo = [], saveT = 0, selected = null, jarvisColor = '#6cb2eb';
 const ink = $('ink'), ctx = ink.getContext('2d'), itemsEl = $('items'), pageEl = $('page'), sizer = $('sizer'), scroller = $('scroller');
 const call = (fn, ...a) => new Promise(res => J[fn](...a, r => { try { res(JSON.parse(r)); } catch (e) { res({ok: false}); } }));
 
@@ -75,8 +77,8 @@ function mountItem(it) {
   el._it = it; place(el, it);
   if (it.type === 'image') { const im = new Image(); im.src = it.src; el.appendChild(im); }
   else {
-    el.style.color = it.color || '#e8f4ff'; if (it.size) el.style.fontSize = it.size + 'px';
-    if (it.html) el.innerHTML = it.html; else { el.textContent = it.text || ''; renderMath(el); }
+    el.style.color = it.author === 'jarvis' && OLD_INK[(it.color || '').toLowerCase()] || it.color || '#e9ebee'; if (it.size) el.style.fontSize = it.size + 'px';
+    if (it.html) el.innerHTML = it.author === 'jarvis' ? it.html.replace(/\*\*/g, '') : it.html; else { el.textContent = it.text || ''; renderMath(el); }
     if (it.author !== 'jarvis') {
       el.contentEditable = 'true';
       el.addEventListener('focus', () => { el.textContent = it.text || ''; });
@@ -122,16 +124,17 @@ function mountAll() { itemsEl.innerHTML = ''; selected = null; page.items.forEac
 async function refreshTree() { const r = await call('tree'); if (r.ok) tree = r.data; drawTree(); }
 function pagesOf(f) { const x = tree.folders.find(d => d.name === f); return x ? x.pages : []; }
 function drawTree() {
-  $('tree').innerHTML = tree.folders.map(f => `<div class="fold${f.archive ? ' closed' : ''}" data-f="${esc(f.name)}"><div class="fh">${f.archive ? '🗄' : '▾'} ${esc(f.name.toUpperCase())} <span style="opacity:.5">${f.pages.length}</span></div>` +
-    f.pages.map(p => `<div class="pg${page && p.id === page.id ? ' on' : ''}" data-f="${esc(f.name)}" data-p="${p.id}"><span>${esc(p.title)}</span><i data-move="1" title="Move to folder">⇄</i>${f.archive ? '' : '<i data-arch="1" title="Archive">🗄</i>'}</div>`).join('') + '</div>').join('');
+  $('tree').innerHTML = tree.folders.map(f => `<div class="fold${f.archive ? ' closed' : ''}" data-f="${esc(f.name)}"><div class="fh"><i data-ic="chevron-right" data-s="12"></i>${esc(f.name)}<span>${f.pages.length}</span></div>` +
+    f.pages.map(p => `<div class="pg${page && p.id === page.id ? ' on' : ''}" data-f="${esc(f.name)}" data-p="${p.id}"><span>${esc(p.title)}</span><i data-move="1" data-ic="folder" data-s="13" title="Move to another folder"></i>${f.archive ? '' : '<i data-arch="1" data-ic="archive" data-s="13" title="Archive"></i>'}</div>`).join('') + '</div>').join(''); UIcons($('tree'));
   const ps = pagesOf(folder), i = page ? ps.findIndex(p => p.id === page.id) : -1;
   $('pnum').textContent = ps.length ? `${i + 1} / ${ps.length}` : '–';
 }
 $('tree').addEventListener('click', async e => {
   const fh = e.target.closest('.fh'); if (fh) { fh.parentElement.classList.toggle('closed'); return; }
   const pg = e.target.closest('.pg'); if (!pg) return;
-  if (e.target.dataset.arch) { await call('archivePage', pg.dataset.f, pg.dataset.p); if (page && page.id === pg.dataset.p) await openNeighbour(); await refreshTree(); return; }
-  if (e.target.dataset.move) { const to = prompt('Move to folder:', 'Notes'); if (to) { await call('movePage', pg.dataset.f, pg.dataset.p, to); if (page && page.id === pg.dataset.p) folder = to; await refreshTree(); } return; }
+  const on = e.target.closest('i') || e.target;
+  if (on.dataset.arch) { await call('archivePage', pg.dataset.f, pg.dataset.p); if (page && page.id === pg.dataset.p) await openNeighbour(); await refreshTree(); return; }
+  if (on.dataset.move) { const to = prompt('Move to folder:', 'Notes'); if (to) { await call('movePage', pg.dataset.f, pg.dataset.p, to); if (page && page.id === pg.dataset.p) folder = to; await refreshTree(); } return; }
   openPage(pg.dataset.f, pg.dataset.p);
 });
 async function openPage(f, id) {
@@ -228,7 +231,10 @@ async function typeInto(el, text, cps = 55) {
   }
   el.classList.remove('caret');
 }
+// The models write Markdown whatever they are told; on a hand-written page the asterisks are noise.
+const plain = t => String(t || '').replace(/\*\*|__/g, '').replace(/(^|\s)\*(?=\S)|(\S)\*(?=\s|$|[.,:;)])/g, '$1$2');
 async function jarvisBlock(y, text, math, extraClass) {
+  text = plain(text);
   const it = {type: 'text', x: 80, y, text, math: math || '', author: 'jarvis', color: jarvisColor};
   page.items.push(it); const el = mountItem(it); el.textContent = ''; if (extraClass) el.classList.add(extraClass);
   follow(y + 80);
@@ -244,7 +250,7 @@ async function jarvisBlock(y, text, math, extraClass) {
 async function drawFigure(fig, y) {
   const x0 = 80, k = Math.min(1.25, 1300 / fig.w);
   if (fig.title) y = await jarvisBlock(y, fig.title, '', null);
-  const box = {c: '#27414f', w: 1, hl: false, pts: [[x0 - 6, y - 6], [x0 + fig.w * k + 6, y - 6], [x0 + fig.w * k + 6, y + fig.h * k + 6], [x0 - 6, y + fig.h * k + 6], [x0 - 6, y - 6]]};
+  const box = {c: '#3a414a', w: 1, hl: false, pts: [[x0 - 6, y - 6], [x0 + fig.w * k + 6, y - 6], [x0 + fig.w * k + 6, y + fig.h * k + 6], [x0 - 6, y + fig.h * k + 6], [x0 - 6, y - 6]]};
   page.strokes.push(box); grow(y + fig.h * k + 60); follow(y + fig.h * k * .6);
   const total = fig.paths.reduce((n, p) => n + p.pts.length, 0), budget = Math.min(2600, 600 + total * 3);
   const t0 = performance.now();
@@ -277,7 +283,7 @@ window.snapshotPage = function () {
   const pad = 30; x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(PW, x1 + pad); y1 += pad;
   const w = x1 - x0, h = y1 - y0, k = Math.min(1, 1600 / w, 2600 / h);
   const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
-  const g = c.getContext('2d'); g.fillStyle = '#0a1219'; g.fillRect(0, 0, c.width, c.height);
+  const g = c.getContext('2d'); g.fillStyle = '#14171b'; g.fillRect(0, 0, c.width, c.height);
   g.setTransform(k, 0, 0, k, -x0 * k, -y0 * k);
   for (const st of page.strokes) { if (!st.pts.length) continue;
     g.globalAlpha = st.hl ? .35 : 1; g.strokeStyle = st.c; g.lineWidth = st.w; g.lineCap = 'round'; g.lineJoin = 'round';
@@ -289,7 +295,7 @@ window.snapshotPage = function () {
     const raw = (it.text || '') + (it.math ? `  $$${it.math}$$` : '');
     if (!raw.trim()) continue;
     texts.push((it.author === 'jarvis' ? 'JARVIS: ' : 'User: ') + raw);
-    g.fillStyle = it.color || '#e8f4ff'; g.font = `${it.size || 34}px Caveat, cursive`;
+    g.fillStyle = it.color || '#e9ebee'; g.font = `${it.size || 34}px Caveat, cursive`;
     raw.split('\n').forEach((ln, i) => g.fillText(ln, it.x + 6, it.y + (it.size || 34) * (1.05 + i * 1.2)));
   }
   return JSON.stringify({empty: false, image: c.toDataURL('image/jpeg', .85), text: texts.join('\n'), w: c.width, h: c.height});
@@ -300,7 +306,7 @@ async function explain(cmd) {
   if (!page) await newPage('Explained');
   status('Writing it out…', true); snapshot();
   let y = contentBottom() + 60;
-  const tag = {type: 'text', x: 80, y, text: '✦ JARVIS · ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}), author: 'jarvis', color: jarvisColor, size: 20};
+  const tag = {type: 'text', x: 80, y, text: 'JARVIS, ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}), author: 'jarvis', color: jarvisColor, size: 20};
   page.items.push(tag); mountItem(tag).classList.add('tag'); y += 40;
   if (cmd.image) { const im = await addImage(cmd.image, 80, y, 1000); y += im.h + 26; follow(y); }
   if (cmd.question) y = await jarvisBlock(y, cmd.question, '', null);
@@ -313,7 +319,7 @@ async function explain(cmd) {
     await sleep(140);
   }
   if (cmd.answer) {
-    const ans = {type: 'text', x: 80, y: y + 6, text: '', author: 'jarvis', color: '#ffe89a'};
+    const ans = {type: 'text', x: 80, y: y + 6, text: '', author: 'jarvis', color: '#e9ebee'};
     page.items.push(ans); const el = mountItem(ans); el.textContent = ''; el.classList.add('answer'); follow(y + 80);
     await typeInto(el, 'Answer: '); const s = document.createElement('span'); s.innerHTML = katex.renderToString(cmd.answer, {throwOnError: false}); el.appendChild(s);
     ans.html = el.innerHTML; ans.text = 'Answer: $' + cmd.answer + '$'; y += el.offsetHeight + 30;
@@ -322,7 +328,8 @@ async function explain(cmd) {
 }
 async function onCommand(raw) {
   let c; try { c = JSON.parse(raw); } catch (e) { return; }
-  if (c.op === 'accent') { jarvisColor = c.hex; document.documentElement.style.setProperty('--pri', c.hex); return; }
+  if (c.op === 'theme') { applyTheme(c.theme); jarvisColor = c.theme.light ? '#6cb2eb' : c.theme.pri; return; }      // the paper stays dark: ink is light
+  if (c.op === 'cad') { window.cad && cad.command(c); return; }
   if (c.op === 'status') { status(c.text, !!c.busy, c.busy ? 0 : 3500); return; }
   if (c.op === 'explain') { await explain(c); return; }
   if (c.op === 'write') { if (!page) await newPage(); const y = contentBottom() + 40; snapshot(); await jarvisBlock(y, c.text, c.math, null); save(); return; }

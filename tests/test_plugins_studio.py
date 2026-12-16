@@ -75,6 +75,26 @@ def test_diagrams_render_offline_and_report_syntax_errors(out):
     assert "Parse error" in dg.make("flowchart TD\n A[oops --> B", "Bad", "jarvis")["error"]
 
 
+def test_build123d_is_the_default_and_its_model_can_be_changed_resized_and_drawn(out, monkeypatch):
+    from core import cad
+    if not cad.available():
+        pytest.skip("build123d is not installed")
+    c3 = _load("cad3d")
+    code = "from build123d import *\nwidth = 80  # across\nheight = 6\npart = Box(width, 60, height, align=(Align.CENTER, Align.CENTER, Align.MIN))\n"
+    asked, sent = [], []
+    monkeypatch.setattr(c3.S, "llm_json", lambda p, *a, **k: (asked.append(p), {"title": "Stand", "code": code.replace("= 6", "= 9") if len(asked) > 1 else code})[1])
+    import hub_sketch
+    monkeypatch.setattr(hub_sketch, "request", lambda op, **kw: sent.append((op, kw)))
+    msg = c3.run({"action": "create", "what": "a phone stand"})
+    assert "80 × 60 × 6 mm" in msg and "width" in msg and (out / "Models" / "Stand.step").exists() and (out / "Models" / "Stand.stl").exists()
+    shown = [kw for op, kw in sent if op == "cad" and kw["do"] == "show"]
+    assert shown[-1]["model"]["params"][0] == {"name": "width", "value": 80, "note": "across"} and shown[-1]["model"]["mesh"]["p"]
+    assert "80 × 60 × 9 mm" in c3.run({"action": "change", "what": "make it 9 mm thick"}) and "width = 80" in asked[-1]
+    assert c3.resize({"width": 100})["size"] == [100, 60, 9] and len(asked) == 2                # new numbers, no new question to the model
+    assert "drawn" in c3.run({"action": "drawing"}) and sent[-1][0] == "explain" and sent[-1][1]["blocks"][0]["type"] == "figure"
+    cad.worker().stop()
+
+
 def test_builtin_modeller_writes_valid_meshes(out, monkeypatch):
     c3 = _load("cad3d")
     monkeypatch.setattr(c3, "open_in", lambda app, path: "")
@@ -82,7 +102,7 @@ def test_builtin_modeller_writes_valid_meshes(out, monkeypatch):
     monkeypatch.setattr(c3, "plan_builtin", lambda what, pr: {"title": "Stand", "parts": [
         {"type": "box", "size": [80, 60, 6], "position": [0, 0, 3]}, {"type": "wedge", "size": [80, 20, 50], "position": [0, 20, 30]},
         {"type": "cylinder", "radius": 5, "height": 40}, {"type": "torus", "radius": 20, "tube": 3}, {"type": "tube", "radius": 9, "inner_radius": 6}]})
-    msg = c3.run({"action": "create", "what": "a phone stand"})
+    msg = c3.run({"action": "create", "what": "a phone stand", "engine": "builtin"})
     stl = out / "Models" / "Stand.stl"
     n = int.from_bytes(stl.read_bytes()[80:84], "little")
     assert "Modelled" in msg and stl.stat().st_size == 84 + 50 * n and (out / "Models" / "Stand.obj").exists()

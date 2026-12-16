@@ -2,6 +2,9 @@
 gear with 20 teeth", "design a desk lamp in OpenSCAD", "open it in FreeCAD".
 
 Engines (auto picks the best one installed):
+  build123d precise CAD inside JARVIS (core/cad.py): real solids with parameters
+            -> .step, .stl and the script. Opens in Sketch Lab's 3D view, where
+            the sizes can be changed and a dimensioned drawing put on the page
   builtin   always works: the model lays the object out from primitives
             (box, cylinder, cone, sphere, torus, tube, wedge) and JARVIS builds
             the mesh itself -> .obj (+ colours) and .stl
@@ -23,6 +26,8 @@ from pathlib import Path
 
 import numpy as np
 
+from core import cad
+
 try:
     from plugins import _studio as S
 except ImportError:
@@ -39,19 +44,22 @@ PLUGIN = {
     "name": "model_3d",
     "description": (
         "3D MODELLING with CAD tools other than the Blender scene builder: action='create' (what, engine = auto | "
-        "builtin | openscad | freecad, printable = true for 3D printing) makes a real .stl/.obj (or .step) model; "
+        "build123d | builtin | openscad | freecad, printable = true for 3D printing) makes a real .step/.stl model and shows it "
+        "in Sketch Lab's 3D view; action='change' (what = 'make it 20 mm taller', 'add a cable slot') edits the last one; "
+        "action='drawing' puts its dimensioned front/top/side views on the Sketch Lab page; "
         "action='open' (app = blender | openscad | freecad | preview) opens the last model there; action='engines' "
         "says what's installed; action='install' (engine) installs OpenSCAD/FreeCAD after the user confirms. For "
         "animated/rendered Blender scenes use the blender tool instead."),
     "parameters": {"type": "OBJECT", "properties": {
-        "action": {"type": "STRING", "description": "create | open | engines | install"},
+        "action": {"type": "STRING", "description": "create | change | drawing | open | engines | install"},
         "what": {"type": "STRING", "description": "the object to model, with sizes if known"},
-        "engine": {"type": "STRING", "description": "auto | builtin | openscad | freecad"},
+        "engine": {"type": "STRING", "description": "auto | build123d | builtin | openscad | freecad"},
         "app": {"type": "STRING", "description": "blender | openscad | freecad | preview (for open)"},
         "printable": {"type": "BOOLEAN", "description": "make it a single solid suited to 3D printing"},
     }},
 }
 LAST: dict = {}
+CAD: dict = {}                       # the last build123d model: script, parameters, views
 
 
 def find(app: str) -> str | None:
@@ -225,6 +233,53 @@ def build_freecad(what: str, printable: bool) -> dict:
     return {"title": title, "files": [step, stl], "main": stl, "note": "built in FreeCAD (STEP + STL)"}
 
 
+# ── build123d: the default when it is installed ────────────────────────────
+def _page(op: str, **kw) -> None:
+    """Tell Sketch Lab's 3D view, if there is a hub to show it in."""
+    try:
+        from hub_sketch import request
+        request("cad", do=op, **kw)
+    except Exception:
+        pass
+
+
+def show(res: dict) -> None:
+    _page("show", model={k: res.get(k) for k in ("title", "size", "volume", "faces", "solids", "mesh", "edges", "params", "files")},
+          summary=cad.summary(res))
+
+
+def build_b123d(what: str, printable: bool, before: str = "") -> dict:
+    _page("busy", text="Working out the shape…")
+    try:
+        res = cad.make(what, S.llm_json, before=before, folder=S.OUT / "Models", printable=printable, say=lambda t: _page("busy", text=t))
+    except Exception as exc:
+        _page("failed", text=f"I couldn't build that: {str(exc)[:160]}")
+        raise
+    CAD.clear(); CAD.update(res)
+    show(res)
+    files = [Path(f) for f in res["files"]]
+    return {"title": res["title"], "files": files, "main": next(f for f in files if f.suffix == ".stl"), "note": cad.summary(res)}
+
+
+def resize(values: dict) -> dict:
+    """New numbers for the last model's parameters: built again without asking the language model."""
+    if not CAD.get("code"):
+        raise RuntimeError("make a model first")
+    res = cad.build(cad.with_params(CAD["code"], values), CAD["title"], S.OUT / "Models", views=True)
+    CAD.clear(); CAD.update(res)
+    LAST.update(title=res["title"], files=[Path(f) for f in res["files"]], main=next(Path(f) for f in res["files"] if f.endswith(".stl")))
+    show(res)
+    return res
+
+
+def drawing() -> str:
+    if not CAD.get("views"):
+        return "Make a model first."
+    from hub_sketch import request
+    request("explain", image=None, question="", steps=[], blocks=[cad.figure(CAD)], answer="")
+    return f"I've drawn {CAD['title']} on the Sketch Lab page with its sizes."
+
+
 def open_in(app: str, path: Path) -> str:
     app = (app or "preview").lower()
     if app == "blender":
@@ -249,7 +304,7 @@ def run(parameters, player=None):
     action = str(p.get("action") or "create").lower()
     if action == "engines":
         have = [n for n in ("openscad", "freecad", "blender") if find(n)]
-        return "3D engines: builtin (always)" + "".join(f", {n}" for n in have) + ". Not installed: " + (
+        return "3D engines: " + ("build123d (precise, with parameters), " if cad.available() else "") + "builtin (always)" + "".join(f", {n}" for n in have) + ". Not installed: " + (
             ", ".join(n for n in ("openscad", "freecad") if not find(n)) or "none") + "."
     if action == "install":
         eng = str(p.get("engine") or "openscad").lower()
@@ -266,21 +321,40 @@ def run(parameters, player=None):
         if not LAST.get("main"):
             return "Make a model first."
         return open_in(str(p.get("app") or "preview"), LAST["main"])
+    if action == "drawing":
+        return drawing()
     what = str(p.get("what") or "").strip()
+    if action == "change":
+        if not CAD.get("code"):
+            return "There is no model to change yet. Tell me what to make first."
+        if not what:
+            return "What should I change about it?"
+        try:
+            res = build_b123d(what, False, before=CAD["code"])
+        except Exception as exc:
+            return f"I couldn't change it: {str(exc)[:160]}. The model is as it was."
+        LAST.update(res)
+        return f"Changed “{res['title']}”. It is now {res['note']}."
     if not what:
         return "What should I model?"
     eng = str(p.get("engine") or "auto").lower()
     if eng == "auto":
-        eng = "openscad" if find("openscad") else "builtin"
+        eng = "build123d" if cad.available() else "openscad" if find("openscad") else "builtin"
     if eng in ("openscad", "freecad") and not find(eng):
         return f"{eng.title()} isn't installed. I can use my built-in modeller instead, or install it if you confirm."
     try:
-        res = {"builtin": build_builtin, "openscad": build_openscad, "freecad": build_freecad}[eng](what, bool(p.get("printable")))
+        res = {"build123d": build_b123d, "builtin": build_builtin, "openscad": build_openscad, "freecad": build_freecad}[eng](what, bool(p.get("printable")))
     except KeyError:
-        return "Engines: builtin, openscad, freecad."
+        return "Engines: build123d, builtin, openscad, freecad."
     except Exception as exc:
         return f"I couldn't model that: {str(exc)[:160]}"
     LAST.update(res)
+    if eng == "build123d" and not p.get("app"):
+        if player is not None and hasattr(player, "show_hub"):
+            player.show_hub("sketch")
+        names = ", ".join(str(q["name"]).replace("_", " ") for q in CAD.get("params", [])[:6])
+        return (f"Modelled “{res['title']}”: {res['note']}. It's in Sketch Lab's 3D view" + (f", where you can change {names}" if names else "")
+                + f". STEP and STL files are in {S.pretty(res['main'].parent)}.")
     open_in(str(p.get("app") or "preview"), res["main"])
     return (f"Modelled “{res['title']}” ({res['note']}) -- {', '.join(f.suffix.lstrip('.').upper() for f in res['files'])} in "
             f"{S.pretty(res['main'].parent)}; it's on the Holo Desk's 3D MODEL display too. Say 'open it in Blender' to edit.")
