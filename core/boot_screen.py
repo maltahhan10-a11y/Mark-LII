@@ -3,7 +3,7 @@
 Run by core/boot.py, never imported by JARVIS. Reads one JSON object per line:
 
     {"step": "plugins", "state": "ok" | "off" | "fail", "detail": "27"}
-    {"finale": "ALL SYSTEMS ONLINE"}
+    {"finale": "All systems online"}
 
 and writes "landed" when the finale lands. End of input means JARVIS is gone:
 it fades out. The rings, the fades and the shockwave are handed to the window
@@ -25,21 +25,25 @@ from pathlib import Path
 T0 = time.monotonic()
 
 import AppKit
-import objc
+import objc  # noqa: F401
 import Quartz
 from AppKit import (NSApplication, NSBackingStoreBuffered, NSColor, NSFont, NSScreen, NSSound, NSView, NSWindow,
                     NSWorkspace)
 from Foundation import NSObject, NSTimer
 
 BASE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BASE))
+from core import look as LOOK  # noqa: E402  (pure Python: where the orb is, which accent)
 FONTS = BASE / "orb3d" / "fonts"
 CACHE = BASE / "config" / "cache"
 SR = 44100
-LINES = (("interface", "INTERFACE"), ("plugins", "PLUGINS"), ("memory", "MEMORY"),
-         ("tracking", "HAND TRACKING"), ("voice", "VOICE LINK"))
-WORD = {"ok": "READY", "off": "OFF", "fail": "UNAVAILABLE"}
+LINES = (("interface", "Interface"), ("plugins", "Plugins"), ("memory", "Memory"),
+         ("tracking", "Hand tracking"), ("voice", "Voice"))
+WORD = {"ok": "Ready", "off": "Off", "fail": "Unavailable"}
 MIN_SHOW = 1.6                  # the rings finish drawing in before the finale may land
-RINGS = ((90, 2.0, 100, False), (150, 1.2, -170, True), (230, 3.0, 80, False), (330, 1.0, -55, True), (460, 1.4, 36, False))
+# Rings round the orb, as multiples of its radius: (radius, line width, degrees a second, dashed).
+RINGS = ((1.22, 1.6, 42, False), (1.5, 1.0, -60, True), (1.9, 2.2, 26, False), (2.5, 1.0, -18, True), (3.3, 1.2, 10, False))
+CARD_W, ROW_H = 300, 30
 
 
 # ── the score, synthesised once and kept ──────────────────────────────────
@@ -115,46 +119,46 @@ def text(string, font, size, colour, x, y, w, h, align="left", scale=2.0, spacin
     return t
 
 
+def _font(name, size):
+    """"system" and "system-bold" are the Mac's own typeface, as the hub uses."""
+    if name.startswith("system"):
+        return NSFont.systemFontOfSize_weight_(size, .4 if name.endswith("bold") else 0)
+    return NSFont.fontWithName_size_(name, size) or NSFont.systemFontOfSize_(size)
+
+
 def set_text(layer, string, font, size, colour, spacing=0.0):
-    f = NSFont.fontWithName_size_(font, size) or NSFont.monospacedSystemFontOfSize_weight_(size, 0)
+    f = _font(font, size)
     layer.setString_(AppKit.NSAttributedString.alloc().initWithString_attributes_(string, {
         AppKit.NSFontAttributeName: f, AppKit.NSKernAttributeName: spacing,
         AppKit.NSForegroundColorAttributeName: NSColor.colorWithCGColor_(colour)}))
 
 
 def text_width(string, font, size, spacing=0.0) -> float:
-    f = NSFont.fontWithName_size_(font, size) or NSFont.systemFontOfSize_(size)
+    f = _font(font, size)
     return AppKit.NSAttributedString.alloc().initWithString_attributes_(string, {
         AppKit.NSFontAttributeName: f, AppKit.NSKernAttributeName: spacing}).size().width
 
 
-def layout(w: float, h: float, pos, scale) -> dict:
-    """Where everything goes. The rings sit on the orb wherever it was left;
-    the words stay whole and on screen even when the orb is in a corner."""
-    try:
-        s = min(2.6, max(0.55, float(scale or 1)))
-    except (TypeError, ValueError):
-        s = 1.0
-    box, foot = 168 * s, 46 * s
-    if isinstance(pos, (list, tuple)) and len(pos) == 2 and all(isinstance(v, (int, float)) for v in pos):
-        x, y = float(pos[0]), float(pos[1])
-    else:
-        x, y = w - box - 28, h - box - foot - 40
-    cx = min(max(x, 0), w - box) + box / 2
-    cy = min(max(y, 0), h - box) + box / 2
-    list_w, list_h = 330, 190
-    spots = [x for gap in (510, 250) for x in (cx - gap - list_w, cx + gap) if 40 <= x <= w - list_w - 40]
-    left = spots[0] if spots else 40.0                         # clear of the outer ring if it can be
-    top = min(max(cy - list_h / 2, 60), h - list_h - 140)
-    return {"c": (cx, cy), "list": (left, top), "title_y": min(max(cy + 200, 80), h - 90)}
+def layout(w: float, h: float, pos, scale, area=None, at=None) -> dict:
+    """Where everything goes: the rings on the orb wherever it was left, and the list beside it,
+    whole and on screen even when the orb is in a corner. `area` is the screen without the menu
+    bar and Dock (where the hub puts the orb); `at` is (x, y, r) when JARVIS has said exactly."""
+    cx, cy, r = at or LOOK.orb_centre(pos, scale, area or (0, 0, w, h))
+    cx, cy = min(max(cx, 0), w), min(max(cy, 0), h)
+    list_h = 54 + len(LINES) * ROW_H + 44
+    gap = r * 2.1 + 20
+    spots = [x for x in (cx - gap - CARD_W, cx + gap) if 24 <= x <= w - CARD_W - 24]
+    left = spots[0] if spots else (24.0 if cx > w / 2 else w - CARD_W - 24)
+    top = min(max(cy - list_h / 2, 40), h - list_h - 40)
+    return {"c": (cx, cy), "r": r, "list": (left, top), "card_h": list_h, "title_y": top + list_h - 40}
 
 
 class Screen:
-    def __init__(self, look: dict, size, scale: float, calm: bool):
+    def __init__(self, look: dict, size, scale: float, calm: bool, area=None):
         self.w, self.h = size
         self.scale, self.calm, self.look = scale, calm, look
-        self.accent = look.get("accent") or "#00d4ff"
-        self.at = layout(self.w, self.h, look.get("orb_pos"), look.get("orb_scale"))
+        self.accent = look.get("accent") or LOOK.THEME_ACCENT["graphite"]
+        self.at = layout(self.w, self.h, look.get("orb_pos"), look.get("orb_scale"), area)
         self.state: dict[str, str] = {}
         self.sounds: dict[str, object] = {}
         self.root = Quartz.CALayer.layer()
@@ -162,80 +166,105 @@ class Screen:
         self.root.setGeometryFlipped_(True)                   # top-left origin, like the rest of JARVIS
         self._build()
 
+    # The text in the card, in the colours of the dark themes (it sits on its own dark glass).
+    INK, INK2, INK3 = "#e9ebee", "#a8afb9", "#7b8490"
+
     def _build(self):
         w, h = self.w, self.h
         dim = Quartz.CALayer.layer()
-        dim.setFrame_(((0, 0), (w, h))); dim.setBackgroundColor_(rgb("#000408", 0.62))
+        dim.setFrame_(((0, 0), (w, h))); dim.setBackgroundColor_(rgb("#05070a", 0.42))
         self.root.addSublayer_(dim)
         cx, cy = self.at["c"]
-        glow = Quartz.CAGradientLayer.layer()                 # light pooling round the orb
-        glow.setType_(Quartz.kCAGradientLayerRadial)
-        r = 620
-        glow.setFrame_(((cx - r, cy - r), (2 * r, 2 * r)))
-        glow.setStartPoint_((0.5, 0.5)); glow.setEndPoint_((1, 1))
-        glow.setColors_([rgb(self.accent, .20), rgb(self.accent, .05), rgb(self.accent, 0)])
-        self.root.addSublayer_(glow)
-        self.hub = Quartz.CALayer.layer()
-        self.hub.setFrame_(((cx - 500, cy - 500), (1000, 1000)))
+        R = self.at["r"]
+        self.glow = Quartz.CAGradientLayer.layer()            # light pooling round the orb
+        self.glow.setType_(Quartz.kCAGradientLayerRadial)
+        g = R * 5
+        self.glow.setFrame_(((cx - g, cy - g), (2 * g, 2 * g)))
+        self.glow.setStartPoint_((0.5, 0.5)); self.glow.setEndPoint_((1, 1))
+        self.glow.setColors_([rgb(self.accent, .16), rgb(self.accent, .04), rgb(self.accent, 0)])
+        self.root.addSublayer_(self.glow)
+        self.hub = Quartz.CALayer.layer()                     # the rings: centred on the orb, and moved with it
+        self.hub.setBounds_(((0, 0), (1000, 1000))); self.hub.setPosition_((cx, cy))
         self.root.addSublayer_(self.hub)
-        for i, (rad, lw, deg_s, dashed) in enumerate(RINGS):
-            self._ring(i, rad, lw, deg_s, dashed)
-        if not self.calm:
-            scan = Quartz.CAGradientLayer.layer()             # one pass down the screen
-            scan.setFrame_(((0, -60), (w, 60)))
-            scan.setColors_([rgb(self.accent, 0), rgb(self.accent, .10), rgb(self.accent, .45)])
-            scan.setLocations_([0, .96, 1])
-            scan.addAnimation_forKey_(anim("position.y", -60, h + 60, 2.2, ease="linear"), "scan")
-            self.root.addSublayer_(scan)
+        for i, (k, lw, deg_s, dashed) in enumerate(RINGS):
+            self._ring(i, R * k, lw, deg_s, dashed)
+        self.card = Quartz.CALayer.layer()
+        self._build_card()
+        self.root.addSublayer_(self.card)
+
+    def _build_card(self):
         lx, ly = self.at["list"]
-        self.root.addSublayer_(text("J.A.R.V.I.S  ·  MARK LII", "Orbitron", 12, rgb(self.accent, .8),
-                                    lx, ly, 330, 20, scale=self.scale, spacing=2))
+        ch = self.at["card_h"]
+        c = self.card
+        c.setFrame_(((lx, ly), (CARD_W, ch))); c.setCornerRadius_(12)
+        c.setBackgroundColor_(rgb("#14171b", .92)); c.setBorderColor_(rgb("#ffffff", .09)); c.setBorderWidth_(1)
+        c.setShadowColor_(rgb("#000000")); c.setShadowOpacity_(.35); c.setShadowRadius_(18); c.setShadowOffset_((0, 8))
+        c.addAnimation_forKey_(anim("opacity", 0, 1, .35, .1), "in")
+        c.addSublayer_(text("Starting JARVIS", "system-bold", 14, rgb(self.INK), 20, 16, CARD_W - 40, 22, scale=self.scale))
         self.rows = {}
         for i, (key, label) in enumerate(LINES):
-            y = ly + 36 + i * 28
-            name = text(label, "JetBrainsMono-Regular", 13, rgb("#9fc4d4", .85), lx + 20, y, 190, 20, scale=self.scale)
-            word = text("STARTING", "JetBrainsMono-Regular", 13, rgb("#9fc4d4", .45), lx + 200, y, 130, 20, scale=self.scale)
+            y = 54 + i * ROW_H
+            name = text(label, "system", 13, rgb(self.INK2), 40, y, 170, 20, scale=self.scale)
+            word = text("Starting", "system", 13, rgb(self.INK3), CARD_W - 150, y, 130, 20, align="right", scale=self.scale)
             dot = Quartz.CALayer.layer()
-            dot.setFrame_(((lx, y + 6), (7, 7))); dot.setCornerRadius_(3.5)
-            dot.setBackgroundColor_(rgb(self.accent, .9))
+            dot.setFrame_(((20, y + 6), (7, 7))); dot.setCornerRadius_(3.5)
+            dot.setBackgroundColor_(rgb(self.INK3, .9))
             if not self.calm:
-                pulse = anim("opacity", 1.0, .2, .7, ease="easeInEaseOut", repeat=True)
+                pulse = anim("opacity", 1.0, .3, .8, ease="easeInEaseOut", repeat=True)
                 pulse.setAutoreverses_(True)
                 dot.addAnimation_forKey_(pulse, "pulse")
             for k, layer in enumerate((dot, name, word)):
-                layer.addAnimation_forKey_(anim("opacity", 0, 1, .3, .15 + i * .07), "in") if k else None
-                self.root.addSublayer_(layer)
+                if k:
+                    layer.addAnimation_forKey_(anim("opacity", 0, 1, .3, .2 + i * .06), "in")
+                c.addSublayer_(layer)
             self.rows[key] = (dot, word)
 
     def _ring(self, i, rad, lw, deg_s, dashed):
-        turn = Quartz.CALayer.layer()                         # spins; the strokes inside draw themselves in
+        turn = Quartz.CALayer.layer()                         # spins round the orb; its strokes draw themselves in
         turn.setFrame_(((0, 0), (1000, 1000)))
-        sweep = math.radians(310 if i % 2 else 252)
+        sweep = math.radians(300 if i % 2 else 240)
         path = Quartz.CGPathCreateMutable()
         a0 = math.radians(i * 70)
         Quartz.CGPathAddArc(path, None, 500, 500, rad, a0, a0 + sweep, False)
-        strokes = [(path, lw * 6, .08, None), (path, lw, .9, [2 * lw, 6 * lw] if dashed else None)]
-        if i in (0, 2, 4):
+        fade = .75 - i * .1
+        strokes = [(path, lw, fade, [2 * lw, 5 * lw] if dashed else None)]
+        if i == 2:
             ticks = Quartz.CGPathCreateMutable()
-            n = 36 if i < 4 else 72
-            for j in range(n):
-                a = math.radians(j * 360 / n)
-                r1 = rad + (14 if j % 6 == 0 else 9)
-                Quartz.CGPathMoveToPoint(ticks, None, 500 + math.cos(a) * (rad + 6), 500 + math.sin(a) * (rad + 6))
+            for j in range(60):
+                a = math.radians(j * 6)
+                r1 = rad + (9 if j % 5 == 0 else 5)
+                Quartz.CGPathMoveToPoint(ticks, None, 500 + math.cos(a) * (rad + 3), 500 + math.sin(a) * (rad + 3))
                 Quartz.CGPathAddLineToPoint(ticks, None, 500 + math.cos(a) * r1, 500 + math.sin(a) * r1)
-            strokes.append((ticks, 1.0, .5, None))
+            strokes.append((ticks, 1.0, .4, None))
         for p, width, alpha, dash in strokes:
             s = Quartz.CAShapeLayer.layer()
             s.setFrame_(((0, 0), (1000, 1000))); s.setContentsScale_(self.scale)
             s.setPath_(p); s.setFillColor_(None); s.setLineWidth_(width); s.setStrokeColor_(rgb(self.accent, alpha))
+            s.setLineCap_(Quartz.kCALineCapRound)
             if dash:
                 s.setLineDashPattern_(dash)
-            s.addAnimation_forKey_(anim("opacity" if self.calm else "strokeEnd", 0, 1, .6, .05 + i * .10), "in")
+            s.addAnimation_forKey_(anim("opacity" if self.calm else "strokeEnd", 0, 1, .7, .05 + i * .09), "in")
             turn.addSublayer_(s)
         if not self.calm:
             turn.addAnimation_forKey_(anim("transform.rotation.z", 0, math.copysign(2 * math.pi, deg_s),
                                            360 / abs(deg_s), ease="linear", repeat=True), "spin")
         self.hub.addSublayer_(turn)
+
+    def orb_at(self, x: float, y: float, r: float) -> None:
+        """JARVIS placed the orb: put the rings on it (a quick glide if they were elsewhere)."""
+        old = self.at
+        self.at = layout(self.w, self.h, None, None, at=(x, y, r))
+        dx, dy = x - old["c"][0], y - old["c"][1]
+        if abs(dx) + abs(dy) < .5 and abs(r - old["r"]) < .5:
+            return
+        Quartz.CATransaction.begin(); Quartz.CATransaction.setAnimationDuration_(0 if self.calm else .3)
+        self.hub.setPosition_((x, y))
+        self.hub.setValue_forKeyPath_(r / old["r"], "transform.scale")
+        g = r * 5
+        self.glow.setFrame_(((x - g, y - g), (2 * g, 2 * g)))
+        lx, ly = self.at["list"]
+        self.card.setPosition_((lx + CARD_W / 2, ly + self.at["card_h"] / 2))
+        Quartz.CATransaction.commit()
 
     # ── what JARVIS reports ───────────────────────────────────────────────
     def step(self, name, state, detail=""):
@@ -244,40 +273,40 @@ class Screen:
             return
         first = name not in self.state
         self.state[name] = state
-        colour = {"ok": "#78ffbe", "fail": "#ffb454"}.get(state, "#9fc4d4")
+        colour = {"ok": "#58b98a", "fail": "#d8b25c"}.get(state, self.INK3)
         dot, word = row
         dot.removeAnimationForKey_("pulse")
-        dot.setBackgroundColor_(rgb(colour, .4 if state == "off" else 1))
-        set_text(word, detail.upper() or WORD.get(state, "READY"), "JetBrainsMono-Regular", 13,
-                 rgb(colour, .6 if state == "off" else 1))
+        dot.setBackgroundColor_(rgb(colour))
+        set_text(word, (detail[:1].upper() + detail[1:]) if detail else WORD.get(state, "Ready"), "system", 13,
+                 rgb(self.INK if state == "ok" else colour))
         if first and state == "ok" and not self.calm:
-            dot.addAnimation_forKey_(anim("transform.scale", 2.4, 1.0, .35), "pop")
+            dot.addAnimation_forKey_(anim("transform.scale", 2.0, 1.0, .3), "pop")
         if first and state == "ok":
             self.play("tick")
 
     def finale(self, title):
-        good = title.endswith("ONLINE")
-        size, gap = 26, 12
-        tw = text_width(title, "Orbitron-Bold", size, gap)
-        while tw > self.w - 80 and size > 14:                 # a small screen: shrink, never clip
-            size, gap = size - 2, max(2, gap - 2)
-            tw = text_width(title, "Orbitron-Bold", size, gap)
-        x = min(max(self.at["c"][0] - tw / 2, 40), self.w - tw - 40)
-        t = text(title, "Orbitron-Bold", size, rgb("#ebfcff" if good else "#ffd9a0"), x, self.at["title_y"],
-                 tw + gap, size * 1.6, scale=self.scale, spacing=gap)
-        t.setShadowColor_(rgb(self.accent if good else "#ffb454")); t.setShadowOpacity_(.9)
-        t.setShadowRadius_(12); t.setShadowOffset_((0, 0))
+        good = title.upper().endswith("ONLINE")
+        words = title.capitalize() if title.isupper() else title
+        t = text(words, "system-bold", 14, rgb(self.INK if good else "#d8b25c"), 20, self.at["card_h"] - 36, CARD_W - 40, 22,
+                 scale=self.scale)
         t.addAnimation_forKey_(anim("opacity", 0, 1, .3), "in")
-        if not self.calm:
-            t.addAnimation_forKey_(anim("transform.scale", 1.12, 1.0, .5), "settle")
+        line = Quartz.CALayer.layer()
+        line.setFrame_(((20, self.at["card_h"] - 46), (CARD_W - 40, 1))); line.setBackgroundColor_(rgb("#ffffff", .08))
+        self.card.addSublayer_(line); self.card.addSublayer_(t)
+        if not self.calm:                                    # one wave out from the orb, then the rings come home to it
+            R = self.at["r"]
             wave_ = Quartz.CAShapeLayer.layer()
             wave_.setFrame_(((0, 0), (1000, 1000))); wave_.setFillColor_(None)
-            wave_.setStrokeColor_(rgb(self.accent)); wave_.setLineWidth_(3)
-            wave_.setPath_(Quartz.CGPathCreateWithEllipseInRect(((420, 420), (160, 160)), None))
-            wave_.addAnimation_forKey_(anim("transform.scale", .8, 9, .9), "grow")
-            wave_.addAnimation_forKey_(anim("opacity", .9, 0, .9), "fade")
+            wave_.setStrokeColor_(rgb(self.accent)); wave_.setLineWidth_(2)
+            wave_.setPath_(Quartz.CGPathCreateWithEllipseInRect(((500 - R, 500 - R), (2 * R, 2 * R)), None))
+            wave_.addAnimation_forKey_(anim("transform.scale", 1, 4.5, 1.0), "grow")
+            wave_.addAnimation_forKey_(anim("opacity", .8, 0, 1.0), "fade")
             self.hub.addSublayer_(wave_)
-        self.root.addSublayer_(t)
+
+    def gather(self):
+        """Leaving: the rings close in on the orb as everything fades, so the eye ends on it."""
+        if not self.calm:
+            self.hub.addAnimation_forKey_(anim("transform.scale", 1, .55, .45, ease="easeIn"), "home")
 
     # ── sound ─────────────────────────────────────────────────────────────
     def load_sounds(self):
@@ -308,7 +337,12 @@ class Show(NSObject):
             msg = json.loads(raw)
         except ValueError:
             return
-        if "step" in msg:
+        if "orb" in msg:
+            try:
+                self.screen.orb_at(*(float(v) for v in msg["orb"][:3]))
+            except (TypeError, ValueError):
+                pass
+        elif "step" in msg:
             self.screen.step(str(msg["step"]), str(msg.get("state") or "ok"), str(msg.get("detail") or ""))
         elif msg.get("finale"):
             wait = max(0.0, MIN_SHOW - (time.monotonic() - T0))
@@ -325,7 +359,7 @@ class Show(NSObject):
         charge = self.screen.sounds.get("charge")
         if charge is not None:
             charge.stop()
-        if self.title.endswith("ONLINE"):
+        if self.title.upper().endswith("ONLINE"):
             self.screen.play("land")
         self.screen.finale(self.title)
         say("landed")
@@ -337,6 +371,7 @@ class Show(NSObject):
             self.leave_(None)
 
     def leave_(self, _):
+        self.screen.gather()
         self.screen.root.addAnimation_forKey_(anim("opacity", 1, 0, .45, ease="easeIn"), "out")
         self.after_call_(.5, "end:")
 
@@ -370,11 +405,11 @@ def stats(show) -> None:
 
 def still(look: dict, path: str, size=(1470, 956), scale=2.0) -> None:
     """One frame of the finished state, rendered without a window."""
-    s = Screen(look, size, scale, calm=True)
+    s = Screen(look, size, scale, calm=True, area=(0, 24, size[0], size[1] - 24 - 70))
     for k, st, d in (("interface", "ok", ""), ("plugins", "ok", "27 loaded"), ("memory", "ok", "41 facts"),
                      ("tracking", "off", ""), ("voice", "ok", "connected")):
         s.step(k, st, d)
-    s.finale("ALL SYSTEMS ONLINE")
+    s.finale("All systems online")
     stack = [s.root]
     while stack:                                              # final values, not the first instant of each fade
         layer = stack.pop()
@@ -416,7 +451,10 @@ def main() -> None:
     if look.get("ghost"):                                     # the benchmark: real, but not seen or heard
         win.setAlphaValue_(0.01)
     calm = bool(NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion())
-    screen = Screen(look, (frame.size.width, frame.size.height), scr.backingScaleFactor(), calm)
+    vis = scr.visibleFrame()                                  # the hub keeps the orb inside this; flipped to top-left
+    area = (vis.origin.x - frame.origin.x, frame.size.height - (vis.origin.y - frame.origin.y) - vis.size.height,
+            vis.size.width, vis.size.height)
+    screen = Screen(look, (frame.size.width, frame.size.height), scr.backingScaleFactor(), calm, area)
     view = NSView.alloc().initWithFrame_(((0, 0), (frame.size.width, frame.size.height)))
     view.setLayer_(screen.root); view.setWantsLayer_(True)
     win.setContentView_(view)
@@ -449,7 +487,7 @@ def main() -> None:
     def demo():
         for wait, msg in ((.5, {"step": "interface"}), (.2, {"step": "plugins", "detail": "27 loaded"}),
                           (.3, {"step": "memory", "detail": "41 facts"}), (.6, {"step": "tracking"}),
-                          (.7, {"step": "voice", "detail": "connected"}), (0, {"finale": "ALL SYSTEMS ONLINE"})):
+                          (.7, {"step": "voice", "detail": "connected"}), (0, {"finale": "All systems online"})):
             time.sleep(wait)
             show.performSelectorOnMainThread_withObject_waitUntilDone_("message:", json.dumps(msg), False)
     threading.Thread(target=demo if "--demo" in sys.argv else listen, daemon=True).start()

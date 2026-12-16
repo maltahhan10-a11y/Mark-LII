@@ -63,7 +63,8 @@ def launch(argv: list[str] | None = None) -> bool:
     settings = _read(BASE / "config" / "plugins" / "boot_cinematic" / "settings.json")
     if not wanted(cfg, settings):
         return False
-    look = {"accent": cfg.get("ui_color") or "#00d4ff", "orb_pos": cfg.get("orb_pos"),
+    from core import look as _look
+    look = {"accent": _look.accent(cfg), "orb_pos": cfg.get("orb_pos"), "light": cfg.get("ui_theme") == "paper",
             "orb_scale": cfg.get("orb_scale", 1.0), "sound": bool(settings.get("sound", True))}
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
     try:
@@ -114,6 +115,11 @@ def step(name: str, state: str = "ok", detail: str = "") -> None:
         _finish()
 
 
+def orb_at(x: float, y: float, r: float) -> None:
+    """Where the orb really is (top-left screen points): the rings move to it if they were drawn elsewhere."""
+    _send({"orb": [round(x, 1), round(y, 1), round(r, 1)]})
+
+
 def on_landed(fn) -> None:
     """Call fn() when the finale lands -- or now, if there is no show."""
     if running():
@@ -140,13 +146,13 @@ def _finish() -> None:
 def headline(state: dict[str, str]) -> str:
     """What the finale may claim, given what actually happened."""
     if state.get("voice") == "fail":
-        return "VOICE LINK OFFLINE"
+        return "Voice offline"
     late = [s for s in STEPS if s not in state]
     if state.get("voice") is None:
-        return "VOICE STILL CONNECTING"
+        return "Voice still connecting"
     if late or "fail" in state.values():
-        return "JARVIS ONLINE"
-    return "ALL SYSTEMS ONLINE"
+        return "JARVIS online"
+    return "All systems online"
 
 
 def _deadline() -> None:

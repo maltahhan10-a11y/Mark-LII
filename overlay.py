@@ -36,8 +36,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
-ORB_SIZE = 168          # the orb box; the orb itself is inset for glow room
-ORB_FOOT = 46           # status line / action strip below the orb
+from core.look import ORB_FOOT, ORB_SIZE   # noqa: E402  (the start-up screen draws round the same box)
 PANEL_W = 246           # the expanded side panel
 AGENTS_W = 300          # the agent launcher
 AGENT_ROW = 58          # one agent sub-panel

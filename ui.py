@@ -1279,15 +1279,8 @@ class MainWindow(QMainWindow):
         self._log_sig.connect(self.orb.push_log)
         self._restore_orb_position()
         self.orb.show()
-        cfg0 = _read_full_config()
-        if cfg0.get("orb_expanded"):
+        if _read_full_config().get("orb_expanded"):
             self.orb.set_expanded(True)
-        try:
-            saved_scale = float(cfg0.get("orb_scale", 1.0))
-        except (TypeError, ValueError):
-            saved_scale = 1.0
-        if saved_scale != 1.0:
-            self.orb.set_scale(saved_scale)
         # Written on a timer rather than per frame: a resize gesture emits a
         # ratio every frame it moves, and that must not become a file write
         # every frame it moves.
@@ -1378,17 +1371,21 @@ class MainWindow(QMainWindow):
     # Floating layer: hub visibility, gestures, wake
     # ------------------------------------------------------------------
     def _restore_orb_position(self) -> None:
-        pos = _read_full_config().get("orb_pos")
-        scr = QApplication.primaryScreen().availableGeometry()
-        if isinstance(pos, list) and len(pos) == 2:
-            x, y = int(pos[0]), int(pos[1])
-        else:
-            x = scr.right() - self.orb.width() - 28
-            y = scr.bottom() - self.orb.height() - 40
-        self.orb.move(
-            max(scr.left(), min(x, scr.right() - self.orb.width())),
-            max(scr.top(), min(y, scr.bottom() - self.orb.height())),
-        )
+        """Size first, then place, so the orb lands where it was left; the start-up screen worked out the same spot.
+
+        It used to be placed at its small size and grown about its centre afterwards, which moved
+        it up and left by the growth, saved that, and so drifted a little further every launch."""
+        from core import boot, look
+        cfg = _read_full_config()
+        self.orb.blockSignals(True)                           # none of this is the user moving it
+        try:
+            self.orb.set_scale(look.scale(cfg.get("orb_scale", 1.0)))
+            g = QApplication.primaryScreen().availableGeometry()
+            self.orb.move(*look.orb_origin(cfg.get("orb_pos"), self.orb.scale(), (g.x(), g.y(), g.width(), g.height())))
+        finally:
+            self.orb.blockSignals(False)
+        r = (look.ORB_SIZE / 2) * self.orb.scale()
+        boot.orb_at(self.orb.x() + r, self.orb.y() + r, r - look.ORB_INSET * self.orb.scale())
 
     AWAKE_TIMEOUT = 14.0    # seconds of quiet before the aurora fades out
 
