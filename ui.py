@@ -843,30 +843,21 @@ class _CameraPreview(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
             _CameraPreview {{
-                background: rgba(0, 6, 10, 242);
-                border: 1px solid {C.PRI};
-                border-radius: 6px;
+                background: {C.PANEL2};
+                border: 1px solid {C.BORDER_B};
+                border-radius: {T.radius("m")}px;
             }}
         """)
         self.setFixedWidth(self._W)
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 5, 6, 6)
-        lay.setSpacing(4)
+        lay.setContentsMargins(10, 8, 6, 10)
+        lay.setSpacing(6)
 
         hdr = QHBoxLayout()
-        title = QLabel("◈  VISUAL INPUT")
-        title.setFont(_F(7, QFont.Weight.Bold))
-        title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        hdr.addWidget(title)
+        hdr.addWidget(_label("What the camera saw", 8.5, weight=500))
         hdr.addStretch()
-        close_btn = QPushButton("✕")
-        close_btn.setFixedSize(16, 16)
-        close_btn.setFont(_F(8))
-        close_btn.setStyleSheet(
-            f"color: {C.TEXT_DIM}; background: transparent; border: none;"
-        )
-        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn = _icon_button("x", "Close", 24)
         close_btn.clicked.connect(self.hide)
         hdr.addWidget(close_btn)
         lay.addLayout(hdr)

@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import (QFileDialog, QGridLayout, QHBoxLayout, QLabel, QPla
                              QTextBrowser, QVBoxLayout, QWidget)
 
 from hub_ask import TETHER, _C, paint_tethered_card
+import hub_theme as T
 from hub_fonts import F
 from hub_pet_render import SCROLL as _SCROLL, transcript_html
 
@@ -92,12 +93,12 @@ class PetPanel(QWidget):
         lay.setSpacing(9)
 
         head = QHBoxLayout(); head.setSpacing(4)
-        self._title = QLabel("◈ JARVIS")
-        self._title.setFont(F(8, mono=True))
+        self._title = QLabel("JARVIS")
+        self._title.setFont(F(9, 600))
         head.addWidget(self._title); head.addStretch()
         self._modes = {}
         for m in ("auto", "ask", "do"):
-            b = QPushButton(m.upper()); b.setFont(F(7, mono=True)); b.setFixedHeight(20)
+            b = QPushButton(m.capitalize()); b.setFont(F(8)); b.setFixedHeight(24)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setToolTip({"auto": "Pick from what you type", "ask": "Just answer", "do": "Use tools on this Mac"}[m])
             b.clicked.connect(lambda _=False, m=m: self._set_mode(m))
@@ -116,7 +117,7 @@ class PetPanel(QWidget):
         for i, (label, att, mode, prompt) in enumerate(SUGGESTIONS):
             b = QPushButton(label); b.setFont(F(8)); b.setFixedHeight(28)
             from hub_icons import icon as _icon
-            b.setIcon(_icon({"screen": "monitor", "file": "file-text", "folder": "folder"}.get(att, "sparkles"), "#9fc4d4", 15))
+            b.setIcon(_icon({"screen": "monitor", "file": "file-text", "folder": "folder"}.get(att, "sparkles"), T.C.TEXT_MED, 15))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, a=att, m=mode, p=prompt: self._suggest(a, m, p))
             sl.addWidget(b, i // 2, i % 2); self._sugg_btns.append(b)
@@ -156,7 +157,7 @@ class PetPanel(QWidget):
         self._b_file = QPushButton(" File"); self._b_dir = QPushButton(" Folder"); self._b_scr = QPushButton(" Screen")
         from hub_icons import icon as _icon
         for b, ic in ((self._b_file, "paperclip"), (self._b_dir, "folder"), (self._b_scr, "monitor")):
-            b.setIcon(_icon(ic, "#9fc4d4", 14))
+            b.setIcon(_icon(ic, T.C.TEXT_MED, 14))
         for b in (self._b_file, self._b_dir, self._b_scr):
             b.setFont(F(7.5)); b.setFixedHeight(24); b.setCursor(Qt.CursorShape.PointingHandCursor); bar.addWidget(b)
         self._b_file.clicked.connect(self._pick_file)
@@ -173,33 +174,33 @@ class PetPanel(QWidget):
 
     def _restyle(self) -> None:
         C = _C()
-        chip = (f"QPushButton {{ color: {C.TEXT_MED}; background: rgba(255,255,255,0.04); border: 1px solid {C.BORDER};"
-                f" border-radius: 11px; padding: 0 9px; }} QPushButton:hover {{ color: #ffffff; border-color: {C.PRI}; }}")
+        rad = T.radius("s")
+        chip = (f"QPushButton {{ color: {C.TEXT_MED}; background: transparent; border: 1px solid {C.BORDER_B};"
+                f" border-radius: {rad}px; padding: 0 9px; }} QPushButton:hover {{ color: {C.TEXT}; background: {C.PANEL2}; }}")
         for b in self._sugg_btns + [self._b_file, self._b_dir, self._b_scr, self._allow, self._deny]:
             b.setStyleSheet(chip)
         self._allow.setStyleSheet(chip.replace(C.TEXT_MED, C.GREEN, 1))
         for m, b in self._modes.items():
             on = m == self.mode
-            b.setStyleSheet(f"QPushButton {{ color: {C.WHITE if on else C.TEXT_DIM}; background: "
-                            f"{'rgba(0,212,255,0.16)' if on else 'transparent'}; border: 1px solid "
-                            f"{C.PRI if on else 'transparent'}; border-radius: 9px; padding: 0 8px; }}"
-                            f"QPushButton:hover {{ color: #ffffff; }}")
+            b.setStyleSheet(f"QPushButton {{ color: {C.TEXT if on else C.TEXT_DIM}; background: "
+                            f"{C.BORDER_B if on else 'transparent'}; border: none; border-radius: {rad}px; padding: 0 8px; }}"
+                            f"QPushButton:hover {{ color: {C.TEXT}; }}")
         plain = (f"QPushButton {{ color: {C.TEXT_DIM}; background: transparent; border: none; }}"
-                 f"QPushButton:hover {{ color: {C.PRI}; }}")
+                 f"QPushButton:hover {{ color: {C.TEXT}; }}")
         self._new.setStyleSheet(plain); self._close.setStyleSheet(plain)
-        self._title.setStyleSheet(f"color: {C.PRI}; background: transparent; letter-spacing: 2px;")
-        self._log.setStyleSheet(f"QTextBrowser {{ background: transparent; color: {C.WHITE}; border: none; }}" + _SCROLL)
-        self._appr.setStyleSheet(f"background: rgba(255,179,71,0.08); border: 1px solid #ffb347; border-radius: 8px;")
-        self._appr_l.setStyleSheet(f"color: {C.WHITE}; background: transparent; border: none;")
-        self._input.setStyleSheet(f"QPlainTextEdit {{ background: rgba(0,0,0,0.38); color: {C.WHITE}; border: 1px solid "
-                                  f"{C.BORDER_B}; border-radius: 10px; padding: 4px 8px; }} QPlainTextEdit:focus "
+        self._title.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        self._log.setStyleSheet(f"QTextBrowser {{ background: transparent; color: {C.TEXT}; border: none; }}" + _SCROLL)
+        self._appr.setStyleSheet(f"background: {T.rgba(C.ACC2, .08)}; border: 1px solid {C.ACC2}; border-radius: {rad}px;")
+        self._appr_l.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
+        self._input.setStyleSheet(f"QPlainTextEdit {{ background: {C.DARK}; color: {C.TEXT}; border: 1px solid "
+                                  f"{C.BORDER_B}; border-radius: {rad}px; padding: 4px 8px; }} QPlainTextEdit:focus "
                                   f"{{ border-color: {C.PRI}; }}" + _SCROLL)
         busy = self._busy
         self._go.setText("■" if busy else "↑")
         self._go.setToolTip("Stop" if busy else "Send (Enter)")
-        self._go.setStyleSheet(f"QPushButton {{ color: {'#ffffff' if busy else '#001018'}; background: "
-                               f"{C.RED if busy else C.PRI}; border: none; border-radius: 15px; }}"
-                               f"QPushButton:hover {{ background: {'#ff6680' if busy else '#5ae4ff'}; }}")
+        self._go.setStyleSheet(f"QPushButton {{ color: {'#ffffff' if busy else C.ON_PRI}; background: "
+                               f"{C.RED if busy else C.PRI}; border: none; border-radius: {rad}px; }}"
+                               f"QPushButton:hover {{ background: {T.mix(C.RED if busy else C.PRI, C.WHITE, .15)}; }}")
 
     def _fit_input(self) -> None:
         doc = self._input.document()
@@ -284,7 +285,7 @@ class PetPanel(QWidget):
                 self.hide(); self._tick.stop(); self.setWindowOpacity(1.0)
                 return
         moving = self._open_t < 1.0 or self._busy or self._closing >= 0 or time.monotonic() - self._born < 0.9
-        self._tick.setInterval(16 if moving else 50)      # the comet keeps turning at rest, cheaply
+        self._tick.setInterval(16 if moving else 250)      # nothing moves at rest
         self.update()
 
     def keyPressEvent(self, e):
@@ -334,10 +335,10 @@ class PetPanel(QWidget):
             name = Path(path).name if path else "Screen (taken when you send)"
             b = QPushButton(f"{name[:28]}  ✕"); b.setFont(F(7.5)); b.setFixedHeight(22)
             from hub_icons import icon as _icon
-            b.setIcon(_icon({"file": "file-text", "folder": "folder", "screen": "monitor"}[kind], "#ffffff", 13))
+            b.setIcon(_icon({"file": "file-text", "folder": "folder", "screen": "monitor"}[kind], T.C.TEXT_MED, 13))
             b.setToolTip(path or "A fresh screenshot is taken when you send, with JARVIS's windows hidden")
-            b.setStyleSheet(f"QPushButton {{ color: {C.WHITE}; background: rgba(0,212,255,0.10); border: 1px solid "
-                            f"{C.BORDER_B}; border-radius: 11px; padding: 0 8px; }} QPushButton:hover "
+            b.setStyleSheet(f"QPushButton {{ color: {C.TEXT}; background: {C.PANEL2}; border: 1px solid "
+                            f"{C.BORDER_B}; border-radius: {T.radius('s')}px; padding: 0 8px; }} QPushButton:hover "
                             f"{{ border-color: {C.RED}; }}")
             b.clicked.connect(lambda _=False, i=i: (self.pending.pop(i), self._sync_chips()))
             self._chips_l.addWidget(b)

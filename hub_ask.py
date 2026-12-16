@@ -1,11 +1,10 @@
 """The orb's Ask panel: highlighted text or the clipboard -> Explain, Answer,
 Write, or Grade / Mark.
 
-It comes out of the orb, not the hub: a tether of light runs from the orb's
-edge, the panel wipes open along it, a comet of light circles its border, and
-while JARVIS works a scan line sweeps the card and sparks run up the tether
-toward the orb. Then the answer renders in the card with Copy, Replace
-selection and Speak.
+It comes out of the orb, not the hub: a thin line joins it to the orb's edge and
+the card opens along it. While JARVIS works, a short bar runs along the top of
+the card. Then the answer renders in the card with Copy, Replace selection and
+Speak.
 
 Two ways in:
   Option+Space   reads what is highlighted in the front app (falls back to the
@@ -15,7 +14,7 @@ Two ways in:
                  and folds away by itself after a few seconds untouched.
 
 Cost: everything is QPainter on one small window. 60 fps only while opening
-or thinking, 30 fps at rest, stopped when hidden.
+or thinking, a few frames a second at rest, stopped when hidden.
 """
 from __future__ import annotations
 
@@ -29,6 +28,7 @@ from PyQt6.QtGui import (QColor, QConicalGradient, QCursor, QGuiApplication, QLi
 from PyQt6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextBrowser,
                              QVBoxLayout, QWidget)
 
+import hub_theme as T
 from hub_fonts import F
 
 # (name, glyph, instruction, replaceable, accent)
@@ -36,14 +36,14 @@ MAIN_ACTIONS = (
     ("Explain", "icon:sparkles", "Explain this clearly: what it means and why, with a quick example if it helps. "
      "Keep it short.", False, None),
     ("Answer", "icon:circle-help", "Answer the question(s) in this directly. For maths or science, show the key working "
-     "briefly and state the final answer clearly.", False, "#5ab0ff"),
+     "briefly and state the final answer clearly.", False, None),
     ("Write", "icon:pen-line", "Write what this calls for. If it is a prompt, question or assignment, write a strong, "
      "well-structured response. If it is a draft, rewrite it to be clearer and better in the same voice. "
-     "Return only the written text.", True, "#3ddc97"),
+     "Return only the written text.", True, None),
     ("Grade / Mark", "icon:clipboard-check", "Mark this like a fair but strict teacher. Give a mark (out of 10, or a letter grade "
      "if that fits better), then: what's good, what's wrong (quote it and give the correction), and the two most "
      "useful ways to improve. If the text includes a question, rubric or mark scheme, mark against it.",
-     False, "#ffb347"),
+     False, None),
 )
 MORE_ACTIONS = (
     ("Summarise", "Summarise this in 3-5 short bullet points.", False),
@@ -55,7 +55,7 @@ MORE_ACTIONS = (
 ACTIONS = tuple((n, i, r) for n, _g, i, r, _a in MAIN_ACTIONS) + MORE_ACTIONS
 
 W = 452                 # the card
-TETHER = 74             # room on the orb's side for the light tether
+TETHER = 74             # room on the orb's side for the line to it
 PEEK_S = 9.0            # an untouched clipboard peek folds away after this
 
 
@@ -72,8 +72,7 @@ def build_prompt(text: str, app: str, instruction: str, source: str = "highlight
 
 
 def _C():
-    from ui import C
-    return C
+    return T.C
 
 
 def _qc(hexc: str, a: int = 255) -> QColor:
@@ -83,7 +82,7 @@ def _qc(hexc: str, a: int = 255) -> QColor:
 
 
 def paint_tethered_card(self) -> None:
-    """Tether + glass card + comet border + thinking scan, painted on `self`.
+    """Tether, card, and a working bar, painted on `self`.
 
     Shared by the Ask panel and the pet panel. `self` provides: _card_rect(),
     _anchor_y(), _side, _open_t, _born, _busy, _busy_t0, _peek, _hover.
@@ -93,96 +92,41 @@ def paint_tethered_card(self) -> None:
     p = QPainter(self)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     now = time.monotonic()
-    age = now - self._born
     e = 1 - (1 - self._open_t) ** 3                              # ease-out reveal
     r = self._card_rect()
+    rad = T.radius("l")
 
-    # ── the tether: a beam of light from the orb's edge to the card ──
+    # ── the tether: one line from the orb's edge to the card ──
     a_y = self._anchor_y()
-    if self._side > 0:
-        x0, x1 = r.right(), self.width()
-    else:
-        x0, x1 = 0.0, r.left()
-    y1 = a_y
+    x0, x1 = (r.right(), self.width()) if self._side > 0 else (0.0, r.left())
     y0 = max(r.top() + 30, min(r.bottom() - 30, a_y))
-    tl = min(1.0, e * 1.6)
-    beam = QLinearGradient(x1, 0, x0, 0)
-    beam.setColorAt(0, _qc(col.name(), 0)); beam.setColorAt(0.35, _qc(col.name(), int(170 * tl)))
-    beam.setColorAt(1, _qc(col.name(), int(230 * tl)))
-    path = QPainterPath(QPointF(x1, y1))
-    path.cubicTo(QPointF((x0 + x1) / 2, y1), QPointF((x0 + x1) / 2, y0), QPointF(x0, y0))
-    for w, a in ((14, 0.10), (6, 0.28), (2.2, 1.0)):
-        p.setOpacity(a)
-        p.setPen(QPen(beam, w, cap=Qt.PenCapStyle.RoundCap)); p.drawPath(path)
+    path = QPainterPath(QPointF(x1, a_y))
+    path.cubicTo(QPointF((x0 + x1) / 2, a_y), QPointF((x0 + x1) / 2, y0), QPointF(x0, y0))
+    p.setOpacity(min(1.0, e * 1.6))
+    p.setPen(QPen(_qc(C.BORDER_B), 1.5, cap=Qt.PenCapStyle.RoundCap)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawPath(path)
+    p.setPen(Qt.PenStyle.NoPen); p.setBrush(col); p.drawEllipse(QPointF(x0, y0), 3, 3)
     p.setOpacity(1.0)
-    if not self._busy and tl > 0.5:                               # a slow pulse of light flowing out to the card
-        ph = (age * 0.55) % 1.0
-        pt = path.pointAtPercent(ph)
-        g = QRadialGradient(pt, 9)
-        g.setColorAt(0, _qc("#ffffff", int(200 * (1 - ph)))); g.setColorAt(1, _qc(col.name(), 0))
-        p.setPen(Qt.PenStyle.NoPen); p.setBrush(g); p.drawEllipse(pt, 9, 9)
-    if self._busy:                                                # sparks racing up to the orb
-        for k in range(4):
-            ph = ((now - self._busy_t0) * 1.4 + k / 4) % 1.0
-            pt = path.pointAtPercent(1 - ph)
-            g = QRadialGradient(pt, 6)
-            g.setColorAt(0, QColor(255, 255, 255, 230)); g.setColorAt(1, _qc(col.name(), 0))
-            p.setPen(Qt.PenStyle.NoPen); p.setBrush(g); p.drawEllipse(pt, 6, 6)
-    # docking flare where the tether meets the card
-    fl = QRadialGradient(QPointF(x0, y0), 16)
-    fl.setColorAt(0, _qc("#ffffff", int(200 * tl))); fl.setColorAt(0.3, _qc(col.name(), int(160 * tl)))
-    fl.setColorAt(1, _qc(col.name(), 0))
-    p.setPen(Qt.PenStyle.NoPen); p.setBrush(fl); p.drawEllipse(QPointF(x0, y0), 16, 16)
 
-    # ── the card, wiped open from the tether side ──
+    # ── the card, opening from the tether side ──
     if self._side > 0:
         clip = QRectF(r.right() - (r.width() + 12) * e, 0, (r.width() + 12) * e + 2, self.height())
     else:
         clip = QRectF(r.left() - 2, 0, (r.width() + 12) * e + 2, self.height())
     p.save(); p.setClipRect(clip)
-    card = QPainterPath(); card.addRoundedRect(r, 16, 16)
-    for k in range(5):                                            # outer glow
-        p.setPen(QPen(_qc(col.name(), 32 - k * 6), 2)); p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(r.adjusted(-k * 1.5, -k * 1.5, k * 1.5, k * 1.5), 16 + k, 16 + k)
-    body = QLinearGradient(r.topLeft(), r.bottomRight())
-    body.setColorAt(0, QColor(8, 26, 38, 242)); body.setColorAt(1, QColor(1, 7, 12, 248))
-    p.fillPath(card, body)
-    wash = QRadialGradient(QPointF(x0, y0), r.width() * 0.9)
-    wash.setColorAt(0, _qc(col.name(), 40)); wash.setColorAt(1, _qc(col.name(), 0))
-    p.fillPath(card, wash)
-    hl = QLinearGradient(r.left(), 0, r.right(), 0)
-    for x, a in ((0, 0), (0.3, 70), (0.7, 25), (1, 0)):
-        hl.setColorAt(x, QColor(255, 255, 255, a))
-    p.setPen(QPen(hl, 1)); p.drawLine(QPointF(r.left() + 16, r.top() + 0.5), QPointF(r.right() - 16, r.top() + 0.5))
-    # comet round the border
-    ang = (age * 120.0) % 360.0
-    cg = QConicalGradient(r.center(), -ang)
-    hot = col.lighter(160); clear = _qc(col.name(), 0); dim = _qc(col.name(), 70)
-    cg.setColorAt(0.0, hot); cg.setColorAt(0.09, clear); cg.setColorAt(0.49, clear); cg.setColorAt(0.5, dim)
-    cg.setColorAt(0.6, clear); cg.setColorAt(0.97, clear); cg.setColorAt(1.0, hot)
-    p.setPen(QPen(_qc(col.name(), 70), 1)); p.drawPath(card)
-    p.setPen(QPen(cg, 1.8)); p.drawPath(card)
-    p.setOpacity(0.28); p.setPen(QPen(cg, 5)); p.drawPath(card); p.setOpacity(1.0)
-    # arrival shimmer
-    if age < 0.9:
-        sx = r.left() - 90 + (r.width() + 180) * (age / 0.9) ** 0.8
-        band = QLinearGradient(sx - 70, r.top(), sx + 20, r.bottom())
-        band.setColorAt(0, QColor(255, 255, 255, 0)); band.setColorAt(0.5, QColor(255, 255, 255, 40))
-        band.setColorAt(1, QColor(255, 255, 255, 0))
-        p.save(); p.setClipPath(card, Qt.ClipOperation.IntersectClip); p.fillRect(r, band); p.restore()
-    # thinking: a scan line sweeping the card
-    if self._busy:
-        t = ((now - self._busy_t0) * 0.7) % 1.0
-        sy = r.top() + r.height() * (0.5 - 0.5 * math.cos(t * 2 * math.pi))
-        scan = QLinearGradient(0, sy - 26, 0, sy + 26)
-        scan.setColorAt(0, _qc(col.name(), 0)); scan.setColorAt(0.5, _qc(col.name(), 46)); scan.setColorAt(1, _qc(col.name(), 0))
-        p.save(); p.setClipPath(card, Qt.ClipOperation.IntersectClip); p.fillRect(QRectF(r.left(), sy - 26, r.width(), 52), scan); p.restore()
-        p.setPen(QPen(_qc(col.name(), 160), 1)); p.drawLine(QPointF(r.left() + 10, sy), QPointF(r.right() - 10, sy))
-    # peek countdown along the bottom edge
-    if self._peek and not self._hover and not self._busy:
+    for k in (10, 6, 3):                                          # a soft shadow below
+        p.setBrush(QColor(0, 0, 0, 20)); p.drawRoundedRect(r.adjusted(-k * .5, 0, k * .5, k), rad + k, rad + k)
+    p.setPen(QPen(_qc(C.BORDER_B), 1)); p.setBrush(_qc(C.PANEL)); p.drawRoundedRect(r, rad, rad)
+    if self._busy:                                                # working: a short bar running along the top
+        t = ((now - self._busy_t0) * .8) % 1.0
+        x0b, x1b = r.left() + rad, r.right() - rad
+        seg = (x1b - x0b) * .3
+        a = x0b + (x1b - x0b + seg) * t - seg
+        p.setPen(QPen(col, 2, cap=Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(max(x0b, a), r.top() + 1.5), QPointF(min(x1b, a + seg), r.top() + 1.5))
+    if self._peek and not self._hover and not self._busy:        # how long a peek stays
         left = max(0.0, 1 - (now - self._born) / PEEK_S)
-        p.setPen(QPen(_qc(col.name(), 120), 1.4, cap=Qt.PenCapStyle.RoundCap))
-        p.drawLine(QPointF(r.left() + 18, r.bottom() - 3), QPointF(r.left() + 18 + (r.width() - 36) * left, r.bottom() - 3))
+        p.setPen(QPen(_qc(col.name(), 120), 1.5, cap=Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(r.left() + rad, r.bottom() - 2), QPointF(r.left() + rad + (r.width() - 2 * rad) * left, r.bottom() - 2))
     p.restore()
     p.end()
 
@@ -203,27 +147,14 @@ class _Tile(QPushButton):
         C = _C()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
-        hov = self.underMouse()
-        down = self.isDown()
-        a = QColor(self.accent)
-        path = QPainterPath(); path.addRoundedRect(r, 11, 11)
-        g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0, _qc(self.accent, 70 if hov else 34)); g.setColorAt(1, _qc("#02080d", 200))
-        p.fillPath(path, g)
-        if hov:
-            glow = QRadialGradient(QPointF(r.center().x(), r.bottom()), r.width() * 0.7)
-            glow.setColorAt(0, _qc(self.accent, 90)); glow.setColorAt(1, _qc(self.accent, 0))
-            p.fillPath(path, glow)
-        p.setPen(QPen(_qc(self.accent, 230 if hov else 110), 1.4 if hov else 1))
-        p.drawPath(path)
+        r = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        hov, rad = self.underMouse(), T.radius("m")
+        p.setPen(QPen(_qc(C.TEXT_DIM if hov else C.BORDER_B), 1)); p.setBrush(_qc(C.PANEL2 if hov else C.PANEL))
+        p.drawRoundedRect(r, rad, rad)
         from hub_icons import draw_glyph
-        p.setFont(F(15))
-        draw_glyph(p, QRectF(r.left(), r.top() + 3 + (1 if down else 0), r.width(), 26), self.glyph,
-                   a.lighter(150) if hov else a, size=22)
-        p.setPen(QColor(C.WHITE) if hov else QColor(C.TEXT))
-        p.setFont(F(7.5, display=True))
-        p.drawText(QRectF(r.left() + 2, r.top() + 28, r.width() - 4, 20), Qt.AlignmentFlag.AlignCenter, self.name.upper())
+        draw_glyph(p, QRectF(r.left(), r.top() + 6 + (1 if self.isDown() else 0), r.width(), 24), self.glyph, _qc(self.accent), size=19)
+        p.setPen(_qc(C.TEXT)); p.setFont(F(8.5, 500))
+        p.drawText(QRectF(r.left() + 2, r.top() + 30, r.width() - 4, 20), Qt.AlignmentFlag.AlignCenter, self.name)
         p.end()
 
 
@@ -261,9 +192,11 @@ class OrbAskPanel(QWidget):
 
         head = QHBoxLayout(); head.setSpacing(8)
         self._src = QLabel("")
-        self._src.setFont(F(7.5, mono=True))
+        self._src.setFont(F(8))
         head.addWidget(self._src); head.addStretch()
-        self._close_b = QPushButton("✕"); self._close_b.setFixedSize(22, 22)
+        self._close_b = QPushButton(); self._close_b.setFixedSize(24, 24)
+        from hub_cards import set_icon
+        set_icon(self._close_b, "x", "TEXT_DIM", 14)
         self._close_b.setCursor(Qt.CursorShape.PointingHandCursor)
         self._close_b.clicked.connect(self.dismiss)
         head.addWidget(self._close_b)
@@ -276,7 +209,7 @@ class OrbAskPanel(QWidget):
         lay.addWidget(self._quote)
 
         self._ask = QLabel("What should I do with it?")
-        self._ask.setFont(F(9.5, display=True))
+        self._ask.setFont(F(9.5, 600))
         lay.addWidget(self._ask)
 
         grid = QGridLayout(); grid.setSpacing(8)
@@ -292,7 +225,7 @@ class OrbAskPanel(QWidget):
         self._chips = []
         for name, instr, repl in MORE_ACTIONS:
             b = QPushButton(name)
-            b.setFont(F(7.5)); b.setFixedHeight(22)
+            b.setFont(F(8.5)); b.setFixedHeight(28)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, i=instr, r=repl, n=name: self.run(i, r, n))
             more.addWidget(b); self._chips.append(b)
@@ -313,14 +246,14 @@ class OrbAskPanel(QWidget):
         lay.addWidget(self._result)
 
         foot = QHBoxLayout(); foot.setSpacing(6)
-        self._copy = QPushButton("⧉  Copy")
-        self._replace = QPushButton("⇄  Replace selection")
-        self._speak = QPushButton("  Speak")
-        from hub_icons import icon as _icon
-        self._speak.setIcon(_icon("volume-2", "#9fc4d4", 15))
-        self._again = QPushButton("↺  Another action")
-        for b in (self._copy, self._replace, self._speak, self._again):
-            b.setFont(F(7.5)); b.setFixedHeight(24); b.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._copy = QPushButton(" Copy")
+        self._replace = QPushButton(" Replace selection")
+        self._speak = QPushButton(" Speak")
+        self._again = QPushButton(" Something else")
+        from hub_cards import set_icon
+        for b, ic in ((self._copy, "copy"), (self._replace, "replace"), (self._speak, "volume-2"), (self._again, "rotate-ccw")):
+            b.setFont(F(8.5)); b.setFixedHeight(28); b.setCursor(Qt.CursorShape.PointingHandCursor)
+            set_icon(b, ic, "TEXT_MED", 14)
             foot.addWidget(b)
         foot.addStretch()
         self._copy.clicked.connect(self._do_copy)
@@ -338,21 +271,21 @@ class OrbAskPanel(QWidget):
     def _restyle(self) -> None:
         C = _C()
         src = "HIGHLIGHTED TEXT" if self.source == "highlight" else "CLIPBOARD"
-        self._src.setText(f"◈ {src}" + (f"  ·  {self.app}" if self.app else ""))
-        self._src.setStyleSheet(f"color: {C.PRI}; background: transparent; letter-spacing: 2px;")
-        self._ask.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
-        self._quote.setStyleSheet(f"color: {C.TEXT_MED}; background: rgba(255,255,255,0.035);"
-                                  f" border-left: 2px solid {C.PRI}; padding: 7px 11px; border-radius: 5px;")
-        chip = (f"QPushButton {{ color: {C.TEXT_MED}; background: rgba(255,255,255,0.04); border: 1px solid {C.BORDER};"
-                f" border-radius: 11px; padding: 0 10px; }} QPushButton:hover {{ color: #ffffff; border-color: {C.PRI}; }}")
+        self._src.setText(src.capitalize() + (f" from {self.app}" if self.app else ""))
+        self._src.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        self._ask.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        self._quote.setStyleSheet(f"color: {C.TEXT_MED}; background: {C.DARK};"
+                                  f" border-left: 2px solid {C.BORDER_B}; padding: 8px 12px; border-radius: {T.radius('s')}px;")
+        chip = (f"QPushButton {{ color: {C.TEXT_MED}; background: transparent; border: 1px solid {C.BORDER_B};"
+                f" border-radius: {T.radius('s')}px; padding: 0 10px; }} QPushButton:hover {{ color: {C.TEXT}; background: {C.PANEL2}; }}")
         for b in self._chips + [self._copy, self._replace, self._speak, self._again]:
             b.setStyleSheet(chip)
         self._close_b.setStyleSheet(f"QPushButton {{ color: {C.TEXT_DIM}; background: transparent; border: none; }}"
-                                    f"QPushButton:hover {{ color: {C.PRI}; }}")
-        self._input.setStyleSheet(f"QLineEdit {{ background: rgba(0,0,0,0.38); color: {C.WHITE}; border: 1px solid "
-                                  f"{C.BORDER_B}; border-radius: 9px; padding: 0 12px; }} QLineEdit:focus "
+                                    f"QPushButton:hover {{ color: {C.TEXT}; }}")
+        self._input.setStyleSheet(f"QLineEdit {{ background: {C.DARK}; color: {C.TEXT}; border: 1px solid "
+                                  f"{C.BORDER_B}; border-radius: {T.radius('s')}px; padding: 0 12px; }} QLineEdit:focus "
                                   f"{{ border-color: {C.PRI}; }}")
-        self._result.setStyleSheet(f"QTextBrowser {{ background: transparent; color: {C.WHITE}; border: none; }}")
+        self._result.setStyleSheet(f"QTextBrowser {{ background: transparent; color: {C.TEXT}; border: none; }}")
 
     def _card_rect(self) -> QRectF:
         x = 10 if self._side > 0 else TETHER + 10
@@ -501,7 +434,7 @@ class OrbAskPanel(QWidget):
                 self._dots = n
                 self._result.setPlainText(f"{self._verb}{'.' * n}")
         moving = self._open_t < 1.0 or self._busy or self._closing >= 0 or time.monotonic() - self._born < 0.9
-        self._tick.setInterval(16 if moving else 33)
+        self._tick.setInterval(16 if moving else 250)      # at rest only the peek's countdown line moves
         self.update()
 
     def dismiss(self) -> None:

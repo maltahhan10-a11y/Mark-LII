@@ -85,7 +85,7 @@ def test_panel_answers_and_offers_replace_only_for_rewrites(monkeypatch):
     b = hub_ask.OrbAskPanel(on_thinking=thinking.append)
     b.open_for("teh quick brown fox", "Safari", 123)
     assert all(t.isVisibleTo(b._card) for t in b._tiles)
-    assert "HIGHLIGHTED TEXT" in b._src.text() and "Safari" in b._src.text()
+    assert b._src.text() == "Highlighted text from Safari"
 
     def finish():
         for _ in range(200):
@@ -105,7 +105,7 @@ def test_panel_answers_and_offers_replace_only_for_rewrites(monkeypatch):
     assert "teacher" in seen[-1] and not b._replace.isVisibleTo(b._card)
 
     b.open_for("some copied paragraph", source="clipboard", peek=True)
-    assert "CLIPBOARD" in b._src.text() and b._peek
+    assert b._src.text().startswith("Clipboard") and b._peek
     b._tiles[2].click(); finish()
     assert not b._replace.isVisibleTo(b._card)                  # nothing highlighted to replace
     b.open_for("", "", 0)

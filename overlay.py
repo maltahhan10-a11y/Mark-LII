@@ -715,7 +715,7 @@ class FloatingOrb(QWidget):
             self.update()
 
     def flash_gesture(self, text: str) -> None:
-        self.gesture_hint = text.upper()
+        self.gesture_hint = text[:1].upper() + text[1:]
         self._gesture_until = time.time() + 2.0
         self._flare = 1.0
         if self._tmr.interval() != 33:
@@ -1434,50 +1434,36 @@ class FloatingOrb(QWidget):
         tw = rect.width() - pad * 2
         y = rect.y() + pad
 
-        p.setFont(_F(8, QFont.Weight.Bold))
-        p.setPen(_col(accent.name(), 240))
-        p.drawText(QRectF(tx, y, tw, 14), Qt.AlignmentFlag.AlignLeft, f"◈ {self._name}")
-        y += 15
+        p.setFont(_F(7, 600))
+        p.setPen(_col(C.TEXT, 240))
+        p.drawText(QRectF(tx, y, tw, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._name.title() if self._name != "JARVIS" else self._name)
+        y += 18
         p.setPen(QPen(_col(C.BORDER, 200), 1.0))
         p.drawLine(QPointF(tx, y), QPointF(tx + tw, y))
         y += 8
 
-        p.setFont(_F(7))
-        rows_data = [
-            ("STATE", "MUTED" if self.muted else self.state),
-            ("HUB", "OPEN" if self.hub_open else "CLOSED"),
-            ("GESTURE", self.gesture_hint or "—"),
-            ("HAND", (self.hand_pose or "ready").upper()
-                     if self.hands_seen else "not seen"),
-        ]
+        p.setFont(_F(6))
+        rows_data = [("State", "Microphone off" if self.muted else str(self.state).capitalize()),
+                     ("Hub", "Open" if self.hub_open else "Closed")]
+        if self.hands_seen:
+            rows_data.append(("Hand", (self.hand_pose or "ready").capitalize()))
         for key, val in rows_data:
-            p.setPen(_col(C.TEXT_DIM, 220))
-            p.drawText(QRectF(tx, y, 54, 12), Qt.AlignmentFlag.AlignLeft, key)
+            p.setPen(_col(C.TEXT_DIM, 230))
+            p.drawText(QRectF(tx, y, 62, 15), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, key)
             p.setPen(_col(C.TEXT, 240))
-            p.drawText(
-                QRectF(tx + 56, y, tw - 56, 12),
-                Qt.AlignmentFlag.AlignLeft,
-                str(val)[:22],
-            )
-            y += 13
+            p.drawText(QRectF(tx + 64, y, tw - 64, 15), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, str(val)[:22])
+            y += 16
 
         y += 4
-        p.setPen(_col(C.TEXT_DIM, 200))
-        p.drawText(QRectF(tx, y, tw, 12), Qt.AlignmentFlag.AlignLeft, "ACTIVITY")
-        y += 13
-        p.setFont(_F(6))
-        avail = int((rect.bottom() - pad - y) // 11)
+        avail = int((rect.bottom() - pad - y) // 15)
         for line in self._log[-max(avail, 0):]:
-            p.setPen(_col(C.TEXT_MED, 218))
-            p.drawText(
-                QRectF(tx, y, tw, 11),
-                Qt.AlignmentFlag.AlignLeft,
-                line[:38],
-            )
-            y += 11
+            p.setPen(_col(C.TEXT_MED, 225))
+            p.drawText(QRectF(tx, y, tw, 15), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, int(tw)))
+            y += 15
         if not self._log:
-            p.setPen(_col(C.TEXT_DIM, 150))
-            p.drawText(QRectF(tx, y, tw, 11), Qt.AlignmentFlag.AlignLeft, "no activity yet")
+            p.setPen(_col(C.TEXT_DIM, 170))
+            p.drawText(QRectF(tx, y, tw, 15), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Nothing yet")
         p.setOpacity(1.0)
 
     def _paint_aurora_ring(self, p: QPainter, cx, cy, rad, accent) -> None:
@@ -1505,20 +1491,21 @@ class FloatingOrb(QWidget):
 
     def _paint_footer(self, p: QPainter, C, accent) -> None:
         label = self.gesture_hint or self.timer_text or (
-            self.hand_pose.upper() if self.hand_pose else
-            "HAND READY" if self.hands_seen else
-            "MUTED" if self.muted else
-            {"SPEAKING": "SPEAKING", "THINKING": "THINKING",
-             "LISTENING": "LISTENING", "SLEEPING": "STANDBY"}.get(self.state, self.state)
+            self.hand_pose if self.hand_pose else
+            "Hand ready" if self.hands_seen else
+            "Microphone off" if self.muted else
+            {"SPEAKING": "Speaking", "THINKING": "Thinking", "PROCESSING": "Working",
+             "LISTENING": "Listening", "SLEEPING": "Asleep", "INITIALISING": "Starting"}.get(self.state, str(self.state).capitalize())
         )
-        p.setFont(_F(7, QFont.Weight.Bold))
+        label = label.capitalize() if label.isupper() else label
+        p.setFont(_F(6.5, 500))
 
         if self._hover < 0.35:
-            p.setPen(_col(accent.name(), int(200 * (1 - self._hover / 0.35))))
+            p.setPen(_col(C.TEXT, int(215 * (1 - self._hover / 0.35))))
             p.drawText(
                 QRectF(0, ORB_SIZE + 4, ORB_SIZE, 22),
                 Qt.AlignmentFlag.AlignCenter,
-                f"◈ {label}",
+                label,
             )
             if self._hover < 0.05:
                 return

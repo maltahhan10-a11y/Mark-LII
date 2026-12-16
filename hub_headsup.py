@@ -1,40 +1,37 @@
 """Heads-up cards: JARVIS's own notifications, stacked beside the orb.
 
 Timers finishing, alarms, focus breaks, routines, warnings. Each card is a
-small frameless window that slides out from the orb, with a light sweep on
-arrival, a comet of light running round its edge, a pulsing icon for urgent
-ones, an optional live progress bar and buttons (Snooze, Stop, ...).
+small frameless window that slides out from the orb: an icon, a title, a line or
+two, an optional progress bar and buttons (Snooze, Stop, ...). A thin line along
+the foot shows how long it will stay; pointing at it holds it.
 
-Cost: the static layers -- glow, glass, text -- are painted once into a
-pixmap per card; a frame only adds the moving light on top. One timer drives
-every card, at 60 fps while something slides and 30 fps otherwise, and stops
-when no card is showing.
+Cost: everything but that line is painted once into a pixmap per card. One timer
+drives every card, at 60 fps while something slides and 10 fps otherwise, and
+stops when no card is showing.
 """
 from __future__ import annotations
 
-import math
 import time
 
 from PyQt6.QtCore import QObject, QPointF, QRect, QRectF, Qt, QTimer
-from PyQt6.QtGui import (QColor, QConicalGradient, QFontMetrics, QGuiApplication, QLinearGradient,
-                         QPainter, QPainterPath, QPen, QPixmap, QRadialGradient)
+from PyQt6.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 
+import hub_theme as T
 from hub_fonts import F
 
-KINDS = {  # kind -> (colour or None for the accent, glyph)
-    "info": (None, "icon:sparkles"), "timer": (None, "icon:timer"), "alarm": ("#ffb347", "icon:alarm-clock"),
-    "focus": ("#9d7bff", "icon:target"), "break": ("#3ddc97", "icon:coffee"), "routine": ("#3ddc97", "icon:play"),
-    "warn": ("#ff6b5a", "icon:triangle-alert"), "done": ("#3ddc97", "icon:check"),
+KINDS = {  # kind -> (palette name for its colour, glyph)
+    "info": ("PRI", "icon:sparkles"), "timer": ("PRI", "icon:timer"), "alarm": ("ACC2", "icon:alarm-clock"),
+    "focus": ("PRI", "icon:target"), "break": ("GREEN", "icon:coffee"), "routine": ("PRI", "icon:play"),
+    "warn": ("RED", "icon:triangle-alert"), "done": ("GREEN", "icon:check"),
 }
 W = 340
-_PAD = 14
-_ICON = 38
+_PAD = 16
+_ICON = 32
 
 
 def _C():
-    from ui import C
-    return C
+    return T.C
 
 
 def chime(name: str = "Glass") -> None:
@@ -71,8 +68,7 @@ class Card(QWidget):
         self.y = self.ty = 0.0                             # eased / target vertical slot
         self.side = 1                                      # +1: slides in from the left (orb on its left)
         self._hover = False
-        hexc = KINDS[self.kind][0] or _C().PRI
-        self.col = QColor(hexc)
+        self.col = QColor(getattr(_C(), KINDS[self.kind][0]))
         self._static: QPixmap | None = None
 
         self._row = None
@@ -83,7 +79,7 @@ class Card(QWidget):
             lay.addStretch()
             for label, cb in buttons:
                 b = QPushButton(label, self._row)
-                b.setFont(F(7.5, mono=False)); b.setFixedHeight(22)
+                b.setFont(F(8.5, 500)); b.setFixedHeight(28)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 b.clicked.connect(lambda _=False, cb=cb: self._press(cb))
                 lay.addWidget(b); self.buttons.append(b)
@@ -93,7 +89,7 @@ class Card(QWidget):
     # ── geometry ─────────────────────────────────────────────────────────────
     def _layout(self) -> None:
         tw = W - _PAD * 3 - _ICON
-        fm_t, fm_b = QFontMetrics(F(10, display=True)), QFontMetrics(F(9))
+        fm_t, fm_b = QFontMetrics(F(9.5, 600)), QFontMetrics(F(8.5))
         self._title_h = fm_t.height()
         self._body_h = 0
         if self.body:
@@ -106,25 +102,25 @@ class Card(QWidget):
             self._bar_y = h - 4
             h += 8
         if self._row is not None:
-            self._row.setGeometry(12 + _PAD, 12 + h - 6, W - 2 * _PAD, 22)
-            h += 24
+            self._row.setGeometry(12 + _PAD, 12 + h - 6, W - 2 * _PAD, 28)
+            h += 34
         self.setFixedSize(W + 24, int(h) + 24)               # 12 px of glow on every side
         self._static = None
 
     def _style_buttons(self) -> None:
-        C = _C()
-        c = self.col.name()
-        for b in self.buttons:
-            b.setStyleSheet(f"QPushButton {{ color: {C.TEXT}; background: rgba(255,255,255,0.05); border: 1px solid {C.BORDER_B};"
-                            f" border-radius: 11px; padding: 0 12px; }} QPushButton:hover {{ color: #ffffff; border-color: {c};"
-                            f" background: rgba({self.col.red()},{self.col.green()},{self.col.blue()},0.18); }}")
+        C, rad = _C(), T.radius("s")
+        for i, b in enumerate(self.buttons):
+            first = i == 0
+            b.setStyleSheet(f"QPushButton {{ color: {C.ON_PRI if first else C.TEXT}; background: {C.PRI if first else 'transparent'};"
+                            f" border: {'none' if first else '1px solid ' + C.BORDER_B}; border-radius: {rad}px; padding: 0 12px; }}"
+                            f"QPushButton:hover {{ background: {T.mix(C.PRI, C.WHITE, .15) if first else C.PANEL2}; }}")
 
     # ── paint ────────────────────────────────────────────────────────────────
     def _card_rect(self) -> QRectF:
         return QRectF(12, 12, self.width() - 24, self.height() - 24)
 
     def _bake(self) -> QPixmap:
-        """Glow, glass, icon disc and text: everything that does not move."""
+        """Shadow, card, icon and text: everything that does not move."""
         C = _C()
         dpr = self.devicePixelRatioF() or 1.0
         pm = QPixmap(int(self.width() * dpr), int(self.height() * dpr))
@@ -133,44 +129,24 @@ class Card(QWidget):
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        r = self._card_rect()
-        col = self.col
-        for k in range(6):                                          # soft outer glow
-            g = QColor(col); g.setAlpha(int(34 * (1 - k / 6) ** 2))
-            p.setPen(QPen(g, 2.0)); p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(r.adjusted(-k * 1.6, -k * 1.6, k * 1.6, k * 1.6), 14 + k, 14 + k)
-        path = QPainterPath(); path.addRoundedRect(r, 14, 14)
-        body = QLinearGradient(r.topLeft(), r.bottomRight())
-        body.setColorAt(0, QColor(8, 26, 38, 238)); body.setColorAt(1, QColor(1, 8, 14, 244))
-        p.fillPath(path, body)
-        tint = QRadialGradient(QPointF(r.left() + _PAD + _ICON / 2, r.top() + _PAD + _ICON / 2), r.width() * 0.7)
-        t0 = QColor(col); t0.setAlpha(46); t1 = QColor(col); t1.setAlpha(0)
-        tint.setColorAt(0, t0); tint.setColorAt(1, t1)
-        p.fillPath(path, tint)
-        hl = QLinearGradient(r.left(), 0, r.right(), 0)                  # glass top edge
-        for x, a in ((0, 0), (0.25, 70), (0.6, 30), (1, 0)):
-            c = QColor(255, 255, 255, a); hl.setColorAt(x, c)
-        p.setPen(QPen(hl, 1)); p.drawLine(QPointF(r.left() + 14, r.top() + 0.5), QPointF(r.right() - 14, r.top() + 0.5))
-        edge = QColor(col); edge.setAlpha(70)
-        p.setPen(QPen(edge, 1)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawPath(path)
-
+        r, rad = self._card_rect(), T.radius("l")
+        p.setPen(Qt.PenStyle.NoPen)
+        for k in (9, 6, 3):                                         # a soft shadow below
+            p.setBrush(QColor(0, 0, 0, 20)); p.drawRoundedRect(r.adjusted(-k * .5, 0, k * .5, k), rad + k, rad + k)
+        p.setPen(QPen(QColor(C.BORDER_B), 1)); p.setBrush(QColor(C.PANEL2)); p.drawRoundedRect(r, rad, rad)
         ic = QRectF(r.left() + _PAD, r.top() + _PAD, _ICON, _ICON)
-        disc = QRadialGradient(ic.center(), _ICON / 2)
-        d0 = QColor(col); d0.setAlpha(120); d1 = QColor(col); d1.setAlpha(18)
-        disc.setColorAt(0, d0); disc.setColorAt(1, d1)
-        p.setPen(QPen(col, 1.2)); p.setBrush(disc); p.drawEllipse(ic)
+        tint = QColor(self.col); tint.setAlpha(36)
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(tint); p.drawRoundedRect(ic, 8, 8)
         from hub_icons import draw_glyph
-        p.setFont(F(13))
-        draw_glyph(p, ic, KINDS[self.kind][1], "#ffffff", size=20)
-
-        tx = ic.right() + _PAD
+        draw_glyph(p, ic, KINDS[self.kind][1], self.col, size=17)
+        tx = ic.right() + 12
         tw = r.right() - _PAD - tx
-        p.setFont(F(10, display=True)); p.setPen(col.lighter(130))
-        fm = QFontMetrics(F(10, display=True))
+        p.setFont(F(9.5, 600)); p.setPen(QColor(C.TEXT))
+        title = self.title.capitalize() if self.title.isupper() else self.title
         p.drawText(QRectF(tx, r.top() + _PAD - 1, tw, self._title_h), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   fm.elidedText(self.title.upper(), Qt.TextElideMode.ElideRight, int(tw)))
+                   QFontMetrics(F(9.5, 600)).elidedText(title, Qt.TextElideMode.ElideRight, int(tw)))
         if self.body:
-            p.setFont(F(9)); p.setPen(QColor(C.WHITE))
+            p.setFont(F(8.5)); p.setPen(QColor(C.TEXT_MED))
             p.drawText(QRectF(tx, r.top() + _PAD + self._title_h + 4, tw, self._body_h),
                        Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft, self.body)
         p.end()
@@ -188,71 +164,23 @@ class Card(QWidget):
         if self._static is None:
             self._static = self._bake()
         p.drawPixmap(0, 0, self._static)
-        now = time.monotonic()
-        age = now - self.born
         r = self._card_rect()
-        path = QPainterPath(); path.addRoundedRect(r, 14, 14)
-        col = self.col
-
-        # the comet: a conical sweep of light running round the edge
-        ang = (age * 110.0) % 360.0
-        cg = QConicalGradient(r.center(), -ang)
-        hot = QColor(col).lighter(150)
-        clear = QColor(col); clear.setAlpha(0)
-        dim = QColor(col); dim.setAlpha(60)
-        cg.setColorAt(0.00, hot); cg.setColorAt(0.10, clear); cg.setColorAt(0.48, clear)
-        cg.setColorAt(0.50, dim); cg.setColorAt(0.62, clear); cg.setColorAt(0.96, clear); cg.setColorAt(1.0, hot)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(cg, 1.8)); p.drawPath(path)
-        p.setPen(QPen(cg, 5.0)); p.setOpacity(0.25); p.drawPath(path); p.setOpacity(1.0)
-
-        # the arrival sweep: a diagonal band of light crossing once
-        if age < 0.9:
-            x = r.left() - 80 + (r.width() + 160) * (age / 0.9) ** 0.8
-            band = QLinearGradient(x - 60, r.top(), x + 20, r.bottom())
-            band.setColorAt(0, QColor(255, 255, 255, 0)); band.setColorAt(0.5, QColor(255, 255, 255, 46))
-            band.setColorAt(1, QColor(255, 255, 255, 0))
-            p.save(); p.setClipPath(path); p.fillRect(r, band); p.restore()
-
-        # urgent: sonar rings off the icon
-        ic = QRectF(r.left() + _PAD, r.top() + _PAD, _ICON, _ICON)
-        if self.kind in ("alarm", "warn") or (self.kind == "timer" and self.sticky):
-            for k in range(2):
-                ph = (age * 0.9 + k * 0.5) % 1.0
-                rc = QColor(col); rc.setAlpha(int(150 * (1 - ph)))
-                p.setPen(QPen(rc, 1.4))
-                rad = _ICON / 2 + ph * 16
-                p.drawEllipse(ic.center(), rad, rad)
-        else:
-            breath = 0.5 + 0.5 * math.sin(age * 2.4)
-            rc = QColor(col); rc.setAlpha(int(40 + 60 * breath))
-            p.setPen(QPen(rc, 1.0)); p.drawEllipse(ic.center(), _ICON / 2 + 3, _ICON / 2 + 3)
-
-        # live progress, or the time left before the card goes
-        frac = None
+        frac = None                                                 # live progress, or the time left before it goes
         if self.progress is not None:
             try:
                 frac = max(0.0, min(1.0, float(self.progress())))
             except Exception:
                 frac = None
         elif self.expires and not self._hover:
-            frac = max(0.0, (self.expires - now) / (self.expires - self.born))
-        if frac is not None:
-            y = r.top() + self._bar_y if self._bar_y is not None else r.bottom() - 2.5
-            x0, x1 = r.left() + _PAD, r.right() - _PAD
-            track = QColor(255, 255, 255, 22 if self.progress is not None else 10)
-            p.setPen(QPen(track, 2, cap=Qt.PenCapStyle.RoundCap)); p.drawLine(QPointF(x0, y), QPointF(x1, y))
-            xe = x0 + (x1 - x0) * frac
-            bar = QLinearGradient(x0, 0, xe, 0)
-            b0 = QColor(col); b0.setAlpha(40 if self.progress is None else 90)
-            bar.setColorAt(0, b0); bar.setColorAt(1, col.lighter(140) if self.progress is not None else QColor(col))
-            p.setPen(QPen(bar, 2 if self.progress is not None else 1.2, cap=Qt.PenCapStyle.RoundCap))
-            p.drawLine(QPointF(x0, y), QPointF(xe, y))
-            if self.progress is not None:
-                glow = QRadialGradient(QPointF(xe, y), 7)
-                g0 = QColor(col).lighter(160); g1 = QColor(col); g1.setAlpha(0)
-                glow.setColorAt(0, g0); glow.setColorAt(1, g1)
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(glow); p.drawEllipse(QPointF(xe, y), 7, 7)
+            frac = max(0.0, (self.expires - time.monotonic()) / (self.expires - self.born))
+        if frac is None:
+            return
+        live = self.progress is not None
+        y = r.top() + self._bar_y if self._bar_y is not None else r.bottom() - 1.5
+        x0, x1 = (r.left() + _PAD, r.right() - _PAD) if live else (r.left() + T.radius("l"), r.right() - T.radius("l"))
+        p.setPen(QPen(QColor(_C().BAR_BG), 3 if live else 1.5, cap=Qt.PenCapStyle.RoundCap)); p.drawLine(QPointF(x0, y), QPointF(x1, y))
+        c = QColor(self.col); c.setAlpha(255 if live else 120)
+        p.setPen(QPen(c, 3 if live else 1.5, cap=Qt.PenCapStyle.RoundCap)); p.drawLine(QPointF(x0, y), QPointF(x0 + (x1 - x0) * frac, y))
 
     # ── behaviour ────────────────────────────────────────────────────────────
     def _press(self, cb) -> None:
@@ -386,4 +314,4 @@ class HeadsUp(QObject):
             op = min(1.0, c.t_in * 1.6) * (1 - c.t_out if c.t_out >= 0 else 1)
             c.setWindowOpacity(max(0.0, op))
             c.update()
-        self._timer.setInterval(16 if moving else 33)
+        self._timer.setInterval(16 if moving else 100)
