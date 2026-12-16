@@ -13,6 +13,7 @@ Settings: config/plugins/boot_cinematic/settings.json  {"sound": true, "startup"
 """
 import json
 import math
+import sys
 import threading
 import time
 
@@ -267,7 +268,7 @@ def _assemble(ctx, text):
 
 
 def start(ctx):
-    if _settings(ctx).get("startup", True) and not ctx.state.get("played"):
+    if _settings(ctx).get("startup", True) and not ctx.state.get("played") and "--background" not in sys.argv:
         ctx.state["played"] = True
         from core import boot
         if boot.launched():

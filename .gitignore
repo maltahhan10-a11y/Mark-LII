@@ -9,6 +9,8 @@ config/certs/
 # not merely a key. Adopted from Mark-LIII, whose own rule for it is inert
 # because git does not support trailing comments on a pattern line.
 config/whatsapp_web/
+# Orders from the phone: the one allowed Telegram account and the task history.
+config/remote/
 # No leading slash, so these match at any depth.
 token*.json
 *_token.json
