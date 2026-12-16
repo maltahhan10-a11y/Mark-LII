@@ -36,6 +36,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
+from core import look   # noqa: E402
 from core.look import ORB_FOOT, ORB_SIZE   # noqa: E402  (the start-up screen draws round the same box)
 PANEL_W = 246           # the expanded side panel
 AGENTS_W = 300          # the agent launcher
@@ -71,7 +72,7 @@ HUD_STYLES = ("exploded", "clean", "full")
 
 
 def hud_style() -> str:
-    """"exploded" (the opened-up core with its gear trains), "clean" (one status ring) or "full" (the whole instrument)."""
+    """"exploded" (the Helix Core, which can open up into its ten layers), "clean" (one status ring) or "full" (the whole instrument)."""
     return _hud_style[0]
 
 
@@ -82,7 +83,7 @@ def set_hud_style(style: str) -> str:
 
 
 def reactor_page(which: str) -> Path:
-    """The page that draws the reactor: the exploded core is one of its own, the other two looks share theirs."""
+    """The page that draws the reactor: the Helix Core is one of its own, the other two looks share theirs."""
     folder = Path(__file__).resolve().parent / "orb3d"
     new = folder / "exploded.html"
     return new if hud_style() == "exploded" and new.exists() and (folder / "exploded.js").exists() else folder / f"{which}.html"
@@ -513,6 +514,7 @@ class FloatingOrb(QWidget):
     gestures_toggled = pyqtSignal()
     pet_clicked = pyqtSignal()          # pet mode: a click opens the chat panel
     pet_toggled = pyqtSignal()
+    core_requested = pyqtSignal(bool)   # open the reactor up, or put it together
 
     def __init__(self, assistant_name: str = "JARVIS", parent=None):
         super().__init__(parent)
@@ -654,6 +656,7 @@ class FloatingOrb(QWidget):
         """Change the look while running: another page in the same view. loadFinished sends the state again."""
         if self._orb3d is not None:
             from PyQt6.QtCore import QUrl
+            self._place_3d()
             self._orb3d.setUrl(QUrl.fromLocalFile(str(html)))
 
     def _plugins_ready(self) -> None:
@@ -664,7 +667,9 @@ class FloatingOrb(QWidget):
         if self._orb3d is None:
             return
         r = self._orb_rect()
-        pad = 26                                       # room for the halo and outer ring
+        # Room for the halo and outer ring. The Helix Core measures itself against its own window, so
+        # it gets exactly this one's square: nothing is cut off and its centre is the window's.
+        pad = r.x() if hud_style() == "exploded" else 26
         s = self._scale
         self._orb3d.setGeometry(int((r.x() - pad) * s), int((r.y() - pad) * s),
                                 int((r.width() + 2 * pad) * s), int((r.height() + 2 * pad) * s))
@@ -683,6 +688,7 @@ class FloatingOrb(QWidget):
             pri = _C().PRI
         except Exception:
             return
+        pri = look.glow(pri, hud_style())
         if pri != getattr(self, "_accent_sent", None):
             self._accent_sent = pri
             self._js(f"window.orb && window.orb.setAccent({pri!r})")
@@ -694,6 +700,12 @@ class FloatingOrb(QWidget):
     def assemble(self, text: str = "ONLINE") -> None:
         """GUI thread: the reactor comes apart, says `text`, and snaps back."""
         self._js(f"window.orb && window.orb.assemble({json.dumps(str(text)[:28])})")
+
+    def explode(self, on: bool = True) -> None:
+        """GUI thread: open the reactor into its layers and leave it open, or put it together.
+        The other looks have no layers to leave open; they play their show instead."""
+        on = str(bool(on)).lower()
+        self._js(f"window.orb && (window.orb.isApart ? window.orb.explode({on}) : {on} && window.orb.assemble('CORE'))")
 
     def set_state(self, state: str) -> None:
         self._js(f"window.orb && window.orb.setState({state.lower()!r})")
@@ -820,6 +832,15 @@ class FloatingOrb(QWidget):
             return
         self._log.append(line)
         del self._log[:-6]
+
+    def setVisible(self, on: bool) -> None:
+        # A frameless tool window of fixed size comes up 20 points too high the first time macOS
+        # shows it (the height of the title bar it does not have), which left the start-up rings
+        # centred below the orb. Put it back where it was placed.
+        spot = self.pos()
+        super().setVisible(on)
+        if on and self.pos() != spot:
+            self.move(spot)
 
     def showEvent(self, e) -> None:
         super().showEvent(e)
@@ -1668,6 +1689,8 @@ class FloatingOrb(QWidget):
                     self.hub_toggled.emit)
         m.addAction("Minimise panel" if self.expanded else "Expand panel",
                     self.toggle_expanded)
+        m.addAction("Show the core", lambda: self.core_requested.emit(True))
+        m.addAction("Put the core together", lambda: self.core_requested.emit(False))
         m.addAction("Hide orb", lambda: self.set_hidden(True))
         m.addAction("Wake", self.wake_requested.emit)
         m.addAction("Unmute mic" if self.muted else "Mute mic",

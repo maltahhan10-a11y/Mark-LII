@@ -249,6 +249,8 @@ class _SysMetrics:
 _metrics = _SysMetrics()
 
 class HudCanvas(QWidget):
+    core_requested = pyqtSignal(bool)            # the button: open the reactor up, or put it together
+
     def __init__(self, face_path: str, assistant_name: str = "J.A.R.V.I.S", parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
@@ -313,6 +315,12 @@ class HudCanvas(QWidget):
         self._tmr.timeout.connect(self._beat)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
+        from hub_cards import button
+        self._apart = False
+        self._core_b = button("Show the core", icon="layers")
+        self._core_b.setParent(self)
+        self._core_b.hide()
+        self._core_b.clicked.connect(lambda: self.core_requested.emit(not self._apart))
         T.bus.changed.connect(self._push_theme)
 
     # ── 3D hub (WebEngine) ────────────────────────────────────────────────
@@ -340,7 +348,7 @@ class HudCanvas(QWidget):
     def _page_url(html: Path):
         from PyQt6.QtCore import QUrl
         u = QUrl.fromLocalFile(str(html))
-        u.setQuery("hub")                        # the exploded core is one page for both places
+        u.setQuery("hub")                        # the Helix Core is one page for both places
         return u
 
     def use_page(self, html: Path) -> None:
@@ -387,8 +395,30 @@ class HudCanvas(QWidget):
         import json as _json
         self._js(f"window.hub.assemble({_json.dumps(str(text)[:28])})")
 
+    def explode(self, on: bool = True) -> None:
+        """GUI thread: open the reactor into its labelled layers and leave it open, or put it together."""
+        self._apart = bool(on)
+        self._core_b.setText(" Put the core together" if self._apart else " Show the core")
+        self._place_core_button()
+        on = str(self._apart).lower()
+        self._js(f"window.hub.isApart ? window.hub.explode({on}) : {on} && window.hub.assemble('CORE')")
+
+    def _place_core_button(self) -> None:
+        b = self._core_b
+        b.setVisible(_ov.hud_style() == "exploded" and self._web is not None)
+        b.adjustSize()
+        b.move(self.width() - b.width() - 18, self.height() - b.height() - 18)
+        b.raise_()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place_core_button()
+
     def _push_all(self) -> None:
         self._push_theme()
+        self._apart = False                      # a new page starts whole
+        self._core_b.setText(" Show the core")
+        self._place_core_button()
         self._js(f"window.hub.setName({self._assistant_name_v!r})")
         self._js(f"window.hub.setMuted({str(bool(self._muted)).lower()})")
         self._js(f"window.hub.setState({self._state.lower()!r})")
@@ -412,9 +442,11 @@ class HudCanvas(QWidget):
         if abs(self._live_amp - self._web_level) > 0.01:
             self._web_level = self._live_amp
             self._js(f"window.hub.setLevel({self._web_level:.3f})")
-        if C.PRI != self._web_accent:
-            self._web_accent = C.PRI
-            self._js(f"window.hub.setAccent({C.PRI!r})")
+        from core import look
+        glow = look.glow(C.PRI, _ov.hud_style())
+        if glow != self._web_accent:
+            self._web_accent = glow
+            self._js(f"window.hub.setAccent({glow!r})")
         parts = _ov.reactor_colors()
         if parts != getattr(self, "_web_parts", None):
             self._web_parts = parts
@@ -1274,6 +1306,8 @@ class MainWindow(QMainWindow):
         self.orb.mute_toggled.connect(self._toggle_mute)
         self.orb.interrupt_requested.connect(self._do_interrupt)
         self.orb.quit_requested.connect(self._quit_everything)
+        self.orb.core_requested.connect(self._show_core)
+        self.hud.core_requested.connect(self._show_core)
         self.orb.position_changed.connect(
             lambda x, y: _write_config_key("orb_pos", [x, y])
         )
@@ -1943,6 +1977,11 @@ class MainWindow(QMainWindow):
         title = f"Good {part}" + (f", {name}" if name else "") if part != "night" else f"Welcome back{', ' + name if name else ''}"
         self._headsup.show(title, body, "info", timeout=8, key="welcome")
         self.orb._js("window.orb && window.orb.pulse()")
+
+    def _show_core(self, on: bool) -> None:
+        """The orb and the hub open and close together, so either one can be used to close it."""
+        self.orb.explode(on)
+        self.hud.explode(on)
 
     def _cycle_graphics(self) -> None:
         from hub_power import MODES

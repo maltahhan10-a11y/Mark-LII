@@ -176,6 +176,8 @@ S("hub_open", "Open JARVIS's dashboard, at a section if named", "hub_control", {
 S("hub_close", "Close JARVIS's dashboard", "hub_control", {"action": "close"}, (), ["hide the hub", "close the dashboard"])
 S("orb_hide", "Hide the floating orb", "orb_control", {"action": "hide"}, (), ["hide yourself", "hide the orb"])
 S("orb_show", "Show the floating orb", "orb_control", {"action": "show"}, (), ["come back", "show the orb"])
+S("core_open", "Open JARVIS's reactor core up into its layers", "reactor_show", {"action": "open"}, (), ["show me the core", "open up the core", "explode the reactor"])
+S("core_close", "Put JARVIS's reactor core back together", "reactor_show", {"action": "close"}, (), ["close the core", "put the core back together", "assemble the reactor"])
 S("look_screen", "Look at the screen and answer about it", "screen_process", {"angle": "screen"}, [T("text", "the question", False)],
   ["what's on my screen", "look at my screen", "what does this error mean"], "answer")
 S("look_camera", "Look through the camera and answer", "screen_process", {"angle": "camera"}, [T("text", "the question", False)], ["what am i holding", "how do i look"], "answer")

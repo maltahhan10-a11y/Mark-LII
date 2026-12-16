@@ -15,6 +15,7 @@ SCALE_MIN, SCALE_MAX = 0.55, 2.6
 THEME_ACCENT = {"graphite": "#6cb2eb", "midnight": "#7f9cff", "carbon": "#d4d7de", "pine": "#5fc49a", "ember": "#e89a62",
                 "paper": "#2563d6", "classic": "#00d4ff"}
 OLD_DEFAULT = "#00d4ff"
+HELIX_CYAN = "#38e8ff"                          # what the Helix Core glows unless the user picked an accent of their own
 
 
 def accent(cfg: dict) -> str:
@@ -24,6 +25,12 @@ def accent(cfg: dict) -> str:
     if len(chosen) == 7 and chosen.startswith("#") and (chosen != OLD_DEFAULT or "ui_theme" in cfg):
         return chosen
     return THEME_ACCENT[theme]
+
+
+def glow(colour: str, style: str = "exploded") -> str:
+    """The reactor's own light. The Helix Core has its cyan; an accent that is not just a theme's default replaces it."""
+    c = str(colour or "").lower()
+    return HELIX_CYAN if style == "exploded" and (c in THEME_ACCENT.values() or not c) else colour
 
 
 def scale(raw) -> float:

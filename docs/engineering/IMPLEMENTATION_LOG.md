@@ -128,3 +128,11 @@ Everything from the research PDF, with what was chosen where it gave options. Me
 | Login services | Written, not switched on | The parts start in 1 to 2 seconds; resident they would hold over 1 GB all day. `python -m core.services install` turns them on |
 
 Not done: noise removal (the PDF says only if it lowers misses), always-on screen recorders, Theatre.js, Blender parts, Windows-MCP.
+
+## 2026-12-17 — Helix Core replaces the exploded reactor
+- `orb3d/exploded` is now plain three.js (React, fiber, drei, postprocessing and GSAP are gone; the page went from 1.4 MB to 0.65 MB). `parts.js` shapes, `metal.js` one shared metal material and the studio reflections, `light.js` glowing parts, `iris.js` shutter, `states.js` the spec's state table and springs, `helix.js` assembly and motion, `film.js` bloom, rays, streak, grade, `view.js` camera, `callouts.js` labels, `main.js` page, pacing and the names Python calls.
+- At rest JARVIS is LISTENING all day, so a quiet "listening" shows the spec's idle and the first voice wakes it.
+- "Show me the core" / "close the core" (`core_open`, `core_close` -> `reactor_show`), a button in the hub, and the orb's menu. The glow is the spec's cyan unless the user picked an accent; the start-up rings use the same colour.
+- Start-up rings sat 20 points below the orb: macOS lifts a frameless fixed-size tool window by a title bar the first time it is shown. `FloatingOrb.setVisible` puts it back.
+- Measured with `tools/reactor_bench.py` on the M5 Air, on battery in Low Power Mode, same web view as the app (old -> new): speaking 30 -> 60 fps (the old page never got past 30); page code 1.7 -> 0.9 ms a frame; renderer memory 214 MB and growing -> 124 MB and flat; orb graphics time 1.8 -> 1.5 ms, hub 4.5 -> 4.7 ms at low clocks (at full clocks 0.23 ms and 2.4 ms). CPU at rest is unchanged (42% of one core in the harness, of which about 10% is the harness); speaking costs more than before (70% against 42%) because it draws twice as many pictures.
+- Left out: the equaliser's real frequency bands (Python sends one loudness), the optional spin-up sound.

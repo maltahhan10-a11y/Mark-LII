@@ -56,6 +56,8 @@ _EXACT = {
     "hub_close": r"(?:hide|close) (?:the |your )?(?:hub|dashboard)",
     "orb_hide": r"hide yourself|hide the orb|go away",
     "orb_show": r"come back|show (?:yourself|the orb)",
+    "core_open": r"(?:show|open|explode)(?: me)?(?: up)? (?:the |your )?(?:(?:helix|reactor) )?core(?: up)?|explode the reactor",
+    "core_close": r"(?:close|assemble) (?:the |your )?(?:(?:helix|reactor) )?core|put (?:the |your )?(?:core|reactor) (?:back )?together|assemble the reactor",
     "globe": r"(?:show|open)(?: me)? the (?:globe|world map)",
     "close_window": r"close (?:this|the) window", "minimize": r"minimi[sz]e(?: this| it| the window)?",
     "maximize": r"maximi[sz]e(?: this| it| the window)?", "show_desktop": r"show (?:me )?(?:my|the) desktop",

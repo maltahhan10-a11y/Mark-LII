@@ -64,7 +64,7 @@ def launch(argv: list[str] | None = None) -> bool:
     if not wanted(cfg, settings):
         return False
     from core import look as _look
-    look = {"accent": _look.accent(cfg), "orb_pos": cfg.get("orb_pos"), "light": cfg.get("ui_theme") == "paper",
+    look = {"accent": _look.glow(_look.accent(cfg), cfg.get("hud_style") or "exploded"), "orb_pos": cfg.get("orb_pos"), "light": cfg.get("ui_theme") == "paper",
             "orb_scale": cfg.get("orb_scale", 1.0), "sound": bool(settings.get("sound", True))}
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
     try:

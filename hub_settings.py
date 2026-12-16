@@ -101,8 +101,8 @@ class AppearancePage(Page):
         self.section("Reactor")
         self._seg("Behind it", "", "backdrop", (("clean", "Plain"), ("grid", "Grid")))
         import overlay
-        g = Segments([("exploded", "Exploded core"), ("clean", "Clean"), ("full", "Full")], overlay.hud_style()); g.picked.connect(lambda v: win._apply_control("hud_style", v))
-        self.add(row("Detail", "The exploded core opens at rest and snaps together when you speak. Clean keeps the housing, coils, core and one ring.", g))
+        g = Segments([("exploded", "Helix Core"), ("clean", "Clean"), ("full", "Full")], overlay.hud_style()); g.picked.connect(lambda v: win._apply_control("hud_style", v))
+        self.add(row("Detail", "The Helix Core is ten moving layers; say \"show me the core\" to open it up. Clean keeps the housing, coils, core and one ring.", g))
         self._parts = QWidget(); self._parts.setStyleSheet("background: transparent;")
         self._pl = QHBoxLayout(self._parts); self._pl.setContentsMargins(0, 0, 0, 0); self._pl.setSpacing(6)
         self.add(row("Materials", "Copper coils, brass fittings, steel housing, drum.", self._parts))
