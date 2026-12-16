@@ -66,6 +66,9 @@ from core import boot as _boot
 if __name__ == "__main__":
     import threading as _threading
     _boot.launch()
+    from core import crash_guard as _crash_guard
+    if _crash_guard.start():                # the last run ended without saying goodbye
+        print(f"[JARVIS] {_crash_guard.explain(_crash_guard.last)}")
 
     def _check_network() -> None:
         from core import net
@@ -913,6 +916,7 @@ TOOL_DECLARATIONS = [
             "deletes or signs, and you must ask the user and re-call with approved=true only on a "
             "clear yes. continue = keep going on the last goal. stop = drop what it is doing. "
             "Use for 'look at my screen and fix it', 'solve the problem on my screen', 'take over', "
+            "'go into screen control' (do, text='screen control'; it answers [READY] and you ask what to do), "
             "'do it for me', 'copy the text on screen', 'what is this product', 'click on…', "
             "'type … into …'."
         ),
@@ -2578,6 +2582,8 @@ class JarvisLive:
                     await asyncio.sleep(1.5)
                     await asyncio.to_thread(plugin_host.shutdown_all)   # e.g. the power-down cinematic
                     import os as _os
+                    from core import crash_guard
+                    crash_guard.clean_exit()
                     _os._exit(0)
                 asyncio.create_task(_do_shutdown())
 
@@ -3682,7 +3688,13 @@ def main():
             print("\nShutting down...")
 
     threading.Thread(target=runner, daemon=True).start()
+    from core import crash_guard
+    if crash_guard.last:
+        note = crash_guard.explain(crash_guard.last)
+        ui.write_log(f"SYS: {note}")
+        ui.notify("Back after an unexpected stop", note, "info", timeout=12)
     ui.root.mainloop()
+    crash_guard.clean_exit()
 
 
 if __name__ == "__main__":

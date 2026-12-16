@@ -4495,6 +4495,8 @@ class MainWindow(QMainWindow):
                 self._gesture_engine.stop()
         except Exception:
             pass
+        from core import crash_guard
+        crash_guard.clean_exit()
         QApplication.instance().quit()
         os._exit(0)
 

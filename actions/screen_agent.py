@@ -42,13 +42,15 @@ from __future__ import annotations
 import io
 import json
 import re
+import sys
 import threading
 import time
+import traceback
 from dataclasses import dataclass, field
 
 from core import ax, models
 from core import confirm as confirm_gate
-from core import escape_stop
+from core import crash_guard, escape_stop
 from core.lazy_import import LazyModule, available
 
 pyautogui = LazyModule("pyautogui")
@@ -406,6 +408,8 @@ Rules:
 
 
 def _ax_wanted() -> bool:
+    if "screen control" in str((crash_guard.last or {}).get("doing", "")):
+        return False                     # reading the tree took the last run down: use the screenshot this time
     try:
         from memory.config_manager import load_api_keys
         if load_api_keys().get("screen_agent_ax") is False:
@@ -564,6 +568,54 @@ def stop() -> str:
     return "Stopping."
 
 
+# "Go into screen control" names the mode, not a job. Sent into the loop as a
+# goal it has nothing to finish, so it would wander; ask what to do instead.
+_MODE = re.compile(
+    r"^\W*(?:please\s+)?(?:(?:open|start|enter|begin|activate|enable|turn on|switch to|go (?:in)?to|launch)\s+)?(?:the\s+|your\s+)?"
+    r"(?:screen[\s-]*control(?:\s+mode)?|screen[\s-]*agent|computer[\s-]*control|take\s*over(?:\s+(?:my|the)\s+(?:screen|mac|computer))?"
+    r"|(?:take\s+)?control(?:\s+of)?\s+(?:my|the)\s+(?:screen|mac|computer))(?:\s+mode)?\W*$", re.I)
+
+
+def _just_the_mode(goal: str) -> bool:
+    return bool(_MODE.match(goal.strip()))
+
+
+def problem() -> str:
+    """What macOS still has to allow before the screen can be driven, in words the user can act on; "" when ready."""
+    if sys.platform != "darwin" or not ax.available():
+        return ""
+    missing = []
+    if not ax.trusted():
+        missing.append("Accessibility (to click and type)")
+    try:
+        import Quartz
+        if not Quartz.CGPreflightScreenCaptureAccess():
+            missing.append("Screen Recording (to see the screen)")
+            Quartz.CGRequestScreenCaptureAccess()             # adds JARVIS to the list, so there is a switch to turn on
+    except Exception:
+        pass
+    if not missing:
+        return ""
+    return ("I can't control the screen yet. macOS has not given me " + " or ".join(missing)
+            + ". Turn on Jarvis (or Python) in System Settings, Privacy & Security, then ask me again.")
+
+
+def _step_aside(player, log) -> str:
+    """Get the hub off the screen and the user's app in front of it. Returns that app's name."""
+    if player is not None and getattr(player, "hub_visible", False):
+        try:
+            player.hide_hub()
+            end = time.monotonic() + 1.5
+            while player.hub_visible and time.monotonic() < end:
+                time.sleep(0.03)
+        except Exception as exc:
+            log(f"could not hide the hub: {exc}")
+    pid, name = ax.target_app()
+    if pid:
+        ax.activate(pid)
+    return name
+
+
 def do(goal: str, max_steps: int = MAX_STEPS, player=None, allow_irreversible: bool = False) -> str:
     """Take over the screen until `goal` is met. Returns what to tell the user."""
     global _last_run
@@ -571,6 +623,14 @@ def do(goal: str, max_steps: int = MAX_STEPS, player=None, allow_irreversible: b
         return "What should I do on the screen?"
     if not _PYAUTOGUI:
         return "I can see the screen but can't control it -- pyautogui isn't installed."
+    blocked = problem()
+    if blocked:
+        return blocked
+    if _just_the_mode(goal):
+        name = _step_aside(player, print)
+        where = f"{name} is in front. " if name else ""
+        return (f"[READY] Screen control is on. {where}Ask the user what they want done there, then call "
+                "screen_agent(action='do', text=<that job>).")
     if not _busy.acquire(blocking=False):
         return "I'm already working on the screen. Say stop if you want me to drop it."
 
@@ -585,85 +645,107 @@ def do(goal: str, max_steps: int = MAX_STEPS, player=None, allow_irreversible: b
     run = _Run(goal)
     _last_run = run
     _stop.clear()
-    stop_escape = escape_stop.start(_stop.set)               # Escape twice stops it, from anywhere
-    use_ax = _ax_wanted()
-    pointer = _mouse_pos()
+    stop_escape = None
     try:
-        pyautogui.FAILSAFE = True
-        log(f"taking over: {goal}" + (" (reading the accessibility tree; Escape twice or moving the mouse stops me)"
-                                       if use_ax else " (looking at the screen)"))
-        for i in range(1, max(1, min(max_steps, 25)) + 1):
-            if _stop.is_set():
-                return f"Stopped after {i - 1} step(s). " + _recap(run)
-            if _user_moved(pointer):
-                return "You moved the mouse, so I've stopped and handed it back. " + _recap(run)
-            if use_ax:
-                snap = ax.snapshot()
-                if snap.usable:
-                    log(f"read {len(snap.elements)} elements of {snap.app} in {snap.took_ms:.0f} ms")
-                    got = _ax_round(goal, run, snap, i, max_steps, allow_irreversible, log)
-                    if got is _CONTINUE:
-                        if _own_pointer_move.is_set():          # an element with no press action was clicked at its centre
-                            _own_pointer_move.clear()
-                            pointer = _mouse_pos()
-                        continue
-                    if got is not None:
-                        return got
-                else:
-                    log(f"{snap.error or snap.app + ' shows too little to read'}: using the screenshot")
-            data, mime, _ = _capture()
-            history = "\n".join(f"{n}. {s}" for n, s in enumerate(run.steps[-8:], 1)) or "(none yet)"
-            prompt = (f"{_SYSTEM}\nGOAL: {goal}\n"
-                      + ("The user has already approved irreversible actions for this goal.\n"
-                         if allow_irreversible else "")
-                      + f"STEPS SO FAR:\n{history}\n\nThis is step {i} of at most {max_steps}. "
-                      "Decide the next single action.")
-            try:
-                step = _json(_ask("vision", data, mime, prompt, json_out=True))
-            except Exception as exc:
-                return f"I lost sight of the screen ({exc}). " + _recap(run)
-            act = str(step.get("action") or "").lower()
-            thought = str(step.get("thought") or "")[:160]
-            if not act:
-                run.steps.append("no decision")
-                continue
-
-            if act in ("done", "ask", "fail"):
-                msg = str(step.get("text") or thought or act).strip()
-                run.steps.append(f"{act}: {msg[:80]}")
-                log(f"{act}: {msg}")
-                if act == "done":
-                    return f"Done. {msg}"
-                if act == "ask":
-                    return (f"[NEEDS_USER] {msg} -- ask the user, and if they say yes call "
-                            f"screen_agent(action='do', goal=..., approved=true) to carry on.")
-                return f"I couldn't finish: {msg} " + _recap(run)
-
-            # A click on a send/buy/delete control that the user did not
-            # pre-approve gets turned into a question.
-            if (not allow_irreversible and act in ("click", "double_click", "press", "hotkey")
-                    and _IRREVERSIBLE.search(thought)):
-                return (f"[NEEDS_USER] I'm about to: {thought}. That can't be undone -- ask the "
-                        "user to confirm, then call screen_agent(action='do', goal=..., "
-                        "approved=true).")
-
-            try:
-                record = _execute(step)
-            except Exception as exc:
-                record = f"{act} failed: {exc}"
-                if "fail-safe" in str(exc).lower() or "failsafe" in str(exc).lower():
-                    return "You moved the mouse into the corner, so I've stopped. " + _recap(run)
-            run.steps.append(f"{record} -- {thought}")
-            log(f"step {i}: {record}")
-            time.sleep(STEP_SETTLE_S)
-            pointer = _mouse_pos()                            # our own pointer move is not the user's
-
-        return (f"I've done {len(run.steps)} steps and it isn't finished yet. " + _recap(run)
-                + " Say continue to keep going.")
+        with crash_guard.doing(f"screen control: {goal[:80]}"):
+            stop_escape = escape_stop.start(_stop.set)           # Escape twice stops it, from anywhere
+            _step_aside(player, log)
+            return _drive(goal, run, max_steps, allow_irreversible, log)
+    except Exception as exc:
+        traceback.print_exc()
+        log(f"stopped by an error: {exc}")
+        return f"Screen control hit a problem and stopped: {exc}. I'm still running. " + _recap(run)
     finally:
         if stop_escape:
             stop_escape()
         _busy.release()
+
+
+def _drive(goal: str, run: "_Run", max_steps: int, allow_irreversible: bool, log) -> str:
+    """The perception-action loop itself; do() owns the lock, the stop key and the error handling."""
+    use_ax = _ax_wanted()
+    pointer = _mouse_pos()
+    pyautogui.FAILSAFE = True
+    log(f"taking over: {goal}" + (" (reading the accessibility tree; Escape twice or moving the mouse stops me)"
+                                   if use_ax else " (looking at the screen)"))
+    for i in range(1, max(1, min(max_steps, 25)) + 1):
+        if _stop.is_set():
+            return f"Stopped after {i - 1} step(s). " + _recap(run)
+        if _user_moved(pointer):
+            return "You moved the mouse, so I've stopped and handed it back. " + _recap(run)
+        if use_ax:
+            snap = _read_tree(log)
+            if snap is not None and snap.usable:
+                log(f"read {len(snap.elements)} elements of {snap.app} in {snap.took_ms:.0f} ms")
+                got = _ax_round(goal, run, snap, i, max_steps, allow_irreversible, log)
+                if got is _CONTINUE:
+                    if _own_pointer_move.is_set():          # an element with no press action was clicked at its centre
+                        _own_pointer_move.clear()
+                        pointer = _mouse_pos()
+                    continue
+                if got is not None:
+                    return got
+            else:
+                log(f"{(snap.error or snap.app + ' shows too little to read') if snap else 'the window could not be read'}: "
+                    "using the screenshot")
+        data, mime, _ = _capture()
+        history = "\n".join(f"{n}. {s}" for n, s in enumerate(run.steps[-8:], 1)) or "(none yet)"
+        prompt = (f"{_SYSTEM}\nGOAL: {goal}\n"
+                  + ("The user has already approved irreversible actions for this goal.\n"
+                     if allow_irreversible else "")
+                  + f"STEPS SO FAR:\n{history}\n\nThis is step {i} of at most {max_steps}. "
+                  "Decide the next single action.")
+        try:
+            step = _json(_ask("vision", data, mime, prompt, json_out=True))
+        except Exception as exc:
+            return f"I lost sight of the screen ({exc}). " + _recap(run)
+        act = str(step.get("action") or "").lower()
+        thought = str(step.get("thought") or "")[:160]
+        if not act:
+            run.steps.append("no decision")
+            continue
+
+        if act in ("done", "ask", "fail"):
+            msg = str(step.get("text") or thought or act).strip()
+            run.steps.append(f"{act}: {msg[:80]}")
+            log(f"{act}: {msg}")
+            if act == "done":
+                return f"Done. {msg}"
+            if act == "ask":
+                return (f"[NEEDS_USER] {msg} -- ask the user, and if they say yes call "
+                        f"screen_agent(action='do', goal=..., approved=true) to carry on.")
+            return f"I couldn't finish: {msg} " + _recap(run)
+
+        # A click on a send/buy/delete control that the user did not
+        # pre-approve gets turned into a question.
+        if (not allow_irreversible and act in ("click", "double_click", "press", "hotkey")
+                and _IRREVERSIBLE.search(thought)):
+            return (f"[NEEDS_USER] I'm about to: {thought}. That can't be undone -- ask the "
+                    "user to confirm, then call screen_agent(action='do', goal=..., "
+                    "approved=true).")
+
+        try:
+            record = _execute(step)
+        except Exception as exc:
+            record = f"{act} failed: {exc}"
+            if "fail-safe" in str(exc).lower() or "failsafe" in str(exc).lower():
+                return "You moved the mouse into the corner, so I've stopped. " + _recap(run)
+        run.steps.append(f"{record} -- {thought}")
+        log(f"step {i}: {record}")
+        time.sleep(STEP_SETTLE_S)
+        pointer = _mouse_pos()                            # our own pointer move is not the user's
+
+    return (f"I've done {len(run.steps)} steps and it isn't finished yet. " + _recap(run)
+            + " Say continue to keep going.")
+
+
+def _read_tree(log) -> "ax.Snapshot | None":
+    """The front window's tree, or None when reading it failed (the caller then looks instead)."""
+    try:
+        return ax.snapshot()
+    except Exception as exc:
+        log(f"reading the window failed ({exc})")
+        return None
 
 
 def _recap(run: _Run) -> str:

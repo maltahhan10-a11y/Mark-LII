@@ -150,6 +150,8 @@ def test_do_stops_when_the_user_moves_the_mouse_and_uses_the_tree_first(world, m
     monkeypatch.setattr(sa, "_PYAUTOGUI", True)
     monkeypatch.setattr(sa, "pyautogui", type("P", (), {"FAILSAFE": True})())
     monkeypatch.setattr(sa, "_ax_wanted", lambda: True)
+    monkeypatch.setattr(sa, "problem", lambda: "")
+    monkeypatch.setattr(sa, "_step_aside", lambda *a: "Notes")
     monkeypatch.setattr(escape_stop, "start", lambda cb: None)
     pos = [(100.0, 100.0)]
     monkeypatch.setattr(sa, "_mouse_pos", lambda: pos[0])

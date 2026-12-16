@@ -12,9 +12,15 @@ Needs Accessibility permission for the app JARVIS runs in (System Settings >
 Privacy & Security > Accessibility); trusted() says whether it is there. Apps
 that expose little (games, canvases, some web views) give a short tree, and
 Snapshot.usable tells the caller to fall back to looking.
+
+JARVIS's own windows are never read. Asked about its own process, macOS answers
+on the calling thread by running AppKit, Qt and Chromium there, and Chromium
+aborts the whole app when that thread is not its own. _app_element() refuses;
+snapshot() reads the app behind JARVIS instead (target_app).
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 import time
@@ -41,6 +47,8 @@ EDITABLE = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"
 MIN_USABLE = 2                     # fewer actionable elements than this: the app is not describing itself
 _ATTRS = ("AXRole", "AXTitle", "AXValue", "AXDescription", "AXEnabled", "AXPosition", "AXSize", "AXChildren",
           "AXSubrole", "AXIdentifier", "AXHelp", "AXPlaceholderValue")
+
+_primed: set[int] = set()
 
 
 @dataclass
@@ -222,7 +230,53 @@ def front_app() -> tuple[int, str]:
     return (int(app.processIdentifier()), str(app.localizedName() or "")) if app else (0, "")
 
 
+def _windows_front_to_back() -> list[dict]:
+    import Quartz
+    opts = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
+    return list(Quartz.CGWindowListCopyWindowInfo(opts, Quartz.kCGNullWindowID) or [])
+
+
+def target_app() -> tuple[int, str]:
+    """(pid, name) of the app a screen task is about: the front app, or the one right behind JARVIS."""
+    if not _OK:
+        return 0, ""
+    pid, name = front_app()
+    if pid and pid != os.getpid():
+        return pid, name
+    try:
+        for w in _windows_front_to_back():
+            owner, b = int(w.get("kCGWindowOwnerPID", 0)), w.get("kCGWindowBounds") or {}
+            if owner and owner != os.getpid() and int(w.get("kCGWindowLayer", 1)) == 0 \
+                    and float(w.get("kCGWindowAlpha", 1)) > 0.05 and b.get("Width", 0) > 120 and b.get("Height", 0) > 90:
+                return owner, str(w.get("kCGWindowOwnerName") or "")
+    except Exception as exc:
+        print(f"[AX] no window list: {exc}")
+    return 0, ""
+
+
+def activate(pid: int, wait_s: float = 1.2) -> bool:
+    """Bring an app to the front and wait until it is there."""
+    if not _OK or not pid or pid == os.getpid():
+        return False
+    app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    if app is None:
+        return False
+    app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end:
+        if front_app()[0] == pid:
+            return True
+        time.sleep(0.04)
+    return front_app()[0] == pid
+
+
+class OwnWindow(RuntimeError):
+    """Reading our own process through this API would abort it."""
+
+
 def _app_element(pid: int):
+    if not pid or pid == os.getpid():
+        raise OwnWindow("that is JARVIS's own window")
     el = AS.AXUIElementCreateApplication(pid)
     AS.AXUIElementSetMessagingTimeout(el, 0.25)           # a hung app must not hang us
     return el
@@ -245,13 +299,23 @@ def snapshot(pid: int = 0, scope: str = "window", budget_s: float = 0.9, max_nod
         return snap.index()
     name = ""
     if not pid:
-        pid, name = front_app()
+        pid, name = target_app()
+        if not pid:
+            snap.error = "there is no app window behind JARVIS to work in"
+            return snap.index()
+    elif pid == os.getpid():
+        snap.app, snap.pid, snap.error = "JARVIS", pid, "that is JARVIS's own window"
+        return snap.index()
     else:
         for a in AppKit.NSWorkspace.sharedWorkspace().runningApplications():
             if int(a.processIdentifier()) == pid:
                 name = str(a.localizedName() or ""); break
     snap.app, snap.pid = name, pid
     app = _app_element(pid)
+    if pid not in _primed:                                 # Electron apps hide their content until something asks for it
+        _primed.add(pid)
+        if AS.AXUIElementSetAttributeValue(app, "AXManualAccessibility", True) == 0:
+            time.sleep(0.15)
     root = _attr(app, "AXFocusedWindow")
     if root is None:
         wins = _attr(app, "AXWindows")
@@ -337,7 +401,9 @@ def menu(path: str, pid: int = 0) -> str:
     """Press a menu item by its path, e.g. "File > Save As…" (case and ellipsis do not matter)."""
     if not _OK:
         return "menus are not available here"
-    pid = pid or front_app()[0]
+    pid = pid or target_app()[0]
+    if not pid or pid == os.getpid():
+        return f"could not find the menu “{path}”: no app in front but JARVIS"
     node = _attr(_app_element(pid), "AXMenuBar")
     steps = [_norm(p) for p in re.split(r"\s*(?:>|›|→|/)\s*", path) if p.strip()]
     if node is None or not steps:

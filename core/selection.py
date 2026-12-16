@@ -14,6 +14,7 @@ again restoring the clipboard afterwards.
 """
 from __future__ import annotations
 
+import os
 import time
 
 try:
@@ -48,6 +49,8 @@ def front_app() -> tuple[int, str]:
 
 
 def _ax_selection(pid: int) -> str:
+    if not pid or pid == os.getpid():
+        return ""                        # our own window: this call would run Chromium on the wrong thread and abort
     try:
         app = AS.AXUIElementCreateApplication(pid)
         if pid not in _primed:
