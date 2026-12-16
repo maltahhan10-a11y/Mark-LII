@@ -1,0 +1,7 @@
+/* Graphite, until the hub sends its theme (theme.js applyTheme). Every page draws its colours from here. */
+@font-face{font-family:Rajdhani;font-weight:600;src:url(fonts/Rajdhani-SemiBold.ttf)}
+@font-face{font-family:JBM;src:url(fonts/JetBrainsMono.ttf)}
+:root{--pri:#6cb2eb;--on-pri:#0b0d0f;--bg:#101215;--sunk:#0b0d0f;--surf:#16191d;--raise:#1e2227;--line:#282d34;--line2:#3a414a;--text:#e9ebee;--text2:#a8afb9;--text3:#727b87;
+  --warn:#d8b25c;--bad:#e4717a;--good:#58b98a;--r:9px;--rs:6px;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif}
+[data-ic]{display:inline-grid;place-items:center;font-style:normal}[data-ic] svg,svg{display:block}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}::-webkit-scrollbar-track{background:none}

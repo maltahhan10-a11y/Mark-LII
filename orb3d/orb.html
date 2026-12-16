@@ -1,15 +1,14 @@
 <!doctype html><html><head><meta charset="utf-8">
-<style>@font-face{font-family:Orbitron;src:url(fonts/Orbitron.ttf)}
-#asm{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font-family:Orbitron,Rajdhani,sans-serif;font-weight:700;white-space:nowrap;color:#fff;opacity:0;pointer-events:none;z-index:9;text-shadow:0 0 6px var(--asm,#00d4ff),0 0 18px var(--asm,#00d4ff),0 0 42px var(--asm,#00d4ff);transition:opacity .12s}
+<style>#asm{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;font-weight:600;white-space:nowrap;color:#fff;opacity:0;pointer-events:none;z-index:9;text-shadow:0 1px 8px rgba(0,0,0,.8),0 0 18px color-mix(in srgb,var(--asm,#6cb2eb) 60%,transparent);transition:opacity .12s}
 html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden}canvas{display:block;position:fixed;left:0;top:0;width:100%!important;height:100%!important}</style>
 </head><body><script src="three.min.js"></script><script src="fx.js"></script><script src="reactor.js"></script><script src="plugins.js"></script><script>
 // The floating orb: the reactor (reactor.js) on a transparent, click-through
 // window, bloomed in alpha mode so its light falls on whatever is behind it.
-// idle and listening follow the accent the user picks; the rest are state
-// colours and stay put (orange is "talking" whatever the theme).
+// The light is the accent the user picks. It changes colour only when something is
+// different: amber while working something out, red with the microphone off, dim asleep.
 const L = hex => FX.lin(THREE, hex);
-const PAL = {idle:null, speaking:0xff6b00, muted:0xff3366, thinking:0x7c4dff, processing:0xffcc00, listening:null, sleeping:0x1f3f57};
-let accent = L(0x00d4ff), muted = false;
+const PAL = {idle:null, speaking:null, muted:0xd8525c, thinking:0xd8a24c, processing:0xd8a24c, listening:null, sleeping:0x3a4650};
+let accent = L(0x6cb2eb), muted = false;
 let color = accent.clone(), target = color.clone();
 const colourFor = s => muted ? L(PAL.muted) : (PAL[s] ? L(PAL[s]) : accent.clone());
 let level = 0, levelDisp = 0, energy = 0.45, energyT = 0.45, mode = 'idle', waveT = 9;
@@ -140,20 +139,20 @@ const MAXPX = 30;
 // ── assembly word: decodes in the middle while the reactor is apart ───────
 const asmEl = document.createElement('div'); asmEl.id = 'asm'; document.body.appendChild(asmEl);
 let asmWord = '', asmShown = '';
-const GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&*+<>/\\=';
+const GLYPHS = 'abcdefghijklmnopqrstuvwxyz';
 function asmTick(){
   const ph = R.asmPhase();
   if (ph < 0) { if (asmEl.style.opacity !== '0') asmEl.style.opacity = '0'; return; }
   const vis = ph > .18 && ph < .7, settle = Math.min(1, Math.max(0, (ph - .2) / .25));
   asmEl.style.opacity = vis ? String(Math.min(1, (ph - .18) * 12, (.7 - ph) * 12)) : '0';
-  asmEl.style.letterSpacing = (.55 - .3 * settle) + 'em';
+  asmEl.style.letterSpacing = (.2 - .18 * settle) + 'em';
   const n = Math.floor(settle * asmWord.length * 1.05);           // decode left to right
   let s = ''; for (let i = 0; i < asmWord.length; i++) s += (i < n || asmWord[i] === ' ') ? asmWord[i] : GLYPHS[(Math.random() * GLYPHS.length) | 0];
   if (s !== asmShown) { asmShown = s; asmEl.textContent = s; }
 }
 function assembleWith(text){
   if (calm) { waveT = 0; energy = 1.6; return; }
-  asmWord = String(text || 'ONLINE').toUpperCase().slice(0, 28);
+  asmWord = String(text || 'Online').slice(0, 28);
   const fit = Math.min(MAXPX, (innerWidth * .82) / Math.max(4, asmWord.length * .95));
   asmEl.style.fontSize = Math.max(9, fit) + 'px';
   R.assemble(); asmDone = false;
@@ -230,21 +229,22 @@ function frame(now){
   const plugBusy = JP.frame(t, dt, {color, energy, level: levelDisp, amp, mode, waveT});
   bloom.render(scene, cam);
   // Every web frame makes Qt recomposite a translucent window, so the
-  // frame rate IS the cost: 30 while active, 20 at rest, 6 asleep.
+  // frame rate IS the cost: 30 while active, 10 at rest (the clean look turns
+  // a degree a second then, so ten frames are as smooth as thirty).
   // Standby LISTENING is the resting state, not activity: only speech,
   // thought, sound or a wave in flight earn full frame rate.
   const busy = mode==='speaking'||mode==='thinking'||mode==='processing'||levelDisp>0.05||waveT<1||burstT>=0||handsSeen>0
     ||(timer && timerU.uUrgent.value > .05)||plugBusy||R.asmPhase() >= 0||blinkT >= 0;
   if (busy) lastBusy = now;
-  const deep = now - lastBusy > 45000;
-  // Smooth first: a rotating object below ~20 fps reads as lag, so eco and
-  // idle save by frame cost (1x pixels) long before they save by frame rate.
+  const deep = now - lastBusy > 45000, rest = clean && !pet && !timer && now - lastBusy > 2500;
+  // Smooth first: something visibly rotating below ~20 fps reads as lag, so eco and
+  // the full look save by frame cost (1x pixels) long before they save by frame rate.
   // The short showpieces -- taking apart, snapping together, a wave, a timer
   // landing -- last seconds and move fast: they get every refresh.
   const show = !eco && (R.asmPhase() >= 0 || waveT < 1 || burstT >= 0 || R.booting() || (R.sleeping() && !R.sleepSettled()));
   const settled = R.sleepSettled();                      // asleep and apart: turning at 6 degrees a second, drawn at pixel ratio 1
   if (settled !== wasSettled) { wasSettled = settled; renderer.setPixelRatio((eco || settled) ? 1 : Math.min(devicePixelRatio, 1.5)); resize(); }
-  interval = show ? 16.6 : settled ? (eco ? 50 : 33.3) : busy ? 33.3 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
+  interval = show ? 16.6 : settled ? (eco ? 66.7 : 50) : busy ? 33.3 : rest ? 100 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
 }
 requestAnimationFrame(frame);
 </script></body></html>

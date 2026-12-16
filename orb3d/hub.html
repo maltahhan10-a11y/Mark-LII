@@ -1,76 +1,61 @@
 <!doctype html><html><head><meta charset="utf-8">
 <style>
-@font-face{font-family:Orbitron;src:url(fonts/Orbitron.ttf)}
-@font-face{font-family:Rajdhani;font-weight:500;src:url(fonts/Rajdhani-Medium.ttf)}
 @font-face{font-family:Rajdhani;font-weight:600;src:url(fonts/Rajdhani-SemiBold.ttf)}
-@font-face{font-family:Rajdhani;font-weight:700;src:url(fonts/Rajdhani-Bold.ttf)}
 @font-face{font-family:JBM;src:url(fonts/JetBrainsMono.ttf)}
-:root{--pri:#00d4ff;--state:#00d4ff}
-html,body{margin:0;width:100%;height:100%;background:#010509;overflow:hidden;font-family:Rajdhani,"Avenir Next",sans-serif;user-select:none;color:var(--pri)}
+/* Every colour comes from the hub's theme (setTheme); these are Graphite's. */
+:root{--pri:#6cb2eb;--state:#6cb2eb;--stage:#101215;--line:#282d34;--text:#e9ebee;--text2:#a8afb9;--text3:#727b87;--asm:var(--pri);
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif}
+html,body{margin:0;width:100%;height:100%;background:var(--stage);overflow:hidden;font-family:var(--font);user-select:none;color:var(--text)}
 canvas{display:block;position:fixed;left:0;top:0;width:100%!important;height:100%!important}
 #ui{position:fixed;inset:0;pointer-events:none}
-:root{--asm:var(--pri)}
-#asm{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font-family:Orbitron,Rajdhani,sans-serif;font-weight:700;white-space:nowrap;color:#fff;opacity:0;pointer-events:none;z-index:9;text-shadow:0 0 6px var(--asm,#00d4ff),0 0 18px var(--asm,#00d4ff),0 0 42px var(--asm,#00d4ff);transition:opacity .12s}
-.corner{position:absolute;width:38px;height:38px;border:2px solid var(--pri);opacity:.9;filter:drop-shadow(0 0 6px var(--pri));transition:width .35s,height .35s}
-.corner.tl{left:12px;top:12px;border-right:0;border-bottom:0}.corner.tr{right:12px;top:12px;border-left:0;border-bottom:0}
-.corner.bl{left:12px;bottom:12px;border-right:0;border-top:0}.corner.br{right:12px;bottom:12px;border-left:0;border-top:0}
-.corner::after{content:"";position:absolute;width:6px;height:6px;background:var(--pri);box-shadow:0 0 8px var(--pri)}
-.corner.tl::after{left:-4px;top:-4px}.corner.tr::after{right:-4px;top:-4px}.corner.bl::after{left:-4px;bottom:-4px}.corner.br::after{right:-4px;bottom:-4px}
-#rim{position:absolute;inset:0;opacity:0;transition:opacity .5s;
-  background:conic-gradient(from var(--spin),var(--state),transparent 25%,#7c4dff 50%,transparent 75%,var(--state));
-  -webkit-mask:linear-gradient(#000,#000) content-box,linear-gradient(#000,#000);-webkit-mask-composite:xor;padding:2px}
-@property --spin{syntax:'<angle>';inherits:false;initial-value:0deg}
-#rim{animation:spin 5s linear infinite}@keyframes spin{to{--spin:360deg}}
-#scan{position:absolute;left:0;right:0;height:120px;top:-120px;background:linear-gradient(transparent,color-mix(in srgb,var(--pri) 7%,transparent),transparent);animation:scan 7s linear infinite}
-@keyframes scan{to{top:100%}}
-.clean #scan,.clean #rim{animation:none}.clean #scan{display:none}.clean #badge .dot{animation:none}
+#asm{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font-weight:600;white-space:nowrap;color:#fff;opacity:0;pointer-events:none;z-index:9;
+  text-shadow:0 1px 14px rgba(0,0,0,.75),0 0 26px color-mix(in srgb,var(--asm) 55%,transparent);transition:opacity .12s}
 #lead{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .28s}#lead.on{opacity:1;transition:opacity .5s .1s}
-#lead path{fill:none;stroke:var(--pri);stroke-width:1;opacity:.55}#lead circle{fill:var(--pri);opacity:.8}
-.lbl{position:absolute;font-family:JBM,monospace;font-size:10px;letter-spacing:.22em;color:var(--pri);opacity:0;transition:opacity .28s;white-space:nowrap;text-shadow:0 0 6px #010509}
-.lbl.on{opacity:.85;transition:opacity .5s .1s}
-#vig{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.55) 100%)}
+#lead path{fill:none;stroke:var(--text3);stroke-width:1;opacity:.7}#lead circle{fill:var(--pri);opacity:.9}
+.lbl{position:absolute;font-size:12px;color:var(--text2);opacity:0;transition:opacity .28s;white-space:nowrap;text-transform:lowercase}.lbl::first-letter{text-transform:uppercase}
+.lbl.on{opacity:1;transition:opacity .5s .1s}
+#vig{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 52%,color-mix(in srgb,var(--stage) 78%,transparent) 100%)}
 #name,#sub{display:none}
-#name{position:absolute;left:50%;transform:translateX(-50%);top:5.5%;font-family:Orbitron,sans-serif;font-weight:700;font-size:15px;letter-spacing:.55em;
-  text-shadow:0 0 12px var(--pri),0 0 2px #fff;opacity:.95;padding:6px 18px 6px calc(18px + .55em);background:radial-gradient(ellipse,rgba(1,5,9,.85) 30%,transparent 72%)}
-#sub{position:absolute;left:50%;transform:translateX(-50%);top:calc(5.5% + 32px);text-shadow:0 0 6px #010509,0 0 12px #010509;font-size:10px;font-weight:600;letter-spacing:.38em;opacity:.55;white-space:nowrap}
-#badge{position:absolute;left:50%;transform:translateX(-50%);bottom:12.5%;padding:6px 22px 5px;border:1px solid var(--state);border-radius:999px;
-  background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(0,0,0,.35));backdrop-filter:blur(6px);color:var(--state);
-  font-family:Orbitron,sans-serif;font-size:11px;font-weight:700;letter-spacing:.3em;white-space:nowrap;
-  box-shadow:0 0 18px color-mix(in srgb,var(--state) 45%,transparent),inset 0 0 12px color-mix(in srgb,var(--state) 25%,transparent);transition:color .3s,border-color .3s,box-shadow .3s}
-#badge .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--state);box-shadow:0 0 10px var(--state);margin-right:10px;vertical-align:1px;animation:blink 1.1s ease-in-out infinite}
-@keyframes blink{50%{opacity:.25}}
-#wave{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(12.5% - 34px);display:flex;gap:2px;align-items:center;height:26px}
-#wave i{display:block;width:3px;height:2px;border-radius:2px;background:var(--state);box-shadow:0 0 6px var(--state)}
-#hand{position:absolute;left:22px;bottom:22px;font-size:12px;font-weight:700;letter-spacing:.16em;opacity:0;transition:opacity .3s;text-shadow:0 0 8px var(--pri)}
-.panel{position:absolute;font-family:JBM,monospace;font-size:9.5px;line-height:1.75;letter-spacing:.06em;opacity:.8}
-.panel b{font-family:Rajdhani;font-weight:700;font-size:10px;letter-spacing:.24em;opacity:.6;display:block;margin-bottom:2px}
-.panel .bar{display:inline-block;width:52px;height:4px;margin-left:6px;vertical-align:1px;background:rgba(255,255,255,.08);position:relative;overflow:hidden;border-radius:2px}
-.panel .bar i{position:absolute;left:0;top:0;bottom:0;background:var(--pri);box-shadow:0 0 6px var(--pri);transition:width .6s}
-#tele{right:26px;top:22px;text-align:right}
-#sys{left:26px;top:22px}
+/* under the reactor: the voice as a line while there is one, then what was said */
+#under{position:absolute;left:50%;transform:translateX(-50%);bottom:7%;width:min(620px,78%);display:flex;flex-direction:column;align-items:center;gap:12px}
+#wave{display:flex;gap:3px;align-items:center;height:26px;opacity:0;transition:opacity .35s}
+#wave.on{opacity:1}
+#wave i{display:block;width:2px;height:2px;border-radius:2px;background:var(--state)}
+#cap{font-size:16px;line-height:1.45;text-align:center;color:var(--text);opacity:0;transition:opacity .4s;text-wrap:balance;max-height:4.4em;overflow:hidden}
+#cap.on{opacity:1}
+#badge{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--text2)}
+#badge .dot{width:7px;height:7px;border-radius:50%;background:var(--state);transition:background .3s}
+#hand{position:absolute;left:24px;bottom:22px;font-size:13px;color:var(--text2);opacity:0;transition:opacity .3s}
+/* the full instrument only: real figures, in the corners */
+.panel{position:absolute;font-size:12px;line-height:1.75;color:var(--text2);font-variant-numeric:tabular-nums;white-space:pre}
+.panel b{font-weight:500;color:var(--text3);display:block;margin-bottom:2px}
+.panel .bar{display:inline-block;width:52px;height:3px;margin-left:8px;vertical-align:3px;background:var(--line);position:relative;overflow:hidden;border-radius:2px}
+.panel .bar i{position:absolute;left:0;top:0;bottom:0;background:var(--pri);transition:width .6s}
+#tele{right:24px;top:20px;text-align:right}#sys{left:24px;top:20px}
+.clean #tele,.clean #sys{display:none}
 </style>
 </head><body><script src="three.min.js"></script><script src="fx.js"></script><script src="reactor.js"></script><script src="plugins.js"></script>
 <div id="ui">
-  <div id="scan"></div><div id="vig"></div><div id="rim"></div><svg id="lead"></svg>
-  <div class="corner tl"></div><div class="corner tr"></div><div class="corner bl"></div><div class="corner br"></div>
-  <div id="name">J.A.R.V.I.S</div>
-  <div id="sub">JUST A RATHER VERY INTELLIGENT SYSTEM</div>
-  <div class="panel" id="sys"><b>CORE</b><span id="sysBody"></span></div>
+  <div id="vig"></div><svg id="lead"></svg>
+  <div id="name"></div>
+  <div class="panel" id="sys"><b>Reactor</b><span id="sysBody"></span></div>
   <div class="panel" id="tele"></div>
-  <div id="badge"><span class="dot"></span><span id="badgeTxt">INITIALISING</span></div>
-  <div id="wave"></div>
+  <div id="under"><div id="cap"></div><div id="wave"></div><div id="badge"><span class="dot"></span><span id="badgeTxt">Starting</span></div></div>
   <div id="hand"></div>
 </div>
 <script>
 // The hub: the reactor at desk scale inside an instrument. Everything that
 // moves in bulk is a shader (instrument rings, dust, holotable, plasma);
 // JavaScript only advances a clock and eases a handful of numbers.
-// Cost rules: nothing renders while hidden; 30 fps active, 24 at rest,
-// 8 asleep; pixel ratio capped; bloom runs at half resolution and below.
+// Cost rules: nothing renders while hidden; 30 fps while something happens,
+// 10 at rest (the clean reactor hardly moves then); pixel ratio capped; bloom
+// runs at half resolution and below.
 const L = hex => FX.lin(THREE, hex);
-const PAL = {idle:null, speaking:0xff6b00, muted:0xff3366, thinking:0x7c4dff, processing:0xffcc00, listening:0x00ff88, sleeping:0x1f3f57, initialising:null};
-const CSSPAL = {speaking:'#ff6b00', muted:'#ff3366', thinking:'#b18cff', processing:'#ffcc00', listening:'#00ff88', sleeping:'#3f6f8f'};
-let accentHex = '#00d4ff', accent = L(accentHex);
+// One light, the theme's accent. It changes colour only to say something is different: amber while
+// working something out, red with the microphone off, dim asleep. Listening and speaking move instead.
+const PAL = {idle:null, speaking:null, listening:null, muted:0xd8525c, thinking:0xd8a24c, processing:0xd8a24c, sleeping:0x3a4650, initialising:null};
+const CSSPAL = {muted:'#e4717a', thinking:'#d8b25c', processing:'#d8b25c', sleeping:'#727b87'};
+let accentHex = '#6cb2eb', accent = L(accentHex);
 let color = accent.clone(), target = color.clone();
 let level = 0, levelDisp = 0, energy = 0.45, energyT = 0.45, mode = 'initialising', muted = false, waveT = 9;
 let visible = true, running = false, hands = 0, pose = '', handTint = 0;
@@ -78,7 +63,7 @@ const mouse = {x:0, y:0, tx:0, ty:0};
 
 const renderer = new THREE.WebGLRenderer({antialias:false, powerPreference:"high-performance"});
 window.renderer = renderer;
-renderer.setClearColor(0x010509, 1); renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
+renderer.setClearColor(L(0x101215), 1); renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
 document.body.insertBefore(renderer.domElement, document.getElementById('ui'));
 const scene = new THREE.Scene();
 scene.environment = FX.studioEnv(THREE, renderer);
@@ -117,8 +102,9 @@ const hudOuter = FX.hudMaterial(THREE, {variant:1, inner:.7, alpha:.5});
 const ringO = new THREE.Mesh(new THREE.PlaneGeometry(9.4, 9.4), hudOuter); ringO.position.z = -1.6; hud.add(ringO);
 timed.push(hudOuter);
 // crosshair ticks
+const ticks = [];
 for(const [w,h,x,y] of [[1.6,0.01,-4.6,0],[1.6,0.01,4.6,0],[0.01,1.2,0,-4.2],[0.01,1.2,0,4.2]]){
-  const m = new THREE.MeshBasicMaterial(FX.additive(THREE,{color:color.clone(), opacity:.35})); const l = new THREE.Mesh(new THREE.PlaneGeometry(w,h), m); l.position.set(x,y,-1.2); hud.add(l); R.colored.push([m, 1.2]); }
+  const m = new THREE.MeshBasicMaterial(FX.additive(THREE,{color:color.clone(), opacity:.35})); const l = new THREE.Mesh(new THREE.PlaneGeometry(w,h), m); l.position.set(x,y,-1.2); hud.add(l); ticks.push(l); R.colored.push([m, 1.2]); }
 // ripples from the core while listening
 const ripples = []; for(let i=0;i<3;i++){ const m = new THREE.MeshBasicMaterial(FX.additive(THREE,{color:color.clone(), opacity:0}));
   const r = new THREE.Mesh(new THREE.RingGeometry(.985, 1, 128), m); r.position.z = -0.5; hud.add(r); R.colored.push([m, 2]); ripples.push({m:r, t:i/3}); }
@@ -148,16 +134,15 @@ for(let i=0;i<3;i++){ const s = R.sprite(0.22, 0.9, color); R.colored.push([s.ma
 
 // ── DOM ───────────────────────────────────────────────────────────────────
 const $ = id => document.getElementById(id);
-const badge = $('badge'), badgeTxt = $('badgeTxt'), nameEl = $('name'), handEl = $('hand'), rim = $('rim'), tele = $('tele'), sysBody = $('sysBody');
+const badge = $('badge'), badgeTxt = $('badgeTxt'), nameEl = $('name'), handEl = $('hand'), tele = $('tele'), sysBody = $('sysBody');
 const wave = $('wave'), bars = []; for(let i=0;i<40;i++){ const b=document.createElement('i'); wave.appendChild(b); bars.push(b); }
-const corners = [...document.querySelectorAll('.corner')];
 const root = document.documentElement.style;
 function applyCSS(){ root.setProperty('--pri', accentHex); root.setProperty('--state', muted ? CSSPAL.muted : (CSSPAL[mode] || accentHex)); }
-const LABEL = {speaking:'SPEAKING', thinking:'THINKING', processing:'PROCESSING', listening:'LISTENING', sleeping:'STANDBY', idle:'ONLINE', initialising:'INITIALISING'};
-function refreshBadge(){ badgeTxt.textContent = muted ? 'MUTED' : (LABEL[mode] || mode.toUpperCase()); applyCSS(); }
+const LABEL = {speaking:'Speaking', thinking:'Thinking', processing:'Working', listening:'Listening', sleeping:'Asleep', idle:'Ready', initialising:'Starting'};
+function refreshBadge(){ badgeTxt.textContent = muted ? 'Microphone off' : (LABEL[mode] || mode); applyCSS(); }
 let fps = 0, fpsN = 0, fpsT = 0, bootAt = performance.now();
 function sysText(){ const up = Math.floor((performance.now()-bootAt)/1000);
-  return `REACTOR  ${(energy*100).toFixed(0).padStart(3)}%<br>OUTPUT   ${(levelDisp*100).toFixed(0).padStart(3)}%<br>RENDER   ${String(fps).padStart(3)} FPS<br>UPTIME   ${String(Math.floor(up/60)).padStart(3)}:${String(up%60).padStart(2,'0')}`; }
+  return `Voice level  ${(levelDisp*100).toFixed(0)}%\nFrames  ${fps} a second\nOpen for  ${Math.floor(up/60)}:${String(up%60).padStart(2,'0')}`; }
 
 // ── API ───────────────────────────────────────────────────────────────────
 window.hub = {
@@ -170,16 +155,25 @@ window.hub = {
     else if (R.sleeping()) { leadOn(false); R.sleep(false, calm); waveT = 0; energy = 1.6; }
     if(was==='initialising') R.boot();
     refreshBadge(); },
-  setStyle(st){ clean = st !== 'full'; R.setClean(clean); document.documentElement.classList.toggle('clean', clean);
+  setStyle(st){ clean = st !== 'full'; R.setClean(clean); document.documentElement.classList.toggle('clean', clean); dress();
     bloom.uniforms.rays.value = (eco || clean) ? 0 : 1.1; R.shield.visible = !eco && !clean;
     for (const o of fullOnly) o.visible = !clean; },
+  setTheme(t){ theme = t; const st = document.documentElement.style;
+    // the glow is added light, which a white page would swallow: a light theme keeps a dark stage
+    const stage = t.light ? '#171b20' : t.bg;
+    for (const [k, v] of [['--stage', stage], ['--line', t.light ? '#2c333b' : t.border], ['--text', t.light ? '#e9ebee' : t.text],
+      ['--text2', t.light ? '#a8afb9' : t.text_med], ['--text3', t.light ? '#78818d' : t.text_dim],
+      ['--font', t.font === 'Rajdhani' ? 'Rajdhani,sans-serif' : '-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif']]) st.setProperty(k, v);
+    stageCol.copy(L(stage)); renderer.setClearColor(stageCol, 1); dress(); },
+  setCaption(s){ const c = $('cap'); clearTimeout(capT); c.textContent = String(s || '').slice(0, 260); c.classList.toggle('on', !!s);
+    if (s) capT = setTimeout(() => c.classList.remove('on'), 5000 + 45 * c.textContent.length); },
   setLevel(v){ level = Math.max(0, Math.min(1, v)); },
   setMuted(m){ muted = !!m; target = muted ? L(PAL.muted) : (PAL[mode] ? L(PAL[mode]) : accent.clone()); refreshBadge(); },
   setHands(n, p){ hands = n|0; pose = p||''; },
   setName(n){ nameEl.textContent = n || 'J.A.R.V.I.S'; },
   setAccent(hex){ accentHex = hex; accent = L(hex); if(!PAL[mode] && !muted) target = accent.clone(); applyCSS(); },
   setTelemetry(rows){   // [[label, text, pct|null], ...] or plain strings
-    tele.innerHTML = '<b>TELEMETRY</b>' + (rows||[]).map(r => {
+    tele.innerHTML = '<b>This Mac</b>' + (rows||[]).map(r => {
       if(!Array.isArray(r)) return String(r).replace(/</g,'&lt;');
       const [k, v, p] = r, bar = (p==null) ? '' : `<span class="bar"><i style="width:${Math.max(0,Math.min(100,p))}%"></i></span>`;
       return `${String(k).replace(/</g,'&lt;')}  ${String(v).replace(/</g,'&lt;')}${bar}`; }).join('<br>'); },
@@ -195,25 +189,29 @@ window.hub = {
       bloom.uniforms.grain.value = eco ? 0 : .018; R.shield.visible = !eco && !clean; }
     powerPaused = !!p.paused; if (!powerPaused && visible && !running){ running = true; last = performance.now(); requestAnimationFrame(frame); } },
 };
+let theme = null, capT = 0; const stageCol = L(0x101215);
+// What stands behind the reactor: nothing, or the lattice and the floor grid.
+function dress(){ const grid = !!theme && theme.backdrop === 'grid' || !clean; back.visible = table.visible = grid;
+  for (const l of ticks) l.visible = !clean; }
 let camZ = 13.5, eco = false, powerPaused = false, calm = false, clean = true, sleepTimer = 0, sleepSpin = 0, wasSettled = false, vt = 0, lastBusy = performance.now();
 const MAXPX = 64;
 // ── assembly word: decodes in the middle while the reactor is apart ───────
 const asmEl = document.createElement('div'); asmEl.id = 'asm'; document.body.appendChild(asmEl);
 let asmWord = '', asmShown = '';
-const GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&*+<>/\\=';
+const GLYPHS = 'abcdefghijklmnopqrstuvwxyz';
 function asmTick(){
   const ph = R.asmPhase();
   if (ph < 0) { if (asmEl.style.opacity !== '0') asmEl.style.opacity = '0'; return; }
   const vis = ph > .18 && ph < .7, settle = Math.min(1, Math.max(0, (ph - .2) / .25));
   asmEl.style.opacity = vis ? String(Math.min(1, (ph - .18) * 12, (.7 - ph) * 12)) : '0';
-  asmEl.style.letterSpacing = (.55 - .3 * settle) + 'em';
+  asmEl.style.letterSpacing = (.22 - .2 * settle) + 'em';
   const n = Math.floor(settle * asmWord.length * 1.05);           // decode left to right
   let s = ''; for (let i = 0; i < asmWord.length; i++) s += (i < n || asmWord[i] === ' ') ? asmWord[i] : GLYPHS[(Math.random() * GLYPHS.length) | 0];
   if (s !== asmShown) { asmShown = s; asmEl.textContent = s; }
 }
 function assembleWith(text){
   if (calm) { waveT = 0; energy = 1.6; return; }                 // Reduce Motion: a pulse of light instead
-  asmWord = String(text || 'ONLINE').toUpperCase().slice(0, 28);
+  asmWord = String(text || 'Online').slice(0, 28);
   const fit = Math.min(MAXPX, (innerWidth * .82) / Math.max(4, asmWord.length * .95));
   asmEl.style.fontSize = Math.max(9, fit) + 'px';
   R.assemble(); asmDone = false;
@@ -301,25 +299,24 @@ function frame(now){
   sats.forEach(s=>{ s.a += s.w*(0.6+1.2*energy)*dt; const x=Math.cos(s.a)*s.r, y=Math.sin(s.a)*s.r;
     s.s.position.set(x, y*Math.cos(s.tilt), y*Math.sin(s.tilt)); s.s.scale.setScalar(0.18+0.2*amp); });
 
-  // DOM: waveform, hand readout, corners, rim; text panels at 4 Hz
-  for(let i=0;i<40;i++){ const env = Math.pow(1-Math.abs(i-19.5)/19.5, 0.6);
-    const h = muted ? 2 : Math.max(2, Math.min(26, 2 + 1.5*Math.sin(t*2.1+i*0.5) + amp*26*env*(0.5+0.5*Math.sin(t*5.2+i*0.7))));
-    bars[i].style.height = h+'px'; bars[i].style.opacity = muted ? 0.3 : 0.35 + 0.65*Math.min(h/26,1); }
+  // DOM: the voice as a line, only while there is one; hand readout; figures at 4 Hz
+  const heard = !muted && (levelDisp > .03 || mode === 'speaking');
+  wave.classList.toggle('on', heard);
+  if (heard) for(let i=0;i<40;i++){ const env = Math.pow(1-Math.abs(i-19.5)/19.5, 0.6);
+    bars[i].style.height = Math.max(2, Math.min(26, 2 + amp*26*env*(0.5+0.5*Math.sin(t*5.2+i*0.7)))) + 'px'; }
   handTint += ((hands?1:0) + (pose?0.6:0) - handTint)*(1-Math.pow(0.05,dt));
-  handEl.style.opacity = handTint > 0.02 ? Math.min(handTint,1) : 0; handEl.textContent = '✋ ' + (pose || 'HAND READY').toUpperCase();
-  const cs = (38 + 16*Math.min(handTint,1))+'px'; for(const c of corners){ c.style.width = c.style.height = cs; }
-  rim.style.opacity = Math.min(0.9, (listening?0.35:0) + (mode==='speaking'?0.3:0) + 0.5*levelDisp);
-  fpsN++; fpsT += dt; if(fpsT > 0.25){ fps = Math.round(fpsN/fpsT); fpsN = 0; fpsT = 0; sysBody.innerHTML = sysText(); }
+  handEl.style.opacity = handTint > 0.02 ? Math.min(handTint,1) : 0; handEl.textContent = pose ? 'Hand: ' + pose.toLowerCase() : 'Hand seen';
+  fpsN++; fpsT += dt; if(fpsT > 0.25){ fps = Math.round(fpsN/fpsT); fpsN = 0; fpsT = 0; if (!clean) sysBody.textContent = sysText(); }
 
   const plugBusy = JP.frame(t, dt, {color, energy, level: levelDisp, amp, mode, waveT});
   bloom.render(scene, cam);
-  const busy = mode==='speaking'||mode==='thinking'||mode==='processing'||levelDisp>0.05||waveT<1||plugBusy||R.asmPhase() >= 0;
+  const busy = Math.abs(mouse.tx-mouse.x) + Math.abs(mouse.ty-mouse.y) > .02 || energy > .6 && mode !== 'listening' || mode==='speaking'||mode==='thinking'||mode==='processing'||levelDisp>0.05||waveT<1||plugBusy||R.asmPhase() >= 0;
   const settled = R.sleepSettled();                          // asleep and apart: 30 fps at pixel ratio 1
   if (settled !== wasSettled) { wasSettled = settled; renderer.setPixelRatio((eco || settled) ? 1 : Math.min(devicePixelRatio, 1.25)); resize(); if (settled) leadOn(true); }
   if (busy) lastBusy = now;
-  const deep = now - lastBusy > 45000;
+  const deep = now - lastBusy > 45000, rest = clean && now - lastBusy > 2500;      // the clean reactor turns a degree a second: 10 fps is smooth
   const show = !eco && (R.asmPhase() >= 0 || waveT < 1 || R.booting() || (R.sleeping() && !R.sleepSettled()));      // seconds long, fast: every refresh
-  interval = show ? 16.6 : settled ? (eco ? 50 : 33.3) : busy ? 33.3 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
+  interval = show ? 16.6 : settled ? (eco ? 66.7 : 50) : busy ? 33.3 : rest ? 100 : (mode==='sleeping' || deep) ? (eco ? 66.7 : 50) : (eco ? 50 : 33.3);
 }
 running = true; requestAnimationFrame(frame);
 </script></body></html>

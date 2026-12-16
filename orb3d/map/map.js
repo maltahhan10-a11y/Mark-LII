@@ -41,10 +41,10 @@
   }
 
   // ── the look: OpenFreeMap "liberty" by day, recoloured for night ─────
-  const N = {bg: "#0a1222", res: "#0f1a2e", park: "#0f3d2b", wood: "#0d3324", grass: "#11402d", water: "#0a2c55", wline: "#1560a8",
-    sand: "#29251a", ice: "#1c2a3d", bld: "#17233b", motor: "#f5a524", trunk: "#f0c552", sec: "#8291b8", minor: "#26334f",
-    path: "#34476b", casing: "#050b17", rail: "#3a4868", border: "#9a7cf0", text: "#e2eaff", halo: "#08101e", road: "#a7b6da",
-    wtext: "#71b8ff", poi: "#ffc98a"};
+  const N = {bg: "#14181d", res: "#171c22", park: "#1b2b25", wood: "#182722", grass: "#1c2d26", water: "#12283a", wline: "#27506f",
+    sand: "#262520", ice: "#242c34", bld: "#20262d", motor: "#b98d4a", trunk: "#a98f58", sec: "#6b7684", minor: "#333c47",
+    path: "#3b4551", casing: "#0e1115", rail: "#454f5b", border: "#8891a0", text: "#dfe4ea", halo: "#101318", road: "#a5afbb",
+    wtext: "#7fa9c9", poi: "#c9b08a"};
   function nightStyle(base) {
     const s = JSON.parse(JSON.stringify(base));
     for (const l of s.layers) {
@@ -53,26 +53,26 @@
       else if (l.type === "raster") { p["raster-opacity"] = 0.07; p["raster-saturation"] = -0.7; }
       else if (l.type === "fill") {
         const c = /water/.test(id) ? N.water : /park/.test(id) ? N.park : /wood/.test(id) ? N.wood : /grass|pitch|cemetery|wetland|track/.test(id) ? N.grass
-          : /sand/.test(id) ? N.sand : /ice/.test(id) ? N.ice : /hospital/.test(id) ? "#2b1628" : /school/.test(id) ? "#1f1d3a"
-          : /building/.test(id) ? N.bld : /aeroway/.test(id) ? "#18213a" : N.res;
+          : /sand/.test(id) ? N.sand : /ice/.test(id) ? N.ice : /hospital/.test(id) ? "#2a2227" : /school/.test(id) ? "#23252d"
+          : /building/.test(id) ? N.bld : /aeroway/.test(id) ? "#1d232a" : N.res;
         p["fill-color"] = c;
-        if ("fill-outline-color" in p) p["fill-outline-color"] = /park/.test(id) ? "#1d7a52" : c;
-        if (p["fill-pattern"]) { delete p["fill-pattern"]; p["fill-color"] = "#1a2541"; }
+        if ("fill-outline-color" in p) p["fill-outline-color"] = /park/.test(id) ? "#35584a" : c;
+        if (p["fill-pattern"]) { delete p["fill-pattern"]; p["fill-color"] = "#1f262e"; }
       } else if (l.type === "fill-extrusion") {          // towers lit from below, taller = brighter
-        p["fill-extrusion-color"] = ["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 0], 0, "#1a2742", 25, "#22396a", 80, "#2f58a8", 200, "#4f86ff"];
+        p["fill-extrusion-color"] = ["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 0], 0, "#232a32", 25, "#2b343e", 80, "#3a4653", 200, "#566575"];
         p["fill-extrusion-opacity"] = 0.9;
       } else if (l.type === "line") {
         p["line-color"] = /casing/.test(id) ? N.casing : /water/.test(id) ? N.wline : /motorway/.test(id) ? N.motor
           : /trunk_primary/.test(id) ? N.trunk : /secondary_tertiary/.test(id) ? N.sec : /rail/.test(id) ? N.rail
-          : /path|pedestrian/.test(id) ? N.path : /boundary/.test(id) ? N.border : /aeroway/.test(id) ? "#2a3654"
-          : /park_outline/.test(id) ? "#1d7a52" : N.minor;
+          : /path|pedestrian/.test(id) ? N.path : /boundary/.test(id) ? N.border : /aeroway/.test(id) ? "#2c343d"
+          : /park_outline/.test(id) ? "#35584a" : N.minor;
         if (/^tunnel/.test(id)) p["line-opacity"] = 0.45;
       } else if (l.type === "symbol" && !/shield|one_way/.test(id)) {
         p["text-color"] = /water/.test(id) ? N.wtext : /poi|airport/.test(id) ? N.poi : /highway-name/.test(id) ? N.road : N.text;
         p["text-halo-color"] = N.halo; p["text-halo-width"] = 1.3; p["text-halo-blur"] = 0.4;
       }
     }
-    s.light = {anchor: "viewport", color: "#bcd4ff", intensity: 0.38};
+    s.light = {anchor: "viewport", color: "#dfe6ee", intensity: 0.38};
     return s;
   }
   function dayStyle(base) {

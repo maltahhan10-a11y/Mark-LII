@@ -1,39 +1,36 @@
-"""Shared pieces for the hub's card-based tabs (Skills, Planner).
+"""Shared pieces for the hub's panels: a card, labels, buttons, fields, switches.
 
-GlassCard paints the same glass the heads-up cards use -- gradient body, top
-highlight, accent edge -- and eases a glow in on hover. One class-level timer
-drives every card's hover fade and stops as soon as no card is fading, so a
-page of fifty cards costs nothing at rest.
+Everything here reads hub_theme, so a change of theme, accent, corners or
+density reaches it at once. Cards are flat surfaces with a hairline border; the
+only movement is the border easing in under the pointer, driven by one timer
+for every card that stops as soon as none is fading.
 """
 from __future__ import annotations
 
-import math
+from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter, QPen
+from PyQt6.QtWidgets import (QAbstractButton, QButtonGroup, QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton, QScrollArea,
+                             QSlider, QVBoxLayout, QWidget)
 
-from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
-from PyQt6.QtWidgets import QLabel, QLayout, QLineEdit, QPushButton, QWidget
-
-from hub_fonts import F
+import hub_theme as T
+from hub_fonts import fit
+from hub_theme import css, rgba as _rgba
 
 
 def C():
-    from ui import C as _C
-    return _C
+    return T.C
 
 
 def rgba(hexc: str, a: int) -> str:
-    """'#00d4ff', 40 -> 'rgba(0,212,255,0.16)' for stylesheets."""
-    c = QColor(hexc)
-    return f"rgba({c.red()},{c.green()},{c.blue()},{a / 255:.3f})"
+    """'#6cb2eb', 40 -> 'rgba(108,178,235,0.157)' for stylesheets."""
+    return _rgba(hexc, a / 255)
 
 
 def qc(hexc: str, a: int = 255) -> QColor:
-    c = QColor(hexc)
-    c.setAlpha(a)
-    return c
+    return T.q(hexc, a)
 
 
-class GlassCard(QWidget):
+class Card(QWidget):
     _live: set = set()
     _tick: QTimer | None = None
 
@@ -65,12 +62,12 @@ class GlassCard(QWidget):
 
     def _animate(self, want: float) -> None:
         self._want = want
-        GlassCard._live.add(self)
-        if GlassCard._tick is None:
-            GlassCard._tick = QTimer()
-            GlassCard._tick.timeout.connect(GlassCard._step_all)
-        if not GlassCard._tick.isActive():
-            GlassCard._tick.start(16)
+        Card._live.add(self)
+        if Card._tick is None:
+            Card._tick = QTimer()
+            Card._tick.timeout.connect(Card._step_all)
+        if not Card._tick.isActive():
+            Card._tick.start(16)
 
     def enterEvent(self, e):
         self._animate(1.0)
@@ -81,81 +78,223 @@ class GlassCard(QWidget):
         super().leaveEvent(e)
 
     def paintEvent(self, _):
-        c = C()
-        col = QColor(self.accent or c.PRI)
+        c, h = T.C, self.hover
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(3, 3, -3, -3)
-        h = self.hover
-        if h > 0.01:                                      # soft outer glow
-            for k in range(3):
-                g = QColor(col); g.setAlpha(int(40 * h * (1 - k / 3)))
-                p.setPen(QPen(g, 2)); p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawRoundedRect(r.adjusted(-k, -k, k, k), self.radius + k, self.radius + k)
-        path = QPainterPath(); path.addRoundedRect(r, self.radius, self.radius)
-        body = QLinearGradient(r.topLeft(), r.bottomRight())
-        body.setColorAt(0, QColor(10, 30, 44, 215 + int(25 * h)))
-        body.setColorAt(1, QColor(2, 10, 16, 228))
-        p.fillPath(path, body)
-        wash = QRadialGradient(QPointF(r.left() + 30, r.top() + 24), max(r.width(), 60) * 0.8)
-        wash.setColorAt(0, qc(col.name(), int(22 + 30 * h))); wash.setColorAt(1, qc(col.name(), 0))
-        p.fillPath(path, wash)
-        hl = QLinearGradient(r.left(), 0, r.right(), 0)
-        for x, a in ((0, 0), (0.3, 55), (0.7, 20), (1, 0)):
-            hl.setColorAt(x, QColor(255, 255, 255, a))
-        p.setPen(QPen(hl, 1))
-        p.drawLine(QPointF(r.left() + self.radius, r.top() + 0.5), QPointF(r.right() - self.radius, r.top() + 0.5))
-        p.setPen(QPen(qc(col.name(), int(60 + 120 * h)), 1)); p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(path)
+        r = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        rad = T.radius("m")
+        p.setBrush(QColor(T.mix(c.PANEL, c.PANEL2, h)))
+        p.setPen(QPen(QColor(T.mix(c.BORDER, c.BORDER_B, h)), 1))
+        p.drawRoundedRect(r, rad, rad)
         p.end()                                   # subclasses paint on top with their own painter
 
 
 # ── small styled building blocks ─────────────────────────────────────────────
 def label(text: str, size: float = 9, color: str | None = None, display: bool = False, mono: bool = False,
-          wrap: bool = False) -> QLabel:
+          wrap: bool = False, weight=None) -> QLabel:
+    """`color` is a palette name ("TEXT_DIM", follows the theme) or a hex colour (does not)."""
     w = QLabel(text)
-    w.setFont(F(size, display=display, mono=mono))
+    fit(w, size, weight if weight is not None else 600 if display else None, mono=mono)
     w.setWordWrap(wrap)
-    w.setStyleSheet(f"color: {color or C().TEXT}; background: transparent;")
+    css(w, lambda: f"color: {getattr(T.C, color or 'TEXT', color)}; background: transparent; border: none;")
     return w
 
 
-def button(text: str, kind: str = "ghost", accent: str | None = None, h: int = 26) -> QPushButton:
-    c = C()
-    a = accent or c.PRI
-    b = QPushButton(text)
-    b.setFont(F(8))
-    b.setFixedHeight(h)
+def button(text: str, kind: str = "ghost", accent: str | None = None, h: int = 30, icon: str = "") -> QPushButton:
+    """kind: solid (the one main action), ghost (everything else), quiet (no border), danger."""
+    b = QPushButton(f" {text}" if icon else text)
+    fit(b, 8.5, 500)
+    b.setFixedHeight(T.pad(h))
     b.setCursor(Qt.CursorShape.PointingHandCursor)
-    if kind == "solid":
-        b.setStyleSheet(f"QPushButton {{ color: #ffffff; background: {rgba(a, 70)};"
-                        f" border: 1px solid {a}; border-radius: {h // 2}px; padding: 0 12px; }}"
-                        f"QPushButton:hover {{ background: {rgba(a, 120)}; }}")
-    else:
-        b.setStyleSheet(f"QPushButton {{ color: {c.TEXT}; background: rgba(255,255,255,0.04);"
-                        f" border: 1px solid {c.BORDER_B}; border-radius: {h // 2}px; padding: 0 10px; }}"
-                        f"QPushButton:hover {{ color: #ffffff; border-color: {a}; background: {rgba(a, 40)}; }}"
-                        f"QPushButton:checked {{ color: #ffffff; border-color: {a}; background: {rgba(a, 60)}; }}")
+
+    def make():
+        c, rad = T.C, T.radius("s")
+        base = f"border-radius: {rad}px; padding: 0 {T.pad(13)}px;"
+        if kind == "solid":
+            a = c.PRI if accent is None else accent
+            return (f"QPushButton {{ color: {c.ON_PRI}; background: {a}; border: none; {base} }}"
+                    f"QPushButton:hover {{ background: {T.mix(a, c.WHITE, .16)}; }} QPushButton:pressed {{ background: {T.mix(a, c.BG, .18)}; }}"
+                    f"QPushButton:disabled {{ color: {c.TEXT_DIM}; background: {c.PANEL2}; }}")
+        if kind == "danger":
+            return (f"QPushButton {{ color: {c.RED}; background: transparent; border: 1px solid {_rgba(c.RED, .45)}; {base} }}"
+                    f"QPushButton:hover {{ background: {_rgba(c.RED, .12)}; border-color: {c.RED}; }}")
+        line = "border: 1px solid transparent;" if kind == "quiet" else f"border: 1px solid {c.BORDER_B};"
+        return (f"QPushButton {{ color: {c.TEXT if kind != 'quiet' else c.TEXT_MED}; background: transparent; {line} {base} }}"
+                f"QPushButton:hover {{ color: {c.TEXT}; background: {c.PANEL2}; }} QPushButton:pressed {{ background: {c.BORDER}; }}"
+                f"QPushButton:checked {{ color: {c.PRI}; border-color: {_rgba(c.PRI, .55)}; background: {c.PRI_GHO}; }}"
+                f"QPushButton:disabled {{ color: {c.TEXT_DIM}; border-color: {c.BORDER}; }}")
+    css(b, make)
+    if icon:
+        set_icon(b, icon, "ON_PRI" if kind == "solid" else "RED" if kind == "danger" else "TEXT_MED")
     return b
 
 
-def line_edit(placeholder: str) -> QLineEdit:
-    c = C()
+def set_icon(b: QAbstractButton, name: str, role: str = "TEXT_MED", size: int = 15) -> None:
+    """An icon in a palette colour, redrawn when the theme changes."""
+    from hub_icons import icon
+    b._icon = (name, role, size)
+
+    def draw(btn=b):
+        n, r, s = btn._icon
+        btn.setIcon(icon(n, getattr(T.C, r, r), s)); btn.setIconSize(QSize(s, s))
+    draw()
+    if not getattr(b, "_icon_wired", False):
+        b._icon_wired = True
+        T.bus.changed.connect(draw)
+        b.destroyed.connect(lambda *_: _unwire(draw))
+
+
+def _unwire(fn) -> None:
+    try:
+        T.bus.changed.disconnect(fn)
+    except (TypeError, RuntimeError):
+        pass
+
+
+def icon_button(name: str, tip: str = "", size: int = 30, role: str = "TEXT_MED", checkable: bool = False) -> QPushButton:
+    b = QPushButton()
+    b.setFixedSize(size, size); b.setToolTip(tip); b.setCheckable(checkable)
+    b.setAccessibleName(tip.split("  (")[0])
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    css(b, lambda: f"QPushButton {{ background: transparent; border: none; border-radius: {T.radius('s')}px; padding: 0; }}"
+                   f"QPushButton:hover {{ background: {T.C.PANEL2}; }} QPushButton:pressed, QPushButton:checked {{ background: {T.C.BORDER}; }}")
+    set_icon(b, name, role, 16)
+    return b
+
+
+def line_edit(placeholder: str, h: int = 34) -> QLineEdit:
     e = QLineEdit()
     e.setPlaceholderText(placeholder)
-    e.setFont(F(9.5))
-    e.setFixedHeight(32)
-    e.setStyleSheet(f"QLineEdit {{ background: rgba(0,0,0,0.35); color: {c.WHITE}; border: 1px solid {c.BORDER_B};"
-                    f" border-radius: 9px; padding: 0 12px; }} QLineEdit:focus {{ border-color: {c.PRI}; }}")
+    fit(e, 9)
+    e.setFixedHeight(T.pad(h))
+    css(e, lambda: f"QLineEdit {{ background: {T.C.DARK}; color: {T.C.TEXT}; border: 1px solid {T.C.BORDER}; border-radius: {T.radius('s')}px;"
+                   f" padding: 0 11px; selection-background-color: {T.C.PRI_DIM}; placeholder-text-color: {T.C.TEXT_DIM}; }}"
+                   f"QLineEdit:focus {{ border-color: {T.C.PRI}; }}")
     return e
 
 
 def scroll_qss() -> str:
-    c = C()
+    c = T.C
     return ("QScrollArea { background: transparent; border: none; } QScrollArea > QWidget > QWidget { background: transparent; }"
-            f"QScrollBar:vertical {{ background: transparent; width: 6px; margin: 2px; }}"
-            f"QScrollBar::handle:vertical {{ background: {c.BORDER_B}; border-radius: 3px; min-height: 30px; }}"
+            "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
+            f"QScrollBar::handle:vertical {{ background: {c.BORDER_B}; border-radius: 2px; min-height: 30px; }}"
+            f"QScrollBar::handle:vertical:hover {{ background: {c.TEXT_DIM}; }}"
             "QScrollBar::add-line, QScrollBar::sub-line { height: 0; } QScrollBar::add-page, QScrollBar::sub-page { background: none; }")
+
+
+class Switch(QAbstractButton):
+    """On or off. Painted, so it follows the theme and needs no images."""
+
+    def __init__(self, on: bool = False, name: str = "", parent=None):
+        super().__init__(parent)
+        self.setCheckable(True); self.setChecked(on)
+        self.setFixedSize(38, 22); self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAccessibleName(name)
+
+    def paintEvent(self, _):
+        c, on = T.C, self.isChecked()
+        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(QPen(QColor(c.PRI if self.hasFocus() else c.PRI if on else c.BORDER_B), 1))
+        p.setBrush(QColor(c.PRI if on else c.BAR_BG)); p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        d = r.height() - 6
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(c.ON_PRI if on else c.TEXT_MED))
+        p.drawEllipse(QRectF(r.right() - d - 3 if on else r.left() + 3, r.top() + 3, d, d))
+        p.end()
+
+
+class Segments(QWidget):
+    """One choice out of a few, all in view."""
+    picked = pyqtSignal(object)
+
+    def __init__(self, options, value, parent=None):
+        super().__init__(parent)
+        lay = QHBoxLayout(self); lay.setContentsMargins(3, 3, 3, 3); lay.setSpacing(2)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        css(self, lambda: f"Segments {{ background: {T.C.DARK}; border: 1px solid {T.C.BORDER}; border-radius: {T.radius('s') + 2}px; }}")
+        self._group = QButtonGroup(self); self._group.setExclusive(True)
+        self.values = []
+        for i, (v, text) in enumerate(options):
+            b = QPushButton(text); b.setCheckable(True); fit(b, 8, 500); b.setFixedHeight(24)
+            b.setCursor(Qt.CursorShape.PointingHandCursor); b.setChecked(v == value)
+            css(b, lambda: f"QPushButton {{ color: {T.C.TEXT_MED}; background: transparent; border: none; border-radius: {T.radius('s')}px; padding: 0 12px; }}"
+                           f"QPushButton:hover {{ color: {T.C.TEXT}; }} QPushButton:checked {{ color: {T.C.TEXT}; background: {T.C.BORDER_B}; }}")
+            self._group.addButton(b, i); self.values.append(v); lay.addWidget(b)
+        self._group.idClicked.connect(lambda i: self.picked.emit(self.values[i]))
+
+    def set_value(self, v) -> None:
+        if v in self.values:
+            self._group.button(self.values.index(v)).setChecked(True)
+
+
+def slider(lo: int, hi: int, value: int, width: int = 180) -> QSlider:
+    s = QSlider(Qt.Orientation.Horizontal)
+    s.setRange(lo, hi); s.setValue(value); s.setFixedSize(width, 22)
+    css(s, lambda: f"QSlider {{ background: transparent; }} QSlider::groove:horizontal {{ height: 4px; background: {T.C.BAR_BG}; border-radius: 2px; }}"
+                   f"QSlider::sub-page:horizontal {{ background: {T.C.PRI}; border-radius: 2px; }}"
+                   f"QSlider::handle:horizontal {{ width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; background: {T.C.TEXT}; border: none; }}")
+    return s
+
+
+def rule() -> QWidget:
+    w = QWidget(); w.setFixedHeight(1)
+    w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    css(w, lambda: f"background: {T.C.BORDER};")
+    return w
+
+
+def row(title: str, detail: str, control: QWidget | None) -> QWidget:
+    """A setting: what it is on the left, the control on the right."""
+    w = QWidget(); w.setStyleSheet("background: transparent;")
+    h = QHBoxLayout(w); h.setContentsMargins(0, T.pad(9), 0, T.pad(9)); h.setSpacing(18)
+    v = QVBoxLayout(); v.setSpacing(2)
+    v.addWidget(label(title, 9, weight=500))
+    if detail:
+        v.addWidget(label(detail, 8, "TEXT_DIM", wrap=True))
+    h.addLayout(v, 1)
+    if control is not None:
+        h.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
+    return w
+
+
+class Page(QWidget):
+    """A panel made of rows: a title, one line on what it is for, and a scrolling column."""
+
+    def __init__(self, title: str, detail: str = "", width: int = 760, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setObjectName("Page")
+        css(self, lambda: f"QWidget#Page {{ background: {T.C.BG}; }}")
+        out = QVBoxLayout(self); out.setContentsMargins(0, 0, 0, 0)
+        area = QScrollArea(); area.setWidgetResizable(True); css(area, scroll_qss)
+        inner = QWidget(); inner.setStyleSheet("background: transparent;")
+        h = QHBoxLayout(inner); h.setContentsMargins(T.pad(36), T.pad(28), T.pad(36), T.pad(28))
+        col = QWidget(); col.setMaximumWidth(width); col.setStyleSheet("background: transparent;")
+        self.col = QVBoxLayout(col); self.col.setContentsMargins(0, 0, 0, 0); self.col.setSpacing(T.pad(8))
+        h.addStretch(1); h.addWidget(col, 20); h.addStretch(1)
+        area.setWidget(inner); out.addWidget(area)
+        self.head = QHBoxLayout(); self.head.setSpacing(10)
+        t = QVBoxLayout(); t.setSpacing(3)
+        t.addWidget(label(title, 15, weight=600))
+        self.detail = label(detail, 8.5, "TEXT_MED", wrap=True); self.detail.setVisible(bool(detail))
+        t.addWidget(self.detail)
+        self.head.addLayout(t, 1)
+        self.col.addLayout(self.head)
+        self.col.addSpacing(T.pad(10))
+
+    def section(self, text: str, detail: str = "") -> None:
+        self.col.addSpacing(T.pad(12))
+        self.col.addWidget(label(text, 10, weight=600))
+        if detail:
+            self.col.addWidget(label(detail, 8, "TEXT_DIM", wrap=True))
+        self.col.addWidget(rule())
+
+    def add(self, w: QWidget) -> QWidget:
+        self.col.addWidget(w)
+        return w
+
+    def finish(self) -> None:
+        self.col.addStretch(1)
 
 
 class FlowLayout(QLayout):
@@ -213,96 +352,3 @@ class FlowLayout(QLayout):
             x += hint.width() + self._sp
             line = max(line, hint.height())
         return y + line - rect.y()
-
-
-class HoloFrame(QWidget):
-    """An instrument frame for a hub panel: glass, glowing corner brackets, a
-    title strip with a live pip, and a glint that sweeps the top edge.
-
-    One class timer serves every frame; it repaints only each frame's title
-    strip, at 20 fps, and only while a frame is on screen.
-    """
-    HEAD = 24
-    _frames: set = set()
-    _tick: QTimer | None = None
-
-    def __init__(self, title: str, glyph: str = "◆", parent=None, accent: str | None = None):
-        super().__init__(parent)
-        from PyQt6.QtWidgets import QVBoxLayout
-        import time as _t
-        self.title, self.glyph, self.accent = title, glyph, accent
-        self._t0 = _t.monotonic() + (hash(title) % 1000) / 300.0     # frames glint out of step
-        self.body = QVBoxLayout(self)
-        self.body.setContentsMargins(10, self.HEAD + 6, 10, 10)
-        self.body.setSpacing(6)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-
-    @classmethod
-    def _step(cls) -> None:
-        live = [f for f in list(cls._frames) if f.isVisible()]
-        for f in live:
-            try:
-                f.update(QRect(0, 0, f.width(), cls.HEAD + 2))
-            except RuntimeError:
-                cls._frames.discard(f)
-        if not live and cls._tick is not None:
-            cls._tick.stop()
-
-    def showEvent(self, e):
-        HoloFrame._frames.add(self)
-        if HoloFrame._tick is None:
-            HoloFrame._tick = QTimer()
-            HoloFrame._tick.timeout.connect(HoloFrame._step)
-        if not HoloFrame._tick.isActive():
-            HoloFrame._tick.start(50)
-        super().showEvent(e)
-
-    def hideEvent(self, e):
-        HoloFrame._frames.discard(self)
-        super().hideEvent(e)
-
-    def paintEvent(self, ev):
-        import time as _t
-        c = C()
-        col = QColor(self.accent or c.PRI)
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        full = ev.rect().height() > self.HEAD + 4                   # a strip repaint skips the body
-        if full:
-            path = QPainterPath(); path.addRoundedRect(r, 8, 8)
-            body = QLinearGradient(r.topLeft(), r.bottomLeft())
-            body.setColorAt(0, QColor(8, 24, 34, 200)); body.setColorAt(1, QColor(2, 9, 14, 210))
-            p.fillPath(path, body)
-            p.setPen(QPen(qc(col.name(), 55), 1)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawPath(path)
-            arm = 14                                                   # corner brackets
-            p.setPen(QPen(qc(col.name(), 210), 1.6))
-            for (x, y, dx, dy) in ((r.left(), r.top(), 1, 1), (r.right(), r.top(), -1, 1),
-                                   (r.left(), r.bottom(), 1, -1), (r.right(), r.bottom(), -1, -1)):
-                p.drawLine(QPointF(x, y + dy * 6), QPointF(x, y + dy * arm))
-                p.drawLine(QPointF(x + dx * 6, y), QPointF(x + dx * arm, y))
-        # title strip
-        hr = QRectF(r.left() + 1, r.top() + 1, r.width() - 2, self.HEAD)
-        strip = QLinearGradient(hr.left(), 0, hr.right(), 0)
-        strip.setColorAt(0, qc(col.name(), 46)); strip.setColorAt(0.6, qc(col.name(), 8)); strip.setColorAt(1, qc(col.name(), 0))
-        p.fillRect(hr.adjusted(0, 0, 0, -1), QColor(5, 16, 24))
-        p.fillRect(hr.adjusted(0, 0, 0, -1), strip)
-        under = QLinearGradient(hr.left(), 0, hr.right(), 0)
-        under.setColorAt(0, qc(col.name(), 200)); under.setColorAt(0.5, qc(col.name(), 60)); under.setColorAt(1, qc(col.name(), 0))
-        p.setPen(QPen(under, 1)); p.drawLine(QPointF(hr.left() + 6, hr.bottom()), QPointF(hr.right() - 6, hr.bottom()))
-        p.setFont(F(7.5, mono=True)); p.setPen(qc(col.name(), 235))
-        p.drawText(hr.adjusted(12, 0, -30, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                   f"{self.glyph}  {self.title}")
-        now = _t.monotonic() - self._t0
-        pip = 0.5 + 0.5 * math.sin(now * 3.0)                          # live pip
-        g = QRadialGradient(QPointF(hr.right() - 14, hr.center().y()), 7)
-        g.setColorAt(0, qc(col.name(), int(140 + 115 * pip))); g.setColorAt(1, qc(col.name(), 0))
-        p.setPen(Qt.PenStyle.NoPen); p.setBrush(g); p.drawEllipse(QPointF(hr.right() - 14, hr.center().y()), 7, 7)
-        ph = (now % 4.5) / 1.4                                         # a glint every 4.5 s, 1.4 s long
-        if ph < 1.0:
-            gx = hr.left() + (hr.width() + 120) * ph - 60
-            gl = QLinearGradient(gx - 60, 0, gx + 60, 0)
-            gl.setColorAt(0, qc("#ffffff", 0)); gl.setColorAt(0.5, qc("#ffffff", 150)); gl.setColorAt(1, qc("#ffffff", 0))
-            p.setPen(QPen(gl, 1.4)); p.drawLine(QPointF(max(hr.left() + 6, gx - 60), hr.bottom()),
-                                                 QPointF(min(hr.right() - 6, gx + 60), hr.bottom()))
-        p.end()

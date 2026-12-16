@@ -10,10 +10,10 @@ Missions pushed by ``plugins.agent_team`` (via ``set_mission``) add the
 current job's title, theme and per-agent steps.
 
 Cost model (spec: docs/ui/AGENTIC_COMMAND_CENTER.md): no always-on repaint
-loop. A 500 ms timer runs only while the tab is visible (showEvent /
-hideEvent), the paint is a pure function of a cached snapshot, and the
-widget repaints only when a signature of that snapshot changes. The event
-feed advances by sequence cursor over the public ``recent_events`` API.
+loop. A 750 ms snapshot timer runs only while visible; a 42 ms paint timer
+runs only during real RUNNING work and full graphics mode. Both stop on hide,
+eco or pause. Painting is a pure function of a cached snapshot; the event
+feed advances by sequence cursor over ``recent_events``.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ import time
 from collections import deque
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
-from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QWidget
 
 from hub_fonts import F as _F
@@ -60,7 +60,8 @@ PIPELINE = (
     ("DONE",    ("COMPLETED", "CANCELLED")),
 )
 
-REFRESH_MS = 500
+REFRESH_MS = 750
+INFERENCE_REFRESH_S = 2.0
 
 
 def _theme_pair(theme: str) -> tuple[QColor, QColor]:
@@ -178,11 +179,21 @@ class CommandCenter(QWidget):
         self._inf: dict = {}
         self._feed: deque = deque(maxlen=200)
         self._feed_seq = 0
+        self._last_inf_at = 0.0
+        self._pulse_phase = 0.0
+        self._agent_rects: list[tuple[QRectF, dict]] = []
+        self._selected_agent = ""
+        self._hover_agent = ""
+        self._eco = False
+        self._paused = False
         self._flags = {"engine": True, "registry": True, "inference": True}
         self._sig = None
         self._tmr = QTimer(self)
         self._tmr.setInterval(REFRESH_MS)
         self._tmr.timeout.connect(self._step)
+        self._anim = QTimer(self)
+        self._anim.setInterval(42)
+        self._anim.timeout.connect(self._animate)
         self._refresh(include_inference=False)   # data for a first paint
         self._tmr.stop()
 
@@ -226,13 +237,16 @@ class CommandCenter(QWidget):
         except Exception:
             self._flags["registry"] = False
             self._reg = {"version": -1, "agents": [], "orchestrator": {}}
-        if include_inference:
+        now = time.monotonic()
+        if include_inference or now - self._last_inf_at >= INFERENCE_REFRESH_S:
             try:
                 self._inf = self._get_inference() or {}
                 self._flags["inference"] = True
             except Exception:
                 self._flags["inference"] = False
                 self._inf = {}
+            finally:
+                self._last_inf_at = now
 
     def _signature(self):
         return (
@@ -246,7 +260,10 @@ class CommandCenter(QWidget):
         )
 
     def _step(self) -> None:
+        if self._paused:
+            return
         self._refresh()
+        self._sync_animation()
         sig = self._signature()
         if sig != self._sig:
             self._sig = sig
@@ -256,11 +273,75 @@ class CommandCenter(QWidget):
     def showEvent(self, ev):
         super().showEvent(ev)
         self._step()
-        self._tmr.start()
+        if not self._paused:
+            self._tmr.start()
+            self._sync_animation()
 
     def hideEvent(self, ev):
         self._tmr.stop()
+        self._anim.stop()
         super().hideEvent(ev)
+
+    def _has_running_work(self) -> bool:
+        return any(t.status == "RUNNING" for t in self._tasks)
+
+    def _sync_animation(self) -> None:
+        if self.isVisible() and self._has_running_work() and not self._eco and not self._paused:
+            if not self._anim.isActive():
+                self._anim.start()
+        else:
+            self._anim.stop()
+
+    def _animate(self) -> None:
+        # Time-based phase keeps motion smooth across small timer delays.
+        self._pulse_phase = (time.monotonic() * 0.23) % 1.0
+        self.update()
+
+    def set_power_state(self, state: dict) -> None:
+        """Follow the shared graphics policy: eco calms motion, paused stops polling."""
+        state = state or {}
+        self._eco = bool(state.get("eco"))
+        self._paused = bool(state.get("paused"))
+        if self._paused or not self.isVisible():
+            self._tmr.stop()
+            self._anim.stop()
+        else:
+            if not self._tmr.isActive():
+                self._tmr.start()
+            self._sync_animation()
+        self.update()
+
+    def mouseMoveEvent(self, ev):
+        hit = next(((rect, agent) for rect, agent in self._agent_rects
+                    if rect.contains(ev.position())), None)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if hit
+                       else Qt.CursorShape.ArrowCursor)
+        hovered = str(hit[1].get("id") or "") if hit else ""
+        if hovered != self._hover_agent:
+            self._hover_agent = hovered
+            self.update()
+        if hit:
+            _rect, agent = hit
+            model = agent.get("model") or {}
+            stats = agent.get("stats") or {}
+            self.setToolTip(
+                f"{agent.get('display_name', 'Agent')} · "
+                f"{model.get('provider_id', 'model')}/{model.get('model_id', 'unassigned')}\n"
+                f"{stats.get('completed', 0)} completed · "
+                f"{stats.get('failed', 0)} failed · "
+                f"{stats.get('retries', 0)} retries")
+        else:
+            self.setToolTip("")
+        super().mouseMoveEvent(ev)
+
+    def mouseReleaseEvent(self, ev):
+        hit = (next(((rect, agent) for rect, agent in self._agent_rects
+                     if rect.contains(ev.position())), None)
+               if ev.button() == Qt.MouseButton.LeftButton else None)
+        if hit:
+            self._selected_agent = str(hit[1].get("id") or "")
+            self.update()
+        super().mouseReleaseEvent(ev)
 
     # ── data hooks (agent_team pushes via ctx.gui) ───────────────────────
     def set_mission(self, mission: dict) -> None:
@@ -310,141 +391,7 @@ class CommandCenter(QWidget):
             bits.append(f"ctx {inf['context_tokens']}")
         return bits
 
-    # ── paint: pure function of the snapshot ────────────────────────────
+    # ── paint: pure function of the cached snapshot ─────────────────────
     def paintEvent(self, _):
-        c = _C()
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        W, H = self.width(), self.height()
-        p.fillRect(self.rect(), qc(c.BG))
-        fm = p.fontMetrics()
-
-        # ── status bar (top) ────────────────────────────────────────────
-        y = 8
-        bits = self._status_text()
-        p.setFont(_F(7, mono=True))
-        x = 16
-        for i, bit in enumerate(bits):
-            col = c.PRI if (i == 0 and bit == "LOCAL ONLY") else c.TEXT_DIM
-            if i == 0 and bit == "LOCAL ONLY":
-                w = fm.horizontalAdvance(bit) + 14
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(qc(c.PRI, 40))
-                p.drawRoundedRect(QRectF(x, y - 2, w, 14), 4, 4)
-                p.setPen(QColor(c.PRI))
-                p.drawText(QRectF(x + 7, y - 2, w, 14),
-                           Qt.AlignmentFlag.AlignVCenter, bit)
-                x += w + 10
-            else:
-                p.setPen(QColor(col))
-                text = bit
-                p.drawText(QRectF(x, y - 2, 400, 14),
-                           Qt.AlignmentFlag.AlignVCenter, text)
-                x += fm.horizontalAdvance(text) + 12
-        if not self._flags["engine"]:
-            p.setPen(QColor("#D65A5A"))
-            p.drawText(QRectF(16, y + 12, 400, 12),
-                       Qt.AlignmentFlag.AlignLeft, "task engine unavailable")
-
-        # ── mission header ─────────────────────────────────────────────
-        agents = self._mission.get("agents") or []
-        title = self._mission.get("title") or "NO MISSION"
-        theme = self._mission.get("theme") or "jarvis"
-        done = sum(1 for a in agents if a.get("status") in ("done", "failed"))
-        tcol, _t2 = _theme_pair(theme)
-        paint_mission_header(p, QRectF(16, 24, W - 32, 80), title, theme,
-                             done, len(agents))
-
-        # ── specialist roster (two columns when wide) ─────────────────
-        ry = 114
-        p.setFont(_F(8, QFont.Weight.Bold))
-        p.setPen(QColor(c.TEXT_DIM))
-        p.drawText(QRectF(16, ry, 300, 14), Qt.AlignmentFlag.AlignLeft,
-                   "TEAM · AGENTIC CREW")
-        ry += 18
-        roster = self._reg.get("agents") or []
-        if not self._flags["registry"]:
-            p.setFont(_F(7))
-            p.setPen(QColor(c.TEXT_DIM))
-            p.drawText(QRectF(16, ry, W - 32, 14), Qt.AlignmentFlag.AlignLeft,
-                       "agent registry unavailable")
-            ry += 20
-        elif not roster:
-            p.setFont(_F(7))
-            p.setPen(QColor(c.TEXT_DIM))
-            p.drawText(QRectF(16, ry, W - 32, 14), Qt.AlignmentFlag.AlignLeft,
-                       "no agents registered")
-            ry += 20
-        else:
-            gap = 8
-            cols = 2 if W >= 620 else 1
-            chip_h = 38
-            chip_w = (W - 32 - gap * (cols - 1)) / cols
-            for i, a in enumerate(roster[:8]):
-                cx = 16 + (i % cols) * (chip_w + gap)
-                cy = ry + (i // cols) * (chip_h + 6)
-                paint_agent_chip(
-                    p, QRectF(cx, cy, chip_w, chip_h),
-                    a.get("display_name") or a.get("id", "Agent"),
-                    a.get("role", "specialist") if a.get("enabled", True) else "disabled",
-                    self._agent_status(str(a.get("id"))) if a.get("enabled", True) else "idle",
-                    a.get("accent_hex") or tcol.name(), a.get("short_code") or "")
-            rows = (min(len(roster), 8) + cols - 1) // cols
-            ry += rows * (chip_h + 6) + 6
-
-        # ── pipeline strip ───────────��────────────────────────────────
-        p.setFont(_F(8, QFont.Weight.Bold))
-        p.setPen(QColor(c.TEXT_DIM))
-        p.drawText(QRectF(16, ry, 300, 14), Qt.AlignmentFlag.AlignLeft, "PIPELINE")
-        ry += 18
-        counts = self._pipeline_counts()
-        box_gap = 8
-        box_w = (W - 32 - box_gap * 3) / 4
-        box_h = 64
-        for i, (name, _states) in enumerate(PIPELINE):
-            rows = counts.get(name, [])
-            bx = 16 + i * (box_w + box_gap)
-            path = QPainterPath()
-            path.addRoundedRect(QRectF(bx, ry, box_w, box_h), 8, 8)
-            p.fillPath(path, QColor(8, 18, 26, 170))
-            p.setPen(QPen(qc(c.PRI if rows else c.BORDER, 40), 1))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(path)
-            p.setFont(_F(7, QFont.Weight.Bold, mono=True))
-            p.setPen(QColor(c.TEXT if rows else c.TEXT_DIM))
-            p.drawText(QRectF(bx + 8, ry + 4, box_w - 16, 13),
-                       Qt.AlignmentFlag.AlignLeft, f"{name} · {len(rows)}")
-            p.setFont(_F(6.5))
-            p.setPen(QColor(c.TEXT_MED))
-            for j, t in enumerate(rows[:3]):
-                p.drawText(QRectF(bx + 8, ry + 18 + j * 13, box_w - 16, 12),
-                           Qt.AlignmentFlag.AlignLeft,
-                           fm.elidedText(f"{t.id} {t.objective}",
-                                         Qt.TextElideMode.ElideRight,
-                                         int(box_w - 16)))
-        ry += box_h + 14
-
-        # ── activity feed (fills the rest; clipped by the widget) ─────
-        p.setFont(_F(8, QFont.Weight.Bold))
-        p.setPen(QColor(c.TEXT_DIM))
-        p.drawText(QRectF(16, ry, 300, 14), Qt.AlignmentFlag.AlignLeft,
-                   "ACTIVITY FEED")
-        ry += 16
-        p.setFont(_F(6.5, mono=True))
-        for ev in list(self._feed)[-14:]:
-            if ry > H - 10:
-                break
-            at = ev.get("at") or 0
-            when = time.strftime("%H:%M:%S", time.localtime(at)) if at else "--:--:--"
-            p.setPen(QColor(c.TEXT_MED))
-            p.drawText(QRectF(16, ry, W - 32, 12), Qt.AlignmentFlag.AlignLeft,
-                       fm.elidedText(
-                           f"{when}  {ev.get('task_id', '')[:8]}  {ev.get('kind', '')}  "
-                           f"{ev.get('detail', '')}",
-                           Qt.TextElideMode.ElideRight, int(W - 32)))
-            ry += 12
-        if not self._feed:
-            p.setPen(QColor(c.TEXT_DIM))
-            p.drawText(QRectF(16, ry, W - 32, 12), Qt.AlignmentFlag.AlignLeft,
-                       "no activity yet")
-        p.end()
+        from hub_team_render import paint_team_panel
+        paint_team_panel(self)

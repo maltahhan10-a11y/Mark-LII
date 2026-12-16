@@ -1,56 +1,56 @@
 <!doctype html><html><head><meta charset="utf-8">
-<style>
-@font-face{font-family:Orbitron;src:url(fonts/Orbitron.ttf)}
-@font-face{font-family:Rajdhani;font-weight:600;src:url(fonts/Rajdhani-SemiBold.ttf)}
-@font-face{font-family:Rajdhani;font-weight:700;src:url(fonts/Rajdhani-Bold.ttf)}
-@font-face{font-family:JBM;src:url(fonts/JetBrainsMono.ttf)}
-:root{--pri:#00d4ff}
-html,body{margin:0;width:100%;height:100%;background:#01060b;overflow:hidden;color:var(--pri);font-family:Rajdhani,sans-serif;user-select:none}
+<link rel="stylesheet" href="theme.css"><style>
+html,body{margin:0;width:100%;height:100%;background:var(--space,#0b0d0f);overflow:hidden;color:var(--text);font:13px/1.5 var(--font);font-variant-numeric:tabular-nums;user-select:none}
+/* what floats over the planet keeps the dark theme's ink whatever the hub wears */
+.light{--surf:#16191d;--raise:#1e2227;--line:#282d34;--line2:#3a414a;--text:#e9ebee;--text2:#a8afb9;--text3:#828b97}
 canvas{display:block;position:fixed;inset:0;width:100%!important;height:100%!important;cursor:grab}
 canvas:active{cursor:grabbing}
 .ui{position:fixed;pointer-events:none}
-.card{background:linear-gradient(180deg,rgba(4,20,30,.82),rgba(1,8,14,.82));border:1px solid color-mix(in srgb,var(--pri) 35%,transparent);border-radius:10px;backdrop-filter:blur(8px);box-shadow:0 0 18px color-mix(in srgb,var(--pri) 12%,transparent)}
-#title{left:18px;top:14px;font-family:Orbitron;font-weight:700;font-size:13px;letter-spacing:.35em;text-shadow:0 0 10px var(--pri)}
-#utc{left:18px;top:36px;font:10px JBM;opacity:.65;letter-spacing:.08em}
-#layers{left:18px;top:62px;display:flex;flex-wrap:wrap;max-width:46vw;gap:5px;pointer-events:auto}
-.chip{font-weight:700;font-size:9px;letter-spacing:.16em;padding:3px 9px;border-radius:999px;border:1px solid color-mix(in srgb,var(--pri) 40%,transparent);cursor:pointer;opacity:.45;transition:all .2s}
-.chip.on{opacity:1;background:color-mix(in srgb,var(--pri) 18%,transparent);box-shadow:0 0 10px color-mix(in srgb,var(--pri) 30%,transparent)}
-#side{right:14px;top:14px;width:210px;padding:8px 12px;pointer-events:auto;transition:opacity .3s}
-#side h4{margin:0;font-size:10px;letter-spacing:.25em;opacity:.6;cursor:pointer;display:flex;justify-content:space-between}
-#side .body{margin-top:6px}#side.min .body{display:none}#side:not(:hover){opacity:.82}
-.stat{display:flex;justify-content:space-between;font:10.5px JBM;line-height:1.7}
-.stat b{color:#dff8ff;font-weight:400}
-#list{margin-top:8px;border-top:1px solid color-mix(in srgb,var(--pri) 20%,transparent);padding-top:6px}
-.row{display:grid;grid-template-columns:62px 1fr 44px;gap:4px;font:10px JBM;line-height:1.9;padding:0 4px;border-radius:5px;cursor:pointer}
-.row:hover{background:color-mix(in srgb,var(--pri) 14%,transparent)}
-.row span:nth-child(2){opacity:.7}.row span:last-child{text-align:right;opacity:.8}
-#sel{left:50%;bottom:62px;transform:translateX(-50%);min-width:320px;padding:10px 16px;display:none}
-#sel .cs{font-family:Orbitron;font-weight:700;font-size:15px;letter-spacing:.12em;text-shadow:0 0 10px var(--pri)}
-#sel .leg{font-weight:700;font-size:13px;color:#dff8ff;margin:2px 0 6px}
-#sel .grid{display:grid;grid-template-columns:repeat(4,auto);gap:4px 16px;font:10px JBM}
-#sel .grid i{font-style:normal;opacity:.55;display:block;font-size:8.5px;letter-spacing:.14em}
-#clocks{left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:16px;font:9.5px JBM;padding:4px 14px;opacity:.75}
-#clocks div{text-align:center}#clocks i{display:block;font-style:normal;font-family:Rajdhani;font-weight:700;font-size:9px;letter-spacing:.2em;opacity:.55}
-#vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 50%,transparent 58%,rgba(1,6,11,.55) 100%),linear-gradient(90deg,rgba(1,6,11,.55),transparent 28%,transparent 76%,rgba(1,6,11,.4))}
-#status{left:18px;bottom:16px;font:9.5px JBM;opacity:.6}
-#radar{left:18px;bottom:52px;width:280px;height:300px;padding:8px;pointer-events:auto;transition:width .25s,height .25s}
-#radar.big{width:min(62vh,560px);height:calc(min(62vh,560px) + 20px)}
-#radar canvas{position:static!important;width:100%!important;height:calc(100% - 20px)!important;cursor:crosshair}
-#radar .hd{display:flex;justify-content:space-between;font:9.5px JBM;letter-spacing:.12em;opacity:.8;height:18px}
-#tip{padding:4px 8px;font:10px JBM;display:none;white-space:nowrap}
+.card{background:color-mix(in srgb,var(--surf) 90%,transparent);border:1px solid var(--line2);border-radius:var(--r);backdrop-filter:blur(14px)}
+#title{display:none}
+#utc{right:18px;bottom:16px;color:var(--text3);font-size:12px}
+#layers{left:16px;top:16px;display:flex;flex-wrap:wrap;max-width:46vw;gap:6px;pointer-events:auto}
+.chip{display:flex;align-items:center;gap:6px;font-weight:500;font-size:13px;height:30px;padding:0 11px;border-radius:var(--rs);border:1px solid var(--line2);background:color-mix(in srgb,var(--surf) 88%,transparent);color:var(--text3);cursor:pointer;transition:color .15s,border-color .15s}
+.chip:hover{color:var(--text)}
+.chip.on{color:var(--text)}.chip.on:not([data-k="_"]){border-color:color-mix(in srgb,var(--pri) 60%,transparent)}
+#side{right:16px;top:16px;width:252px;padding:10px 14px 12px;pointer-events:auto}
+#side h4{margin:0;font-size:13px;font-weight:600;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+#side h4 span:last-child{color:var(--text3);display:grid}
+#side .body{margin-top:8px}#side.min .body{display:none}
+.stat{display:flex;justify-content:space-between;line-height:1.75;color:var(--text2)}
+.stat b{color:var(--text);font-weight:500}
+#list{margin:8px -6px 0;border-top:1px solid var(--line);padding-top:8px}
+.row{display:grid;grid-template-columns:74px 1fr 58px;gap:6px;line-height:26px;padding:0 6px;border-radius:var(--rs);cursor:pointer}
+.row:hover{background:var(--raise)}
+.row span:first-child{font-weight:500}.row span:nth-child(2){color:var(--text2)}.row span:last-child{text-align:right;color:var(--text3)}
+#sel{left:50%;bottom:64px;transform:translateX(-50%);min-width:360px;padding:14px 18px;display:none}
+#sel .cs{font-weight:600;font-size:17px}
+#sel .leg{color:var(--text2);margin:1px 0 10px}
+#sel .grid{display:grid;grid-template-columns:repeat(4,auto);gap:8px 22px;font-weight:500}
+#sel .grid i{font-style:normal;font-weight:400;color:var(--text3);display:block;font-size:12px}
+#clocks{left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:20px;padding:6px 16px}
+#clocks div{text-align:center;font-weight:500}#clocks i{display:block;font-style:normal;font-weight:400;font-size:12px;color:var(--text3)}
+#vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 50%,transparent 60%,color-mix(in srgb,var(--space,#0b0d0f) 60%,transparent) 100%)}
+#status{left:18px;bottom:16px;color:var(--text3);font-size:12px;max-width:34vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#radar{left:16px;bottom:46px;width:280px;height:306px;padding:10px;pointer-events:auto;transition:width .25s,height .25s}
+#radar.big{width:min(62vh,560px);height:calc(min(62vh,560px) + 26px)}
+#radar canvas{position:static!important;width:100%!important;height:calc(100% - 26px)!important;cursor:crosshair}
+#radar .hd{display:flex;justify-content:space-between;height:26px;font-weight:600}#radar .hd span:last-child{font-weight:400;color:var(--text3)}
+#tip{padding:5px 10px;display:none;white-space:nowrap}
+@media (max-width:900px){#clocks{display:none}}
 </style><link rel="stylesheet" href="map/maplibre-gl.css"><link rel="stylesheet" href="map/map.css"></head><body>
-<div id="modeSw"><span data-m="3d" class="on">◍ GLOBE</span><span data-m="2d">▦ MAP</span></div><div id="map"></div>
-<script src="three.min.js"></script><script src="fx.js"></script><script src="globe/topojson-client.min.js"></script>
+<div id="modeSw"><span data-m="3d" class="on"><i data-ic="globe"></i>Globe</span><span data-m="2d"><i data-ic="map"></i>Map</span></div><div id="map"></div>
+<script src="theme.js"></script><script>UIcons();</script><script src="three.min.js"></script><script src="fx.js"></script><script src="globe/topojson-client.min.js"></script>
 <div id="vig"></div>
-<div class="ui" id="title">◍ GLOBAL OPS</div>
+<div class="ui" id="title">Globe</div>
 <div class="ui" id="utc"></div>
 <div class="ui" id="layers"></div>
-<div class="ui card" id="side"><h4 id="sideHd"><span>AIRSPACE</span><span id="sideTog">–</span></h4><div class="body"><div id="stats"></div><div id="list"></div></div></div>
+<div class="ui card" id="side"><h4 id="sideHd"><span>Aircraft nearby</span><span id="sideTog"><i data-ic="chevron-down"></i></span></h4><div class="body"><div id="stats"></div><div id="list"></div></div></div>
 <div class="ui card" id="sel"></div>
 <div class="ui card" id="clocks"></div>
-<div class="ui" id="status">linking…</div>
+<div class="ui" id="status">Connecting…</div>
 <div class="ui card" id="tip"></div>
-<div class="ui card" id="radar"><div class="hd"><span>◎ RADAR</span><span id="radarInfo"></span></div><canvas id="radarCv"></canvas></div>
+<div class="ui card" id="radar"><div class="hd"><span>Radar</span><span id="radarInfo"></span></div><canvas id="radarCv"></canvas></div>
 <script>
 // A live Earth. Everything bulk is a shader or an instanced mesh: the
 // continents are one Points draw, the aircraft one InstancedMesh, the
@@ -58,9 +58,9 @@ canvas:active{cursor:grabbing}
 // polls, the ISS interpolated along its real track, so motion is smooth
 // without spending the rationed flight credits. Nothing renders hidden.
 const L = h => FX.lin(THREE, h), D2R = Math.PI/180;
-let accent = L('#00d4ff'), visible = true, running = false;
+let accent = L('#6cb2eb'), visible = true, running = false;
 const renderer = new THREE.WebGLRenderer({antialias:false, powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setClearColor(0x01060b, 1);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setClearColor(L(0x0b0d0f), 1);
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 const cam = new THREE.PerspectiveCamera(38, 1, 0.01, 200);
@@ -221,7 +221,7 @@ let flights = [], flightT = 0, byIcao = new Map(), selected = '', trackWanted = 
 function altColor(alt, ground) {                       // low cyan -> mid green -> high amber -> very high magenta
   if (ground) return new THREE.Color(.35, .45, .55);
   const t = Math.min(1, Math.max(0, alt / 12500)), c = new THREE.Color();
-  c.setHSL(.52 - .6 * t < 0 ? .92 + (.52 - .6*t) : .52 - .6 * t, 1, .55); return c.convertSRGBToLinear().multiplyScalar(1.15);
+  c.setHSL(.11 + .46 * t, .62 - .3 * t, .62 + .14 * t); return c.convertSRGBToLinear().multiplyScalar(1.25);      // amber low, pale blue at cruise
 }
 function deadReckon(f, dt) {                           // move along heading for dt seconds
   const d = (f.speed * dt) / 6371000, h = f.heading * D2R, la = f.lat * D2R, lo = f.lon * D2R;
@@ -367,9 +367,9 @@ function renderSel() {
   const r = routes[f.callsign] || {};
   const leg = r.origin && r.origin.city ? `${r.origin.iata || r.origin.city} → ${r.destination.iata || r.destination.city}  ·  ${r.origin.city} to ${r.destination.city}` : (f.callsign ? 'route lookup…' : 'no callsign');
   selEl.innerHTML = `<div class="cs">${esc(f.callsign || f.icao.toUpperCase())}</div><div class="leg">${esc(r.airline ? r.airline + '  ·  ' : '')}${esc(leg)}</div>
-    <div class="grid"><div><i>ALTITUDE</i>${ft(f.alt)}</div><div><i>SPEED</i>${kt(f.speed)}</div><div><i>HEADING</i>${Math.round(f.heading)}°</div>
-    <div><i>CLIMB</i>${Math.round(f.vrate * 196.85)} fpm</div><div><i>ORIGIN REG</i>${esc(f.country)}</div><div><i>FROM YOU</i>${home ? Math.round(dist(home, f)) + ' km' : '—'}</div>
-    <div><i>ICAO</i>${esc(f.icao.toUpperCase())}</div><div><i>STATUS</i>${f.ground ? 'ON GROUND' : 'AIRBORNE'}</div></div>`;
+    <div class="grid"><div><i>Altitude</i>${ft(f.alt)}</div><div><i>Speed</i>${kt(f.speed)}</div><div><i>Heading</i>${Math.round(f.heading)}°</div>
+    <div><i>Climb</i>${Math.round(f.vrate * 196.85)} fpm</div><div><i>Registered in</i>${esc(f.country)}</div><div><i>From you</i>${home ? Math.round(dist(home, f)) + ' km' : '—'}</div>
+    <div><i>ICAO</i>${esc(f.icao.toUpperCase())}</div><div><i>Status</i>${f.ground ? 'On the ground' : 'Flying'}</div></div>`;
   selEl.style.display = 'block';
 }
 const esc = s => String(s == null ? '' : s).replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
@@ -381,13 +381,13 @@ const LAYERS = {flights: true, radar: false, quakes: true, iss: true, borders: t
 const layersEl = document.getElementById('layers');
 let layersOpen = false;                                 // one chip until asked: the globe is the point
 function drawLayers() { const on = Object.keys(LAYERS).filter(k => LAYERS[k]).length;
-  layersEl.innerHTML = `<span class="chip on" data-k="_">◧ LAYERS ${layersOpen ? '‹' : on + ' ›'}</span>` +
-    (layersOpen ? Object.keys(LAYERS).map(k => `<span class="chip ${LAYERS[k] ? 'on' : ''}" data-k="${k}">${k.toUpperCase()}</span>`).join('') : ''); }
+  layersEl.innerHTML = `<span class="chip on" data-k="_">${UIcon('layers', 14)}Layers${layersOpen ? '' : ' · ' + on}</span>` +
+    (layersOpen ? Object.keys(LAYERS).map(k => `<span class="chip ${LAYERS[k] ? 'on' : ''}" data-k="${k}">${k[0].toUpperCase() + k.slice(1)}</span>`).join('') : ''); }
 layersEl.addEventListener('click', e => { const k = e.target.dataset && e.target.dataset.k; if (!k) return;
   if (k === '_') { layersOpen = !layersOpen; drawLayers(); return; } LAYERS[k] = !LAYERS[k]; applyLayers(); });
 const sideEl = document.getElementById('side');
 document.getElementById('sideHd').addEventListener('click', () => { sideEl.classList.toggle('min');
-  document.getElementById('sideTog').textContent = sideEl.classList.contains('min') ? '+' : '–'; });
+  document.getElementById('sideTog').innerHTML = UIcon(sideEl.classList.contains('min') ? 'chevron-left' : 'chevron-down'); });
 function applyLayers() { planes.visible = trails.visible = LAYERS.flights; if (arc) arc.visible = LAYERS.flights;
   radarEl.style.display = LAYERS.radar ? 'block' : 'none';
   quakeG.visible = LAYERS.quakes; issG.visible = LAYERS.iss; borders.visible = LAYERS.borders; grat.visible = LAYERS.grid;
@@ -399,21 +399,21 @@ const statsEl = document.getElementById('stats'), listEl = document.getElementBy
 function renderSide(meta) {
   const air = flights.filter(f => !f.ground);
   const hi = air.reduce((a, f) => f.alt > (a ? a.alt : -1) ? f : a, null), fast = air.reduce((a, f) => f.speed > (a ? a.speed : -1) ? f : a, null);
-  statsEl.innerHTML = [['TRACKED', flights.length], ['AIRBORNE', air.length], ['HIGHEST', hi ? `${hi.callsign || hi.icao} ${ft(hi.alt)}` : '—'],
-    ['FASTEST', fast ? `${fast.callsign || fast.icao} ${kt(fast.speed)}` : '—'], ['QUAKES 24H', quakes.length]].map(([k, v]) => `<div class="stat"><span>${k}</span><b>${esc(v)}</b></div>`).join('');
+  statsEl.innerHTML = [['Tracked', flights.length], ['Flying', air.length], ['Highest', hi ? `${hi.callsign || hi.icao} ${ft(hi.alt)}` : '—'],
+    ['Fastest', fast ? `${fast.callsign || fast.icao} ${kt(fast.speed)}` : '—'], ['Earthquakes today', quakes.length]].map(([k, v]) => `<div class="stat"><span>${k}</span><b>${esc(v)}</b></div>`).join('');
   const ref = home || (meta || {});
   const near = air.slice().sort((a, b) => dist(ref, a) - dist(ref, b)).slice(0, 5);
-  listEl.innerHTML = near.map(f => `<div class="row" data-i="${f.icao}"><span>${esc(f.callsign || f.icao.toUpperCase())}</span><span>${ft(f.alt)}</span><span>${Math.round(dist(ref, f))}km</span></div>`).join('')
+  listEl.innerHTML = near.map(f => `<div class="row" data-i="${f.icao}"><span>${esc(f.callsign || f.icao.toUpperCase())}</span><span>${ft(f.alt)}</span><span>${Math.round(dist(ref, f))} km</span></div>`).join('')
     || '<div class="stat"><span>no aircraft in view</span></div>';
 }
 listEl.addEventListener('click', e => { const row = e.target.closest('.row'); if (!row) return; const f = byIcao.get(row.dataset.i);
   if (f) { select(f.icao); focusOn(f.now ? f.now[0] : f.lat, f.now ? f.now[1] : f.lon, 1.6); } });
 const clocksEl = document.getElementById('clocks'), utcEl = document.getElementById('utc');
-const ZONES = [['HOME', null], ['LONDON', 'Europe/London'], ['NEW YORK', 'America/New_York'], ['TOKYO', 'Asia/Tokyo']];
+const ZONES = [['HOME', null], ['London', 'Europe/London'], ['New York', 'America/New_York'], ['Tokyo', 'Asia/Tokyo']];
 function renderClocks() {
   const now = new Date(), f = tz => now.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit', timeZone: tz || undefined});
-  clocksEl.innerHTML = ZONES.map(([n, z]) => `<div><i>${n === 'HOME' && home && home.city ? esc(home.city.toUpperCase()) : n}</i>${f(z)}</div>`).join('');
-  utcEl.textContent = `UTC ${now.toISOString().slice(11, 19)}  ·  ${now.toISOString().slice(0, 10)}`;
+  clocksEl.innerHTML = ZONES.map(([n, z]) => `<div><i>${n === 'HOME' && home && home.city ? esc(home.city) : n === 'HOME' ? 'Home' : n}</i>${f(z)}</div>`).join('');
+  utcEl.textContent = `${now.toISOString().slice(11, 16)} UTC`;
 }
 renderClocks(); setInterval(renderClocks, 1000);
 
@@ -432,16 +432,16 @@ function drawRadar(dt) {
   const dpr = Math.min(devicePixelRatio, 2), W = rcv.clientWidth, H = rcv.clientHeight;
   if (rcv.width !== Math.round(W * dpr) || rcv.height !== Math.round(H * dpr)) { rcv.width = Math.round(W * dpr); rcv.height = Math.round(H * dpr); }
   const g = rctx; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  const cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 6, pri = getComputedStyle(document.documentElement).getPropertyValue('--pri').trim() || '#00d4ff';
+  const cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 6, pri = getComputedStyle(document.documentElement).getPropertyValue('--pri').trim() || '#6cb2eb';
   // scope face
   const bg = g.createRadialGradient(cx, cy, 0, cx, cy, R); bg.addColorStop(0, 'rgba(0,40,40,.55)'); bg.addColorStop(1, 'rgba(0,10,14,.85)');
   g.fillStyle = bg; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
   g.strokeStyle = pri; g.globalAlpha = .28; g.lineWidth = 1;
   for (let k = 1; k <= 4; k++) { g.beginPath(); g.arc(cx, cy, R * k / 4, 0, Math.PI * 2); g.stroke(); }
   for (let a = 0; a < 360; a += 30) { const t = a * D2R; g.beginPath(); g.moveTo(cx + Math.sin(t) * R * .08, cy - Math.cos(t) * R * .08); g.lineTo(cx + Math.sin(t) * R, cy - Math.cos(t) * R); g.stroke(); }
-  g.globalAlpha = .55; g.font = '9px JBM'; g.fillStyle = pri;
+  g.globalAlpha = .55; g.font = '11px -apple-system'; g.fillStyle = pri;
   for (let k = 1; k <= 4; k++) g.fillText(`${Math.round(radarRange * k / 4)}`, cx + 3, cy - R * k / 4 + 10);
-  g.globalAlpha = .8; g.font = '700 10px Rajdhani'; g.textAlign = 'center';
+  g.globalAlpha = .8; g.font = '600 11px -apple-system'; g.textAlign = 'center';
   [['N', 0], ['E', 90], ['S', 180], ['W', 270]].forEach(([s, a]) => { const t = a * D2R; g.fillText(s, cx + Math.sin(t) * (R - 9), cy - Math.cos(t) * (R - 9) + 3); });
   g.textAlign = 'left';
   // sweep with afterglow
@@ -470,16 +470,17 @@ function drawRadar(dt) {
     g.beginPath(); g.arc(x, y, f.icao === selected ? 4 : 2.6, 0, Math.PI * 2); g.fill();
     if (!f.ground) { const h = f.heading * D2R, L = 6 + Math.min(10, f.speed / 30); g.strokeStyle = g.fillStyle; g.lineWidth = 1;
       g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(h) * L, y - Math.cos(h) * L); g.stroke(); }
-    if (glow > .35 || f.icao === selected) { g.globalAlpha = glow * .9; g.font = '9px JBM';
+    if (glow > .35 || f.icao === selected) { g.globalAlpha = glow * .9; g.font = '11px -apple-system';
       g.fillText(`${f.callsign || f.icao.toUpperCase()} ${f.ground ? 'GND' : 'FL' + String(Math.round(f.alt * 3.28084 / 100)).padStart(3, '0')}`, x + 6, y - 4); }
   }
   g.globalAlpha = 1; g.fillStyle = '#fff'; g.beginPath(); g.arc(cx, cy, 2.5, 0, Math.PI * 2); g.fill();
-  radarInfo.textContent = `${inRange.length} IN ${Math.round(radarRange)} KM`;
+  radarInfo.textContent = `${inRange.length} within ${Math.round(radarRange)} km`;
 }
 
 // ── API (Python feeds this) ─────────────────────────────────────────────────
 let quakes = [];
 window.globe = {
+  setTheme(t, space) { applyTheme(t); const s = space || '#0b0d0f'; document.documentElement.style.setProperty('--space', s); renderer.setClearColor(L(s), 1); this.setAccent(t.pri); },
   setAccent(hex) { accent = L(hex); document.documentElement.style.setProperty('--pri', hex);
     for (const m of [borderMat, gratMat]) m.color.copy(accent); arcMat.uniforms.uColor.value.copy(accent).multiplyScalar(2);
     atmo.material.uniforms.uColor.value.copy(accent); beam.material.color.copy(accent).multiplyScalar(2.5);
@@ -491,7 +492,7 @@ window.globe = {
       if (old) f.hist = old.hist; byIcao.set(f.icao, f); return f; });
     if (trackWanted) { const f = flights.find(f => (f.callsign || '').toUpperCase() === trackWanted); if (f) { trackWanted = ''; select(f.icao); focusOn(f.lat, f.lon, 1.6); } }
     renderSide(meta); renderSel();
-    statusEl.textContent = meta && meta.error ? `flights: ${meta.error}` : `aircraft updated ${new Date().toLocaleTimeString('en-GB')}  ·  OpenSky / USGS / wheretheiss.at`;
+    statusEl.textContent = meta && meta.error ? `flights: ${meta.error}` : `Updated ${new Date().toLocaleTimeString('en-GB').slice(0, 5)}. OpenSky, USGS, wheretheiss.at`;
     wake(); },
   setQuakes(list) { quakes = list || []; setQuakeMesh(quakes); renderSide(); wake(); },
   setISS(now, track) { issNow = now && now.lat != null ? now : issNow; if (track && track.length) {

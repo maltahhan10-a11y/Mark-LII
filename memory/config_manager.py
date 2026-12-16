@@ -198,10 +198,16 @@ def save_plugin_enabled(plugin_name: str, enabled: bool) -> None:
 # The reactor's parts, each its own colour. The glow follows the UI accent;
 # these are the metal and the acrylic. Missing keys mean the defaults.
 REACTOR_PARTS = ("copper", "brass", "steel", "drum")
-REACTOR_DEFAULTS = {"copper": "#c46a30", "brass": "#4a3614", "steel": "#1c2229", "drum": "#3a4a55"}
+REACTOR_DEFAULTS = {"copper": "#a8683f", "brass": "#4a3b22", "steel": "#1c2229", "drum": "#3a4a55"}
 
 
 _reactor_cache: tuple = (None, {})
+
+
+def _chosen_parts(cfg: dict) -> dict:
+    """Colours picked since the December 2026 redesign. Earlier ones stay in the file but belonged to
+    the old neon look, so the reactor starts from its new materials until one is picked again."""
+    return (cfg.get("reactor_colors") or {}) if cfg.get("reactor_parts_chosen") else {}
 
 
 def get_reactor_colors() -> dict:
@@ -214,7 +220,7 @@ def get_reactor_colors() -> dict:
     except OSError:
         return dict(REACTOR_DEFAULTS)
     if _reactor_cache[0] != stamp:
-        _reactor_cache = (stamp, _parse_reactor_colors(load_api_keys().get("reactor_colors") or {}))
+        _reactor_cache = (stamp, _parse_reactor_colors(_chosen_parts(load_api_keys())))
     return dict(_reactor_cache[1])
 
 
@@ -236,4 +242,5 @@ def save_reactor_colors(colors: dict) -> None:
         except Exception:
             data = {}
     data["reactor_colors"] = {k: colors[k] for k in REACTOR_PARTS if k in colors}
+    data["reactor_parts_chosen"] = True
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")

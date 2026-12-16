@@ -356,7 +356,16 @@ class HoloDeskView(HoloPaint, QWidget):
                 p.closing += 0.033 / 0.32
                 if p.closing >= 1:
                     self.panels.remove(p)
+        if self._px is None and not self.panels and self.wheel is None:
+            self._still = getattr(self, "_still", 0) + 1            # nothing on the desk moves: once a second is plenty
+            if self._still % 30:
+                return
         self.update()
+
+    def unload(self) -> None:
+        """The panel closed: let the picture and the cached glass go. What was on the desk stays."""
+        self._px = self._static = None
+        self._chrome.clear(); self._hands = []; self._faces = []; self._fps.clear()
 
     # ── paint ────────────────────────────────────────────────────────────────
     def paintEvent(self, _):
@@ -367,7 +376,7 @@ class HoloDeskView(HoloPaint, QWidget):
         W, H = self.width(), self.height()
         now = time.monotonic()
         t = now - self._t0
-        p.fillRect(self.rect(), QColor(1, 6, 11))
+        p.fillRect(self.rect(), QColor("#0b0d10"))
         # the hologram of you: monochrome feed, multiplied with the accent, flickering a hair
         if self._px is not None:
             r = self._cover()

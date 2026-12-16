@@ -20,8 +20,10 @@ import threading
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 
+import hub_theme as T
 from actions import world_data as wd
 
 _HTML = Path(__file__).resolve().parent / "orb3d" / "globe.html"
@@ -31,7 +33,7 @@ class _Bus(QObject):
     cmd = pyqtSignal(str, dict)
 
 
-_bus: _Bus | None = None
+_bus: _Bus | None = None                 # None while the panel is closed
 _early: list[tuple[str, dict]] = []
 
 
@@ -39,6 +41,9 @@ def request(cmd: str, **kw) -> None:
     """Thread-safe: focus / layer / track on the globe."""
     if _bus is None:
         _early.append((cmd, kw))
+        del _early[:-20]
+        from hub_panels import want
+        want("globe")                    # a command for a closed globe opens it
     else:
         _bus.cmd.emit(cmd, kw)
 
@@ -55,7 +60,9 @@ class GlobeView(QWidget):
         self._queue: list[str] = []
         self._center: tuple[float, float] | None = None
         self._busy: set[str] = set()
-        self.setStyleSheet("background: #01060b;")
+        T.css(self, lambda: f"background: {self._space()};")
+        T.bus.changed.connect(self._send_theme)
+        self._power: dict = {}
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         # The page (a whole Chromium renderer) is built the first time the
@@ -79,11 +86,10 @@ class GlobeView(QWidget):
         if self._web is not None:
             return
         try:
-            from PyQt6.QtGui import QColor
             from PyQt6.QtWebEngineWidgets import QWebEngineView
             from PyQt6.QtWebEngineCore import QWebEngineSettings
             v = QWebEngineView(self)
-            v.page().setBackgroundColor(QColor(1, 6, 11))
+            v.page().setBackgroundColor(QColor(self._space()))
             # The page is a local file; without this every remote request it
             # makes (the map's tiles) is silently refused -- a black map.
             v.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
@@ -95,6 +101,35 @@ class GlobeView(QWidget):
         except Exception as exc:
             print(f"[Globe] unavailable: {exc}")
             self._web = False                      # don't retry every call
+
+    @staticmethod
+    def _space() -> str:
+        """Space stays dark in a light theme."""
+        return "#0b0d10" if T.luminance(T.C.BG) > .4 else T.C.DARK
+
+    def _send_theme(self) -> None:
+        if self._web and self._ready:
+            self._web.page().setBackgroundColor(QColor(self._space()))
+            self._js(f"globe.setTheme({T.web_vars()}, {self._space()!r})")
+
+    def set_power_state(self, s: dict) -> None:
+        self._power = {k: s.get(k) for k in ("eco", "paused", "calm")}
+        self._js(f"globe.setPower({json.dumps(self._power)})")
+
+    def unload(self) -> None:
+        """Let the page go: the textures and its renderer process are most of what JARVIS uses while it is open."""
+        for t in (self._t_flights, self._t_quakes, self._t_iss):
+            t.stop()
+        web, self._web, self._ready = self._web, None, False
+        self._queue.clear()
+        if web:
+            self._lay.removeWidget(web)
+            web.hide()
+            web.deleteLater()
+
+    def closing(self) -> None:
+        global _bus
+        _bus = None
 
     def _js(self, code: str) -> None:
         if not self._ready:
@@ -110,11 +145,9 @@ class GlobeView(QWidget):
         self._ready = bool(ok)
         if not ok:
             return
-        try:
-            from ui import C
-            self._js(f"globe.setAccent({C.PRI!r})")
-        except Exception:
-            pass
+        self._send_theme()
+        if self._power:
+            self._js(f"globe.setPower({json.dumps(self._power)})")
         for code in self._queue:
             self._js(code)
         self._queue.clear()

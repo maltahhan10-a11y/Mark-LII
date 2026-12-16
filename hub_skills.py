@@ -14,8 +14,9 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from hub_cards import FlowLayout, GlassCard, button, label, line_edit, qc, rgba, scroll_qss
-from hub_fonts import F
+import hub_theme as T
+from hub_cards import Card, FlowLayout, button, css, label, line_edit, scroll_qss
+from hub_fonts import fit
 
 # (tool, name, glyph, category, what it does, example phrases)
 CATALOGUE: tuple[tuple[str, str, str, str, str, tuple[str, ...]], ...] = (
@@ -115,8 +116,6 @@ CATALOGUE: tuple[tuple[str, str, str, str, str, tuple[str, ...]], ...] = (
 # Real tools deliberately not shown as cards (internal, or covered by another card).
 HIDDEN = {"recall_memory", "close_camera", "reminder", "shutdown_jarvis"}
 CATEGORIES = ("All", "Everyday", "Computer", "Messages", "Create", "Knowledge", "Personal", "JARVIS", "Plugins")
-CAT_COLOURS = {"Everyday": "#3ddc97", "Computer": None, "Messages": "#5ab0ff", "Create": "#ff9f43",
-               "Knowledge": "#9d7bff", "Personal": "#ff6b9a", "JARVIS": None, "Plugins": "#ffd166"}
 
 
 def matches(entry, query: str, cat: str) -> bool:
@@ -128,22 +127,19 @@ def matches(entry, query: str, cat: str) -> bool:
 
 
 class _Phrase(QLabel):
-    """An example phrase: click to type it, double-click to run it."""
+    """An example phrase: click to put it in the box, double-click to run it."""
     put = pyqtSignal(str)
     run = pyqtSignal(str)
 
-    def __init__(self, text: str, accent: str):
-        super().__init__(f"“{text}”")
+    def __init__(self, text: str):
+        super().__init__(text)
         self.text_ = text
-        self.setFont(F(8.5))
+        fit(self, 8.5)
         self.setWordWrap(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Click: put it in the command bar · Double-click: run it now")
-        from hub_cards import C
-        c = C()
-        self.setStyleSheet(f"QLabel {{ color: {c.TEXT_MED}; background: rgba(255,255,255,0.03); border: 1px solid transparent;"
-                           f" border-radius: 7px; padding: 3px 7px; }} QLabel:hover {{ color: #ffffff; border-color: {accent};"
-                           f" background: {rgba(accent, 34)}; }}")
+        self.setToolTip("Click to put it in the box, double-click to run it")
+        css(self, lambda: f"QLabel {{ color: {T.C.TEXT_MED}; background: transparent; border-radius: {T.radius('s')}px; padding: 4px 8px; margin: 0 -8px; }}"
+                          f"QLabel:hover {{ color: {T.C.TEXT}; background: {T.C.BORDER}; }}")
         self._click = QTimer(self, singleShot=True, interval=220, timeout=lambda: self.put.emit(self.text_))
 
     def mouseReleaseEvent(self, e):
@@ -155,36 +151,24 @@ class _Phrase(QLabel):
         self.run.emit(self.text_)
 
 
-def _glyph_label(glyph: str, accent) -> QLabel:
-    """A card's icon: a Lucide line icon in the category colour, or a character."""
-    from hub_icons import PREFIX, is_icon, pixmap
-    if is_icon(glyph):
-        g = QLabel()
-        g.setPixmap(pixmap(glyph[len(PREFIX):], qc(accent).lighter(135).name(), 20))
-        g.setStyleSheet("background: transparent;")
-    else:
-        g = label(glyph, 13)
-    g.setFixedWidth(22); g.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    return g
-
-
-class SkillCard(GlassCard):
+class SkillCard(Card):
     def __init__(self, entry, on_put, on_run, parent=None):
-        from hub_cards import C
         tool, name, glyph, cat, blurb, examples = entry
-        accent = CAT_COLOURS.get(cat) or C().PRI
-        super().__init__(parent, accent=accent)
+        super().__init__(parent)
         self.entry = entry
-        lay = QVBoxLayout(self); lay.setContentsMargins(16, 13, 14, 12); lay.setSpacing(5)
-        head = QHBoxLayout(); head.setSpacing(9)
-        g = _glyph_label(glyph, accent)
+        lay = QVBoxLayout(self); lay.setContentsMargins(T.pad(18), T.pad(15), T.pad(18), T.pad(13)); lay.setSpacing(4)
+        head = QHBoxLayout(); head.setSpacing(10)
+        from hub_icons import PREFIX, is_icon, pixmap
+        g = QLabel(); g.setPixmap(pixmap(glyph[len(PREFIX):] if is_icon(glyph) else "puzzle", T.C.PRI, 18)); g.setStyleSheet("background: transparent;")
+        g.setFixedWidth(20)
         head.addWidget(g)
-        head.addWidget(label(name, 10, display=True, color=qc(accent).lighter(135).name()), 1)
-        head.addWidget(label(cat.upper(), 6.5, mono=True, color=C().TEXT_DIM))
+        head.addWidget(label(name, 9.5, weight=600), 1)
         lay.addLayout(head)
-        lay.addWidget(label(blurb, 8.5, color=C().TEXT_MED, wrap=True))
+        lay.addWidget(label(blurb, 8.5, "TEXT_DIM", wrap=True))
+        if examples:
+            lay.addSpacing(3)
         for ex in examples[:3]:
-            ph = _Phrase(ex, accent)
+            ph = _Phrase(ex)
             ph.put.connect(on_put); ph.run.connect(on_run)
             lay.addWidget(ph)
         lay.addStretch()
@@ -198,17 +182,16 @@ class SkillsView(QWidget):
         self.on_put, self.on_run, self.plugins = on_put, on_run, plugins or (lambda: [])
         self.cat = "All"
         self._built = False
-        from hub_cards import C
-        c = C()
-        self.setStyleSheet(f"background: {c.BG};")
-        root = QVBoxLayout(self); root.setContentsMargins(18, 14, 18, 10); root.setSpacing(10)
+        self.setObjectName("Skills"); self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        css(self, lambda: f"QWidget#Skills {{ background: {T.C.BG}; }}")
+        root = QVBoxLayout(self); root.setContentsMargins(T.pad(28), T.pad(22), T.pad(20), T.pad(12)); root.setSpacing(T.pad(12))
         top = QHBoxLayout(); top.setSpacing(12)
-        top.addWidget(label("✦  SKILLS", 13, display=True, color=c.PRI))
-        self._count = label("", 8, mono=True, color=c.TEXT_DIM)
+        top.addWidget(label("Skills", 15, weight=600))
+        self._count = label("", 8.5, "TEXT_DIM")
         top.addWidget(self._count)
         top.addStretch()
-        self._search = line_edit("Search skills — “email”, “timer”, “screen”…")
-        self._search.setFixedWidth(300)
+        self._search = line_edit("Search")
+        self._search.setFixedWidth(260)
         self._search.textChanged.connect(lambda _t: self._debounce.start())
         top.addWidget(self._search)
         root.addLayout(top)
@@ -218,18 +201,16 @@ class SkillsView(QWidget):
         chips = FlowLayout(chip_box, spacing=6)          # wraps rather than clipping a label
         self._chips = {}
         for cat in CATEGORIES:
-            b = button(cat, h=24, accent=CAT_COLOURS.get(cat))
-            b.setFixedWidth(b.fontMetrics().horizontalAdvance(cat) + 30)
+            b = button(cat, h=28)
             b.setCheckable(True)
             b.clicked.connect(lambda _=False, k=cat: self._pick(k))
             chips.addWidget(b); self._chips[cat] = b
         root.addWidget(chip_box)
-        root.addWidget(label("Click a phrase to put it in the command bar · double-click to run it now", 7.5,
-                             color=c.TEXT_DIM))
+        root.addWidget(label("Click a phrase to put it in the box, double-click to run it.", 8.5, "TEXT_DIM"))
 
         self._scroll = QScrollArea(); self._scroll.setWidgetResizable(True)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._scroll.setStyleSheet(scroll_qss())
+        css(self._scroll, scroll_qss)
         self._body = QWidget(); self._grid = QGridLayout(self._body)
         self._grid.setContentsMargins(0, 0, 4, 0); self._grid.setSpacing(10)
         self._scroll.setWidget(self._body)
@@ -252,7 +233,7 @@ class SkillsView(QWidget):
         try:
             for pl in self.plugins() or []:
                 name = str(pl.get("name") or pl.get("id") or "plugin")
-                out.append((name, name.replace("_", " ").title(), "⬡", "Plugins",
+                out.append((name, name.replace("_", " ").title(), "icon:puzzle", "Plugins",
                             str(pl.get("description") or "An installed plugin.")[:120], ()))
         except Exception:
             pass
@@ -269,7 +250,6 @@ class SkillsView(QWidget):
     def _paint_chips(self) -> None:
         for k, b in self._chips.items():
             b.setChecked(k == self.cat)
-            f = b.font(); f.setBold(k == self.cat); b.setFont(f)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)

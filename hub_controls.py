@@ -1,4 +1,4 @@
-"""Settings → CONTROLS: global hotkeys and the on/off switches.
+"""Settings, "Hotkeys and switches": the global hotkeys and what is on or off.
 
 Every change applies the moment it is made and is saved straight away --
 there is nothing to "apply". The page only edits config; the window owns the
@@ -12,12 +12,13 @@ instead of firing its old action.
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-                             QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 
+import hub_theme as T
 from core import shortcuts as sc
 from core.hotkey import KEYCODES
-from hub_fonts import F
+from hub_cards import Page, Segments, Switch, button, icon_button, label, row
+from hub_fonts import fit
 
 _BY_CODE = {}
 for _name, _code in KEYCODES.items():
@@ -59,149 +60,73 @@ def combo_from_event(e) -> str | None:
     return "+".join(mods + [key])
 
 
-def _C():
-    from ui import C
-    return C
-
-
-class ControlsPage(QWidget):
+class ControlsPage(Page):
     def __init__(self, cfg: dict, on_change, on_record=None, parent=None):
-        super().__init__(parent)
+        super().__init__("Hotkeys and switches", "", width=700, parent=parent)
         self.cfg = dict(cfg)
         self.on_change, self.on_record = on_change, on_record
         self.binds = sc.bindings(self.cfg)
         self._recording: str | None = None
         self._caps: dict[str, QPushButton] = {}
-        self._switches: dict[str, QPushButton] = {}
-        self._segs: dict[str, dict[str, QPushButton]] = {}
+        self._switches: dict[str, Switch] = {}
+        self._segs: dict[str, Segments] = {}
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        C = _C()
 
-        outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(6)
-        self._msg = QLabel("Changes apply instantly.")
-        self._msg.setFont(F(7.5)); self._msg.setWordWrap(True)
-        self._msg.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        outer.addWidget(self._msg)
+        self.section("On screen")
+        self._switch("orb_enabled", "Floating orb", "The reactor on your desktop.")
+        self._switch("glow_enabled", "Border glow", "Light round the screen edge while JARVIS is engaged.")
+        self._switch("welcome_back", "Welcome-back card", "What is coming up, when you unlock after a break.")
+        self._switch("clipboard_panel", "Ask panel when you copy", "Copying text offers to explain, answer, write or grade it.")
 
-        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setStyleSheet(
-            "QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }"
-            f"QScrollBar:vertical {{ background: transparent; width: 5px; margin: 0; }}"
-            f"QScrollBar::handle:vertical {{ background: {C.BORDER_B}; border-radius: 2px; min-height: 30px; }}"
-            "QScrollBar::add-line, QScrollBar::sub-line { height: 0; } QScrollBar::add-page, QScrollBar::sub-page { background: none; }")
-        body = QWidget(); lay = QVBoxLayout(body); lay.setContentsMargins(0, 0, 6, 0); lay.setSpacing(6)
-        scroll.setWidget(body); outer.addWidget(scroll, 1)
+        self.section("Microphone and camera")
+        self._seg("mute_mode", "Mute key", tuple((k, l) for k, l, _d in sc.MUTE_MODES), sc.mute_mode(self.cfg))
+        self._mute_hint = label("", 8, "TEXT_DIM", wrap=True); self.add(self._mute_hint)
+        self._switch("prefer_builtin_mic", "Use the Mac's microphone with AirPods", "It hears you better than the AirPods' call-quality one.")
+        self._switch("mic_autogain", "Boost a quiet voice", "Soft speech is caught the first time.")
+        self._seg("barge_in", "Talk over JARVIS to interrupt", (("auto", "With headphones"), ("on", "Always"), ("off", "Never")),
+                  str(self.cfg.get("barge_in") or "auto"), "Always works through speakers too: its own voice is cancelled out.")
+        self._switch("wake_word", "“Hey Jarvis” wakes him from sleep", "Heard on this Mac only, and only while asleep. A microphone you muted stays muted.")
+        self._switch("start_muted", "Start muted", "")
+        self._switch("gestures_enabled", "Camera and hand gestures", "Off lets go of the camera entirely.")
 
-        # ── switches ──────────────────────────────────────────────────────
-        lay.addWidget(self._head("ON SCREEN"))
-        self._switch(lay, "orb_enabled", "Floating orb", "The reactor on your desktop")
-        self._switch(lay, "glow_enabled", "Border glow", "The aurora around the screen edge while JARVIS is engaged")
-        self._switch(lay, "welcome_back", "Welcome-back card", "A greeting and what's coming up when you unlock after a break")
-        self._switch(lay, "clipboard_panel", "Ask panel when you copy", "Copying text offers Explain · Answer · Write · Grade from the orb")
-        self._seg(lay, "graphics_mode", "Graphics", (("auto", "Auto"), ("eco", "Eco"), ("full", "Full")),
-                  self.cfg.get("graphics_mode") or "auto")
-        self._seg(lay, "hud_style", "Reactor", (("clean", "Clean"), ("full", "Full instrument")),
-                  self.cfg.get("hud_style") or "clean")
-        self._hint(lay, "Clean keeps the housing, coils and core, and one ring that shows what JARVIS is doing. "
-                        "Nothing moves unless something just happened.")
-        lay.addWidget(self._head("MICROPHONE & CAMERA"))
-        self._seg(lay, "mute_mode", "Mute key", tuple((k, l) for k, l, _d in sc.MUTE_MODES), sc.mute_mode(self.cfg))
-        self._mute_hint = self._hint(lay, "")
-        self._switch(lay, "prefer_builtin_mic", "Mac mic with AirPods",
-                     "Hear you on the MacBook's mic array instead of the AirPods' call-quality mic")
-        self._switch(lay, "mic_autogain", "Boost a quiet voice", "Gentle auto-gain so soft speech is caught first time")
-        self._seg(lay, "barge_in", "Talk over JARVIS to interrupt",
-                  (("auto", "With headphones"), ("on", "Always"), ("off", "Never")),
-                  str(self.cfg.get("barge_in") or "auto"))
-        self._hint(lay, "Always also works through speakers: JARVIS's own voice is cancelled out of the microphone.")
-        self._switch(lay, "wake_word", "“Hey Jarvis” wakes him from sleep",
-                     "Heard on this Mac only while he is asleep; a mic you muted stays muted")
-        self._switch(lay, "start_muted", "Start muted", "Launch with the microphone off")
-        self._switch(lay, "gestures_enabled", "Camera + hand gestures", "Off releases the camera entirely")
-
-        # ── hotkeys ───────────────────────────────────────────────────────
-        hk = QHBoxLayout()
-        hk.addWidget(self._head("GLOBAL HOTKEYS"), 1)
-        reset = self._small("RESET ALL")
-        reset.clicked.connect(self._reset_all)
-        hk.addWidget(reset)
-        lay.addLayout(hk)
-        self._switch(lay, "hotkeys_enabled", "Hotkeys work everywhere", "Off disables every key below at once")
-        self._hint(lay, "Click a key to record a new one · ⌫ clears it · ↺ restores the default.")
+        self.section("Hotkeys")
+        self._switch("hotkeys_enabled", "Hotkeys work in every app", "Off disables every key below at once.")
+        self._msg = label("Click a key to record a new one. Delete clears it.", 8.5, "TEXT_DIM", wrap=True)
+        self.add(self._msg)
         group = None
-        grid = None
-        for aid, label, _default, grp in sc.ACTIONS:
+        for aid, name, default, grp in sc.ACTIONS:
             if grp != group:
                 group = grp
-                g = QLabel(grp.upper()); g.setFont(F(7, mono=True))
-                g.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; padding-top: 4px;")
-                lay.addWidget(g)
-                grid = QGridLayout(); grid.setHorizontalSpacing(6); grid.setVerticalSpacing(4)
-                grid.setColumnStretch(0, 1)
-                lay.addLayout(grid)
-            r = grid.rowCount()
-            name = QLabel(label); name.setFont(F(8.5)); name.setWordWrap(True); name.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
-            cap = QPushButton(); cap.setFixedSize(92, 24); cap.setFont(F(9, mono=True))
-            cap.setCursor(Qt.CursorShape.PointingHandCursor)
+                self.col.addSpacing(T.pad(6)); self.add(label(grp, 8.5, "TEXT_MED", weight=500))
+            box = QWidget(); box.setStyleSheet("background: transparent;")
+            h = QHBoxLayout(box); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(4)
+            cap = QPushButton(); cap.setFixedSize(108, 28); fit(cap, 8.5, 500)
+            cap.setCursor(Qt.CursorShape.PointingHandCursor); cap.setAccessibleName(f"Hotkey for {name}")
             cap.clicked.connect(lambda _=False, a=aid: self._start_record(a))
-            clr = self._small("⌫"); clr.setFixedWidth(26); clr.setToolTip("Disable this hotkey")
-            clr.clicked.connect(lambda _=False, a=aid: self._set(a, ""))
-            dft = self._small("↺"); dft.setFixedWidth(26); dft.setToolTip(f"Default: {sc.pretty(sc.DEFAULTS[aid]) or 'none'}")
+            clr = icon_button("x", "Turn this hotkey off", 28, "TEXT_DIM"); clr.clicked.connect(lambda _=False, a=aid: self._set(a, ""))
+            dft = icon_button("rotate-ccw", f"Back to {sc.pretty(default) or 'none'}", 28, "TEXT_DIM")
             dft.clicked.connect(lambda _=False, a=aid: self._set(a, sc.DEFAULTS[a]))
-            grid.addWidget(name, r, 0); grid.addWidget(cap, r, 1); grid.addWidget(clr, r, 2); grid.addWidget(dft, r, 3)
+            for w in (cap, clr, dft):
+                h.addWidget(w)
+            self.add(row(name, "", box))
             self._caps[aid] = cap
-        lay.addStretch()
+        reset = button("Reset every hotkey"); reset.clicked.connect(self._reset_all)
+        self.add(row("", "", reset))
+        self.finish()
         self._paint()
 
     # ── building blocks ───────────────────────────────────────────────────
-    def _head(self, text: str) -> QLabel:
-        C = _C()
-        w = QLabel(text); w.setFont(F(8, display=True))
-        w.setStyleSheet(f"color: {C.PRI}; background: transparent; padding-top: 6px; letter-spacing: 1px;")
-        return w
-
-    def _hint(self, lay, text: str) -> QLabel:
-        C = _C()
-        w = QLabel(text); w.setFont(F(7.5)); w.setWordWrap(True)
-        w.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        lay.addWidget(w)
-        return w
-
-    def _small(self, text: str) -> QPushButton:
-        C = _C()
-        b = QPushButton(text); b.setFixedHeight(24); b.setFont(F(7.5))
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
-        b.setStyleSheet(f"QPushButton {{ background: transparent; color: {C.TEXT_DIM}; border: 1px solid {C.BORDER};"
-                        f" border-radius: 3px; padding: 0 6px; }} QPushButton:hover {{ color: {C.PRI}; border-color: {C.PRI_DIM}; }}")
-        return b
-
-    def _switch(self, lay, key: str, label: str, hint: str) -> None:
-        C = _C()
-        row = QHBoxLayout(); row.setSpacing(8)
-        txt = QLabel(f"{label}<br><span style='color:{C.TEXT_DIM}; font-size:8pt'>{hint}</span>")
-        txt.setFont(F(9)); txt.setWordWrap(True); txt.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
-        b = QPushButton(); b.setCheckable(True); b.setFixedSize(52, 22); b.setFont(F(7.5, mono=True))
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
-        b.setChecked(sc.switch(self.cfg, key))
+    def _switch(self, key: str, name: str, hint: str) -> None:
+        b = Switch(sc.switch(self.cfg, key), name)
         b.toggled.connect(lambda on, k=key: self._flip(k, on))
-        row.addWidget(txt, 1); row.addWidget(b)
-        lay.addLayout(row)
+        self.add(row(name, hint, b))
         self._switches[key] = b
 
-    def _seg(self, lay, key: str, label: str, options, current: str) -> None:
-        C = _C()
-        t = QLabel(label); t.setFont(F(9)); t.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
-        lay.addWidget(t)
-        row = QHBoxLayout(); row.setSpacing(0)                # its own line: the full width, nothing clipped
-        self._segs[key] = {}
-        for val, text in options:
-            b = QPushButton(text); b.setFixedHeight(24); b.setFont(F(7.5))
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.clicked.connect(lambda _=False, k=key, v=val: self._pick(k, v))
-            row.addWidget(b, 1); self._segs[key][val] = b
+    def _seg(self, key: str, name: str, options, current: str, hint: str = "") -> None:
+        g = Segments(options, current); g.picked.connect(lambda v, k=key: self._pick(k, v))
         self.cfg[key] = current
-        lay.addLayout(row)
+        self.add(row(name, hint, g))
+        self._segs[key] = g
 
     # ── state changes ─────────────────────────────────────────────────────
     def _flip(self, key: str, on: bool) -> None:
@@ -242,9 +167,8 @@ class ControlsPage(QWidget):
         self._paint()
 
     def _say(self, text: str, bad: bool = False) -> None:
-        C = _C()
         self._msg.setText(text)
-        self._msg.setStyleSheet(f"color: {'#ff6b5a' if bad else C.TEXT_MED}; background: transparent;")
+        T.css(self._msg, lambda: f"color: {T.C.RED if bad else T.C.TEXT_MED}; background: transparent;")
 
     # ── recording ─────────────────────────────────────────────────────────
     def _start_record(self, aid: str) -> None:
@@ -286,32 +210,15 @@ class ControlsPage(QWidget):
 
     # ── look ──────────────────────────────────────────────────────────────
     def _paint(self) -> None:
-        C = _C()
         live = sc.switch(self.cfg, "hotkeys_enabled")
         for aid, cap in self._caps.items():
-            if aid == self._recording:
-                cap.setText("press keys…")
-                style = f"color: {C.WHITE}; background: {C.PRI_GHO}; border: 1px solid {C.PRI};"
-            else:
-                cap.setText(sc.pretty(self.binds.get(aid, "")) or "—")
-                on = bool(self.binds.get(aid)) and live
-                style = (f"color: {C.PRI if on else C.TEXT_DIM}; background: rgba(255,255,255,{0.05 if on else 0.02});"
-                         f" border: 1px solid {C.BORDER_B if on else C.BORDER};")
-            cap.setStyleSheet(f"QPushButton {{ {style} border-radius: 5px; }} QPushButton:hover {{ border-color: {C.PRI}; }}")
-        for key, b in self._switches.items():
-            on = b.isChecked()
-            b.setText("ON" if on else "OFF")
-            b.setStyleSheet(f"QPushButton {{ color: {C.WHITE if on else C.TEXT_DIM}; background: {C.PRI_GHO if on else 'transparent'};"
-                            f" border: 1px solid {C.PRI if on else C.BORDER}; border-radius: 11px; }}")
-        for key, btns in self._segs.items():
-            cur = self.cfg.get(key)
-            keys = list(btns)
-            for i, (val, b) in enumerate(btns.items()):
-                on = val == cur
-                rad = ("border-top-left-radius: 4px; border-bottom-left-radius: 4px;" if i == 0 else "") + \
-                      ("border-top-right-radius: 4px; border-bottom-right-radius: 4px;" if i == len(keys) - 1 else "")
-                b.setStyleSheet(f"QPushButton {{ color: {C.WHITE if on else C.TEXT_MED}; background: {C.PRI_GHO if on else 'transparent'};"
-                                f" border: 1px solid {C.PRI if on else C.BORDER}; {rad} padding: 0 8px; }}")
+            rec, on = aid == self._recording, bool(self.binds.get(aid)) and live
+            cap.setText("press keys…" if rec else sc.pretty(self.binds.get(aid, "")) or "—")
+            T.css(cap, lambda rec=rec, on=on: (
+                f"QPushButton {{ color: {T.C.PRI if rec else T.C.TEXT if on else T.C.TEXT_DIM}; background: {T.C.PRI_GHO if rec else T.C.PANEL};"
+                f" border: 1px solid {T.C.PRI if rec else T.C.BORDER_B if on else T.C.BORDER}; border-radius: {T.radius('s')}px; padding: 0; }}"
+                f"QPushButton:hover {{ border-color: {T.C.TEXT_DIM}; }}"))
         mode = sc.mute_mode(self.cfg)
+        self._segs["mute_mode"].set_value(mode)
         self._mute_hint.setText(next(d for k, _l, d in sc.MUTE_MODES if k == mode) +
-                                f"  ·  key: {sc.pretty(self.binds.get('mute', '')) or 'none set'}")
+                                f". The key is {sc.pretty(self.binds.get('mute', '')) or 'not set'}.")
