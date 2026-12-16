@@ -48,3 +48,5 @@ pypdf>=7.3.1         # BSD-3; 7.1.1+ fixes the 2026 resource-exhaustion CVEs
 pywebrtc-audio==0.2.0                                        # Apache-2.0: echo cancelling, so you can talk over JARVIS
 pyobjc-framework-Vision==12.2.2; sys_platform == 'darwin'    # MIT: offline text recognition. Same version as the
 pyobjc-framework-CoreML==12.2.2; sys_platform == 'darwin'    # other pyobjc packages, or pip upgrades them all
+# Vetted 2026-12-16, see docs/research/EXTENSION_VETTING.md.
+build123d==0.14.0     # Apache-2.0: precise 3D models (model_3d, Sketch Lab); runs in its own sandboxed process (core/cad.py)

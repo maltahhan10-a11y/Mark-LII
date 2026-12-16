@@ -58,9 +58,13 @@ def build(native: bool = True, config: dict | None = None):
 
 
 def pump(qapp, seconds: float) -> None:
+    """Run the app for a while. Also carries out deleteLater(), which processEvents() alone
+    leaves for an event loop this script never enters: without it nothing closed is ever freed."""
+    from PyQt6.QtCore import QCoreApplication, QEvent
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         qapp.processEvents()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
         time.sleep(0.004)
 
 

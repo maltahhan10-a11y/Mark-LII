@@ -114,10 +114,15 @@ def main() -> int:
         ms = (time.monotonic() - t0) * 1000
         stage(f"+ {name}")
         out[f"+ {name}"]["open_ms"] = round(ms)
-        if a.close and hasattr(win, "close_tab"):
-            win.close_tab(name)
+        if a.close and hasattr(win, "panels"):
+            win._open_section("overview")
+            win.panels.close(name)
     win._open_section("overview"); stage("back to overview, all visited")
     win._apply_hub("hide"); stage("hub closed again")
+    if hasattr(win, "panels"):                                 # what is left once the closed hub's pages have gone to sleep
+        from hub_panels import HUB_SLEEP_S
+        win.panels._doze(time.monotonic() + HUB_SLEEP_S + 1)
+        stage(f"hub closed {HUB_SLEEP_S:.0f} s later")
     if a.isolated:
         for name in ("globe", "sketch"):
             out[f"isolated {name}"] = isolated(name); print("isolated", name, out[f"isolated {name}"], flush=True)

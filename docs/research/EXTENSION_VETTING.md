@@ -88,3 +88,10 @@ Gemini Live + LM Studio/MLX, so some advice does not apply as written.
 | skills-ref 0.1.1 (Apache-2.0) | Reference only | Run against `skills/`: it refuses `version` and bracketed tool lists, which our loader allows on purpose |
 | Arwes, ElevenLabs UI, uPlot, electron-liquid-glass, Electron settings | Not applicable | There is no Electron or React here |
 
+## 2026-12-16: build123d, asked for by the owner
+
+| Name | Version | Licence | Why | Checks |
+|---|---|---|---|---|
+| build123d | 0.14.0 | Apache-2.0 | Precise, parametric 3D models (STEP and STL) from a short script, for `model_3d` and Sketch Lab's 3D view | Dry run: 34 new packages (cadquery-ocp-novtk 8.0.1 is the OpenCascade kernel, 226 MB; also scipy, ipython, ezdxf, lib3mf), no installed package changed, `pip check` clean. First import 65 s (macOS checking the new libraries), then 1.6 s and 380 MB, so it never loads inside JARVIS: `core/cad.py` runs it in a separate process under `sandbox-exec` (no network, writes only to its own temporary folder, no API keys in its environment) and stops it after two idle minutes. The scripts come from a language model, so an AST check allows only `build123d` and `math`, no names starting with `_`, no `open`/`exec`/`eval`/`getattr`, and none of build123d's own import or export calls; tests try each of those, and a file write, a network connection and an environment read through the sandbox itself |
+
+Also fetched: 37 more Lucide icons (ISC), the same lucide-static 0.468.0 release as the icons already in `orb3d/icons/lucide`, from jsDelivr; each checked for scripts or links before use.
