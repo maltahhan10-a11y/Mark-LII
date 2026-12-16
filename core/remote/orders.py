@@ -16,8 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from core.commands import agent, router
-from core.remote import power, rules
-from core.remote.settings import FOLDER, scrub
+from core.remote import power, rules, settings
+from core.remote.settings import scrub
 
 STEP_S, TASK_S, ASK_S = 300, 1800, 600
 OPEN = ("queued", "running", "waiting_approval")
@@ -44,7 +44,7 @@ class Order:
 class Queue:
     def __init__(self, path: Path | str | None = None):
         self._lock = threading.RLock()
-        path = path or FOLDER / "orders.db"
+        path = path or settings.FOLDER / "orders.db"
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)

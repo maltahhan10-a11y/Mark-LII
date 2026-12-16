@@ -442,6 +442,11 @@ def test_switched_off_it_opens_nothing_and_asks_the_keychain_nothing(monkeypatch
     assert not d.running and d.queue is None
 
 
+def test_the_queue_lives_with_the_settings(private):
+    orders.Queue().close()
+    assert (private / "remote" / "orders.db").exists()
+
+
 def test_without_a_token_it_says_what_is_missing():
     d = desk_mod.Desk(host=None, log=lambda t: None); d.open()
     assert not d.running and "token" in d.problem
