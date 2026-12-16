@@ -2205,6 +2205,11 @@ class MainWindow(QMainWindow):
         self._log.append_log("SYS: Hub closed — still listening. Say 'open the hub' to return.")
 
     def _quit_everything(self) -> None:
+        from core import remote
+        try:
+            remote.stop()                        # the Mac may sleep again
+        except Exception as exc:
+            print(f"[Remote] {exc}")
         try:
             if self._gesture_engine is not None:
                 self._gesture_engine.stop()
@@ -3576,6 +3581,22 @@ class JarvisUI:
             self._win.show()
             self._win.orb.hub_open = True
         self.root = _RootShim(self._app)
+
+    def start_quietly(self) -> None:
+        """--background: nothing on screen until somebody wants it (the Dock icon, or "show yourself").
+        Also the tick that tells the keeper this thread is alive."""
+        from core.remote import health
+        self._win.orb.set_hidden(True)
+        self._app.applicationStateChanged.connect(self._came_forward)
+        health.serve()
+        self._alive = QTimer(self._win)
+        self._alive.timeout.connect(health.beat)
+        self._alive.start(5000)
+
+    def _came_forward(self, state) -> None:
+        if state == Qt.ApplicationState.ApplicationActive and self._win.orb.isHidden():
+            self._win.orb.set_hidden(False)
+            self.show_hub()
 
     # ── hub visibility ──────────────────────────────────────────────────
     def show_hub(self, section: str = "") -> None:

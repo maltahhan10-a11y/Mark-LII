@@ -65,6 +65,10 @@ _reexec_into_venv()
 from core import boot as _boot
 if __name__ == "__main__":
     import threading as _threading
+    _BACKGROUND = "--background" in _sys.argv   # started by the keeper: no start-up show, nothing on screen
+    if _BACKGROUND:
+        import os as _os
+        _os.environ["JARVIS_NO_BOOT"] = "1"
     _boot.launch()
     from core import crash_guard as _crash_guard
     if _crash_guard.start():                # the last run ended without saying goodbye
@@ -3479,7 +3483,11 @@ class JarvisLive:
         self._loop = asyncio.get_event_loop()
         self._reconnect_event = asyncio.Event()
         self._start_guardian()
-        from core import memory_watch
+        from core import memory_watch, remote
+        from core.remote import health
+        from core.voice.host import Host
+        health.watch_loop(self._loop)
+        remote.start(Host(self, TOOL_DECLARATIONS), log=self.ui.write_log)      # orders from the phone; off until switched on
         memory_watch.WATCH._log = self.ui.write_log
         memory_watch.WATCH.start()
         threading.Thread(target=self._weekly_lessons, daemon=True, name="lessons").start()
@@ -3755,12 +3763,15 @@ def main():
             print("\nShutting down...")
 
     threading.Thread(target=runner, daemon=True).start()
-    from core import crash_guard
+    if "--background" in sys.argv:
+        ui.start_quietly()
+    from core import crash_guard, remote
     if crash_guard.last:
         note = crash_guard.explain(crash_guard.last)
         ui.write_log(f"SYS: {note}")
         ui.notify("Back after an unexpected stop", note, "info", timeout=12)
     ui.root.mainloop()
+    remote.stop()
     crash_guard.clean_exit()
 
 

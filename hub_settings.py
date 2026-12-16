@@ -502,6 +502,9 @@ class PhonePage(Page):
         self.add(self._url); self.add(self._key)
         b = button("New key", icon="refresh-cw"); b.clicked.connect(self.refresh)
         h = QHBoxLayout(); h.addWidget(b); h.addStretch(); self.col.addLayout(h)
+        self.section("Orders from anywhere", "Text or talk to JARVIS from your phone while the Mac works at home.")
+        from hub_remote import RemoteOrders
+        self.add(RemoteOrders())
         self.finish()
         self._tmr = QTimer(self); self._tmr.timeout.connect(self._tick)
         self.refresh()

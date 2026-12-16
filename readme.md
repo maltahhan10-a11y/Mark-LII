@@ -265,6 +265,10 @@ guardian lock the screen instead; the session keeps running behind it.
 
 ---
 
+### Orders from anywhere
+
+Text or talk to JARVIS through your own Telegram bot, or say "Hey Siri, Jarvis": he does it on the Mac, even with the lid shut, and reports back. Free, off until you switch it on (hub, Phone page), and anything that sends, deletes or submits waits for your Approve button. Set-up, how to test each part and how to turn it all off: [docs/operations/PHONE_ORDERS.md](docs/operations/PHONE_ORDERS.md).
+
 ## 🖥️ Screen Agent — look, understand, take over
 
 "Look at my screen" shows JARVIS the screen and it talks about what it sees.
