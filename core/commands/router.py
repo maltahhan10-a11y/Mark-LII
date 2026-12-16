@@ -72,7 +72,8 @@ class Router:
     """execute(tool, args) runs one tool and returns its text. Everything else is a hook with a default."""
 
     def __init__(self, execute, declarations=lambda: [], progress=lambda text, state="running": None, speak=lambda text: None,
-                 clock=time.monotonic):
+                 clock=time.monotonic, ask_for: float = ASK_FOR_S):
+        self.ask_for = ask_for                       # seconds a question stays open
         self.execute, self.declarations, self.progress, self.speak = execute, declarations, progress, speak
         self._clock = clock
         self._waiting: _Waiting | None = None
@@ -82,6 +83,11 @@ class Router:
         self.cancel = threading.Event()
 
     # ── asking the user ────────────────────────────────────────────────────
+    @property
+    def waiting_for(self) -> str:
+        """"yes", "detail" or "": what kind of answer the open question wants."""
+        return self._waiting.kind if self.waiting else ""
+
     @property
     def waiting(self) -> bool:
         w = self._waiting
@@ -94,20 +100,20 @@ class Router:
 
     def ask_yes(self, question: str) -> bool:
         """Blocks an agent step until the user says yes or no, or the question goes stale."""
-        w = _Waiting("yes", None, self._clock() + ASK_FOR_S, threading.Event())
+        w = _Waiting("yes", None, self._clock() + self.ask_for, threading.Event())
         self._waiting = w
         self.speak(question)
-        w.event.wait(ASK_FOR_S + 1)
+        w.event.wait(self.ask_for + 1)
         if self._waiting is w:
             self._waiting = None
         return w.said_yes
 
     def _need_yes(self, question: str, run) -> Outcome:
-        self._waiting = _Waiting("yes", run, self._clock() + ASK_FOR_S)
+        self._waiting = _Waiting("yes", run, self._clock() + self.ask_for)
         return Outcome(question, asked=True, by="ask")
 
     def _need_detail(self, question: str, run) -> Outcome:
-        self._waiting = _Waiting("detail", run, self._clock() + ASK_FOR_S)
+        self._waiting = _Waiting("detail", run, self._clock() + self.ask_for)
         return Outcome(question, asked=True, by="ask")
 
     def _reply(self, said: str) -> Outcome | None:
