@@ -15,8 +15,8 @@ function teeth(path, z, module, up) {
   }
   path.closePath();
 }
-const circle = (r, n = 64) => { const p = new THREE.Path(); p.absarc(0, 0, r, 0, TAU, true); return p; };
-const solid = (shape, depth, bevel, curve = 12) => {
+export const circle = (r, n = 64) => { const p = new THREE.Path(); p.absarc(0, 0, r, 0, TAU, true); return p; };
+export const solid = (shape, depth, bevel, curve = 12) => {
   const g = new THREE.ExtrudeGeometry(shape, {depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1, curveSegments: curve});
   g.translate(0, 0, -depth / 2);
   // The bevel leaves a few slivers with no area, and so no normal. One such pixel is "not a number",
@@ -56,7 +56,7 @@ export function plate(ro, ri, depth, bevel = .012, notches = 0) {
     s.closePath();
   } else s.absarc(0, 0, ro, 0, TAU, false);
   s.holes.push(circle(ri));
-  return solid(s, depth, bevel, notches ? 48 : 96);
+  return solid(s, depth, bevel, notches ? Math.ceil(180 / notches) : 96);
 }
 
 // Teeth have to fall into gaps, not only turn at the right speed. A planetary set: the sun at
