@@ -16,3 +16,12 @@ try:
     _APP = QApplication.instance() or QApplication(["pytest"])
 except Exception:
     pass
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _keep_off_the_real_desktop(monkeypatch, request):
+    from tests import _no_real_input as guard
+    guard.install(monkeypatch, live_models=request.module.__name__.rsplit(".", 1)[-1] in ("test_inference", "test_models_routing"))
