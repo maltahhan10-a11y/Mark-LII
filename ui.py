@@ -1007,6 +1007,7 @@ def _base_qss() -> str:
 class MainWindow(QMainWindow):
     _log_sig        = pyqtSignal(str)
     _state_sig      = pyqtSignal(str)
+    _caption_sig    = pyqtSignal(str)          # the live transcript under the orb
     _content_sig    = pyqtSignal(str, str)   # (title, text) — thread-safe content display
     _reconfig_sig   = pyqtSignal()           # trigger setup overlay from any thread
     _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
@@ -1178,6 +1179,7 @@ class MainWindow(QMainWindow):
 
         self._log_sig.connect(self._log.append_log)
         self._state_sig.connect(self._apply_state)
+        self._caption_sig.connect(lambda t: self.orb.set_caption(t))
         self._hub_sig.connect(self._apply_hub)
         self._agent_done_sig.connect(self._on_agent_done)
         self._orb_sig.connect(self._apply_orb)
@@ -3718,6 +3720,10 @@ class JarvisUI:
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
+
+    def live_caption(self, text: str) -> None:
+        """Thread-safe: what is being heard, as it is heard."""
+        self._win._caption_sig.emit(text)
 
     def wait_for_api_key(self):
         while not self._win._ready:

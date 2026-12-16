@@ -1,0 +1,35 @@
+"""Open, close, hide and list Mac apps, and run Apple Shortcuts."""
+import subprocess
+
+PLUGIN = {
+    "name": "mac_app",
+    "description": ("Mac apps by name, instantly: open, close (quits it like Cmd-Q), hide, list (what is open), shortcut (run one of "
+                    "the user's Apple Shortcuts by name), shortcuts (list them). Use close here to quit a NAMED app."),
+    "parameters": {"type": "OBJECT", "properties": {
+        "action": {"type": "STRING", "description": "open | close | hide | list | shortcut | shortcuts"},
+        "name": {"type": "STRING", "description": "The app or Shortcut"}}, "required": ["action"]},
+}
+
+
+def _shortcuts() -> list[str]:
+    r = subprocess.run(["shortcuts", "list"], capture_output=True, text=True, timeout=10)
+    return [s for s in r.stdout.splitlines() if s.strip()]
+
+
+def run(parameters: dict, player=None) -> str:
+    from core.fast import apps
+    act, name = str(parameters.get("action") or "open").lower(), str(parameters.get("name") or "").strip()
+    if act == "list":
+        return "Open now: " + ", ".join(apps.open_apps()) + "."
+    if act == "shortcuts":
+        return "Your Shortcuts: " + (", ".join(_shortcuts()[:40]) or "none yet") + "."
+    if not name:
+        return "Which one?"
+    if act == "shortcut":
+        from rapidfuzz import fuzz, process
+        hit = process.extractOne(name, _shortcuts(), scorer=fuzz.WRatio, score_cutoff=80)
+        if not hit:
+            return f"There is no Shortcut called {name}."
+        r = subprocess.run(["shortcuts", "run", hit[0]], capture_output=True, text=True, timeout=60)
+        return f"Ran {hit[0]}." if r.returncode == 0 else f"{hit[0]} failed: {r.stderr.strip()[:120]}"
+    return {"open": apps.open_app, "close": apps.quit_app, "quit": apps.quit_app, "hide": apps.hide_app}.get(act, apps.open_app)(name)

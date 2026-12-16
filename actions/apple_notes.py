@@ -283,12 +283,47 @@ end tell
 # Main entry point — routes on parameters["action"]
 # ---------------------------------------------------------------------------
 
+def _by_id(action: str, p: dict) -> str | None:
+    """The quick way: find the note in JARVIS's own title list and go to it by id (core/fast/notes.py).
+    None means this action has no quick way, or it did not work and the old one should try."""
+    if _OS != "Darwin":
+        return None
+    from core import scripts
+    from core.fast import notes
+    title = str(p.get("title") or p.get("query") or "").strip()
+    try:
+        if action == "open_note":
+            return notes.open_note(title) if title else "Which note?"
+        if action == "read_note" and title:
+            return notes.read(title)
+        if action == "create_note" and (title or p.get("body")):
+            return notes.create(title, str(p.get("body") or ""), str(p.get("folder") or ""))
+        if action in ("append_note", "add_to_note", "write_note"):
+            try:
+                return notes.append(title, str(p.get("body") or ""))
+            except notes.NotFound:
+                return f"[ASK] There is no note called {title}. Should I make it?"
+        if action == "search_notes":
+            return notes.search(title) or None            # no title matches: the old way also reads the text
+    except (notes.NotFound, notes.Unsure) as exc:
+        return f"[ASK] {exc}"
+    except scripts.ScriptError as exc:
+        if scripts.denied(exc):
+            return "macOS blocked me from using Notes. Allow it in System Settings, Privacy & Security, Automation."
+        return f"Notes couldn't do that: {exc}"
+    return None
+
+
 def apple_notes(parameters: dict, player=None) -> str:
     params = parameters or {}
     action = (params.get("action", "") or "").strip().lower().replace("-", "_").replace(" ", "_")
 
     if player:
         player.write_log(f"[AppleNotes] {action}")
+
+    fast = _by_id(action, params)
+    if fast is not None:
+        return fast
 
     if action == "list_notes":
         return list_notes(
@@ -316,5 +351,5 @@ def apple_notes(parameters: dict, player=None) -> str:
         return (
             f"Unknown apple_notes action: '{action}'. "
             "Valid actions: list_notes, read_note, search_notes, create_note, "
-            "append_note, list_folders."
+            "append_note, open_note, list_folders."
         )

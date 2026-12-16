@@ -238,6 +238,20 @@ _LEVEL_FLOOR = 60.0
 _LEVEL_FULL  = 2600.0
 
 
+def _voice_engine() -> str:
+    """"local": ears, thinking and voice on this Mac (core/voice). "live": a Gemini Live session.
+    `voice_engine` in config chooses; by default local wherever it can run."""
+    from core import models
+    from core.voice import session as _local
+    want = str(models.config().get("voice_engine") or "auto").lower()
+    if want == "live":
+        return "live"
+    ok, why = _local.available()
+    if not ok:
+        print(f"[JARVIS] Local voice unavailable ({why}); using Gemini Live")
+    return "local" if ok else "live"
+
+
 def _voice_lock_wanted() -> bool:
     """`voice_lock_enabled` from config; on by default, because the gate is
     inert until a voice has been enrolled anyway."""
@@ -784,15 +798,15 @@ TOOL_DECLARATIONS = [
         "name": "apple_notes",
         "description": (
             "Read, search, and create notes in Apple Notes (macOS only). "
-            "List recent notes, read note content, search across all notes, "
-            "create new notes, list folders. Use for ANY Apple Notes request."
+            "List recent notes, open a note on screen, read note content, search across all notes, "
+            "create new notes, add to the end of an existing note, list folders. Use for ANY Apple Notes request."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action": {"type": "STRING", "description": "list_notes | read_note | search_notes | create_note | list_folders"},
-                "title":  {"type": "STRING", "description": "Note title for read_note or create_note"},
-                "body":   {"type": "STRING", "description": "Note body/content for create_note"},
+                "action": {"type": "STRING", "description": "list_notes | open_note | read_note | search_notes | create_note | append_note | list_folders"},
+                "title":  {"type": "STRING", "description": "Note title, rough is fine"},
+                "body":   {"type": "STRING", "description": "Text for create_note or append_note"},
                 "folder": {"type": "STRING", "description": "Folder name for list_notes or create_note"},
                 "query":  {"type": "STRING", "description": "Search query for search_notes"},
                 "limit":  {"type": "INTEGER", "description": "Max notes to list (default: 10)"},
@@ -1625,6 +1639,7 @@ class JarvisLive:
         self._echo = None               # EchoGuard while "talk over JARVIS" runs through speakers
         self._wake_ear = None           # local "Hey Jarvis", built the first time he sleeps
         self._mic_alive = time.monotonic()
+        self._local_failed = 0      # times the local voice loop would not start; then Gemini Live takes over
         self._enhanced_live = True  # affective dialog + proactive audio; auto-disabled if the server rejects them
         _core_names = {t["name"] for t in TOOL_DECLARATIONS}
         self._plugin_registry = discover_plugins(
@@ -1753,6 +1768,9 @@ class JarvisLive:
         if not self._loop:
             return
         self._guard.user_spoke()
+        if hasattr(self.session, "user_text"):
+            self.session.user_text(text)
+            return
         # The local model is the reserve, not the first choice. Measured on
         # this machine it routes in ~4.1s against ~0.5s for Gemini, so
         # preferring it would make every command slower -- but it has no
@@ -1910,6 +1928,10 @@ class JarvisLive:
                     break
             if drained:
                 print(f"[JARVIS] Interrupted — {drained} audio chunks discarded")
+        if hasattr(self.session, "voice"):      # the local loop: stop the sentence being made, and the job behind it
+            self.session.voice.stop()
+            self.session.router.cancel.set()
+            self._interrupted = False
         if self._speech_out is not None:
             self._speech_out.clear()
         self.set_speaking(False)
@@ -2581,6 +2603,8 @@ class JarvisLive:
                             pass
                     await asyncio.sleep(1.5)
                     await asyncio.to_thread(plugin_host.shutdown_all)   # e.g. the power-down cinematic
+                    from core import native as _native
+                    _native.stop_all()
                     import os as _os
                     from core import crash_guard
                     crash_guard.clean_exit()
@@ -2648,7 +2672,9 @@ class JarvisLive:
                 self._voice_gate = None
         else:
             self._voice_gate._out = _send
-        gate = self._voice_gate
+        # The local ears check whose voice it was on the whole sentence, so nothing is held back here.
+        local = hasattr(self.session, "ears")
+        gate = None if local else self._voice_gate
         _mcfg = {}
         try:
             _mcfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
@@ -2665,7 +2691,7 @@ class JarvisLive:
         _out_name = (_saved_out if _saved_out and audio_devices.resolve(_saved_out, "output") is not None
                      else audio_devices.default_name("output"))      # what is really playing
         _bi = str(_mcfg.get("barge_in", "auto")).lower()
-        self._duplex = _bi in ("on", "true", "1") or (_bi == "auto" and audio_devices.is_headphones(_out_name))
+        self._duplex = _bi in ("on", "true", "1") or (_bi == "auto" and (local or audio_devices.is_headphones(_out_name)))
         # Through speakers the microphone does hear him. With "Always" chosen,
         # his own voice is cancelled out of it, so talking over him works there
         # too instead of him interrupting himself.
@@ -2677,6 +2703,8 @@ class JarvisLive:
                     self._echo = echo.EchoGuard()
             except Exception as _exc:
                 print(f"[Echo] unavailable ({_exc})")
+        if local and self._echo is None and not audio_devices.is_headphones(_out_name):
+            self._duplex = False                  # nothing to cancel his own voice with: listen between sentences
         print(f"[JARVIS] Barge-in {'on' if self._duplex else 'off'}"
               f"{' with echo cancelling' if self._echo else ''} (output: {_out_name or 'default'})")
 
@@ -3413,7 +3441,9 @@ class JarvisLive:
                     if self.session:
                         break
                     await asyncio.sleep(0.1)
-                if self.session:
+                if hasattr(self.session, "user_text"):
+                    self.session.user_text(text)
+                elif self.session:
                     await self.session.send_client_content(
                         turns={"parts": [{"text": text}]},
                         turn_complete=True,
@@ -3512,11 +3542,20 @@ class JarvisLive:
                     http_options={"api_version": "v1alpha" if self._enhanced_live else "v1beta"}
                 )
 
+                _engine = _voice_engine() if self._local_failed < 2 else "live"
+                if _engine == "local":
+                    from core import models as _models
+                    from core.voice.host import Host
+                    from core.voice.session import LocalSession
+                    _connect = LocalSession(Host(self, TOOL_DECLARATIONS), _models.config())
+                else:
+                    _connect = client.aio.live.connect(model=LIVE_MODEL, config=config)
                 async with (
-                    client.aio.live.connect(model=LIVE_MODEL, config=config) as session,
+                    _connect as session,
                     asyncio.TaskGroup() as tg,
                 ):
                     self.session          = session
+                    self._local_failed    = 0
                     self.audio_in_queue   = asyncio.Queue(maxsize=PLAYBACK_QUEUE_SIZE)
                     self.out_queue        = asyncio.Queue(maxsize=REALTIME_QUEUE_SIZE)
                     self._turn_done_event = asyncio.Event()
@@ -3600,6 +3639,14 @@ class JarvisLive:
                     continue
 
                 err_str = str(e)
+                from core.native import Unavailable as _PartDown
+                if isinstance(e, _PartDown):
+                    self._local_failed += 1
+                    print(f"[JARVIS] Local voice would not start ({e})")
+                    self.ui.write_log("SYS: The local voice parts would not start"
+                                      + (" — using Gemini Live for now." if self._local_failed >= 2 else " — trying again."))
+                    self._conn_backoff = 1
+                    continue
                 _boot.step("voice", "fail", "offline")
                 self._warm_local()              # whatever is wrong, typed commands should still work
                 print(f"[JARVIS] Error ({type(e).__name__}): {e}")

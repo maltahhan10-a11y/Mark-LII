@@ -175,3 +175,13 @@ research/memory-evals/*.db
 
 # Swift build output (native/jarvis-native)
 native/**/.build/
+
+# The command log, recipes, learned links and word fixes: personal, stays on this Mac.
+config/logs/
+config/cache/
+config/recipes.json
+config/link_templates.json
+config/heard_fixes.json
+config/test_commands/
+memory/about_me.md
+memory/common_sense.md

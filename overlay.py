@@ -532,6 +532,8 @@ class FloatingOrb(QWidget):
         self.gesture_hint = ""          # transient gesture readout
         self.timer_text = ""            # the running countdown, e.g. "⏱ PASTA 04:59"
         self._gesture_until = 0.0
+        self.caption = ""               # what he is hearing right now, faint, so you can see he heard you
+        self._caption_until = 0.0
 
         self.expanded = False
         self.agents_mode = False
@@ -713,6 +715,11 @@ class FloatingOrb(QWidget):
         if text != self.timer_text:
             self.timer_text = text
             self.update()
+
+    def set_caption(self, text: str) -> None:
+        self.caption = " ".join(str(text or "").split())
+        self._caption_until = time.time() + 3.0
+        self.update()
 
     def flash_gesture(self, text: str) -> None:
         self.gesture_hint = text[:1].upper() + text[1:]
@@ -936,6 +943,8 @@ class FloatingOrb(QWidget):
 
         if self.gesture_hint and time.time() > self._gesture_until:
             self.gesture_hint = ""
+        if self.caption and time.time() > self._caption_until:
+            self.caption = ""
 
         # ── Panel slide ───────────────────────────────────────────────────
         target_w = PANEL_W if self.expanded else 0.0
@@ -1490,7 +1499,8 @@ class FloatingOrb(QWidget):
         p.setOpacity(1.0)
 
     def _paint_footer(self, p: QPainter, C, accent) -> None:
-        label = self.gesture_hint or self.timer_text or (
+        heard = self.caption if len(self.caption) <= 34 else "… " + self.caption[-32:].split(" ", 1)[-1]
+        label = self.gesture_hint or heard or self.timer_text or (
             self.hand_pose if self.hand_pose else
             "Hand ready" if self.hands_seen else
             "Microphone off" if self.muted else
