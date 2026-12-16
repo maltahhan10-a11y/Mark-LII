@@ -172,3 +172,6 @@ ios/JarvisDrive/**/xcuserdata/
 
 # Memory eval scratch DBs (artifacts, never committed)
 research/memory-evals/*.db
+
+# Swift build output (native/jarvis-native)
+native/**/.build/
