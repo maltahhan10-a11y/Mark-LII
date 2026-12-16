@@ -33,7 +33,7 @@ def contacts() -> list[str]:
 def vocabulary() -> list[str]:
     from actions import maps_core
     from core.fast import apps, notes
-    out = ["Jarvis"] + contacts()
+    out = contacts()                                 # not "Jarvis": boosted, it came out as "Jarv vis"
     try:
         out += [p.title() for p in maps_core.places()]
     except Exception:
@@ -75,7 +75,10 @@ def learn(pairs: list[tuple[str, str]]) -> int:
 
 
 # Mishearings anybody's voice produces for words used here all the time.
-_USUAL = ((re.compile(r"\b(my|the|a|new|this|that|\w+) nodes?(?=\W*$|,| called| saying)", re.I), r"\1 note"),
+_USUAL = ((re.compile(r"^\W*jar (?:of|in) (?:vis|this|the vase)\b", re.I), "Jarvis"),
+          (re.compile(r"\bjarv+\W?v?[aeiou]s\b", re.I), "Jarvis"),
+          (re.compile(r"\b(my|the) (\w{3,}?)(notes?)\b(?=\W*$|,)", re.I), r"\1 \2 \3"),
+          (re.compile(r"\b(my|the|a|new|this|that|\w+) nodes?(?=\W*$|,| called| saying)", re.I), r"\1 note"),
           (re.compile(r"^\W*(?:stock|stob|stopp)\W*$", re.I), "stop"))
 
 

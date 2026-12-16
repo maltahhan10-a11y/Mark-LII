@@ -120,6 +120,7 @@ class GlobeView(QWidget):
         """Let the page go: the textures and its renderer process are most of what JARVIS uses while it is open."""
         for t in (self._t_flights, self._t_quakes, self._t_iss):
             t.stop()
+        self._stop_cameras()
         web, self._web, self._ready = self._web, None, False
         self._queue.clear()
         if web:
@@ -164,6 +165,9 @@ class GlobeView(QWidget):
         if title.startswith("req:fullscreen"):
             self.fullscreen_requested.emit()
             return
+        if title.startswith("req:cam:"):                 # req:cam:live:<url-encoded id>:<n>
+            self._camera_request(*title[8:].rsplit(":", 1)[0].split(":", 1))
+            return
         if title.startswith("req:map:"):                 # the 2D map: req:map:<url-encoded JSON>:<n>
             from urllib.parse import unquote
             try:
@@ -191,12 +195,37 @@ class GlobeView(QWidget):
             return
         if cmd == "focus":
             self._js(f"globe.focus({json.dumps(kw.get('target') or 'home')})")
+        elif cmd == "cameras":
+            self._cams = {c["id"]: c for c in kw.get("list") or []}
+            self._stop_cameras()
+            self._js(f"globe.cameras.show({json.dumps(kw.get('list') or [])}, {json.dumps(kw.get('place') or '')}, "
+                     f"{json.dumps(kw.get('lat'))}, {json.dumps(kw.get('lon'))})")
         elif cmd == "layer":
             self._js(f"globe.layer({json.dumps(kw.get('name') or '')}, true)")
         elif cmd == "radar":
             self._js("globe.radar(true)")
         elif cmd == "track":
             self._js(f"globe.track({json.dumps((kw.get('callsign') or '').upper())})")
+
+    # ── public cameras ───────────────────────────────────────────────────
+    def _camera_request(self, what: str, cam_id: str) -> None:
+        from urllib.parse import unquote
+
+        from actions.cameras import Live
+        cam_id = unquote(cam_id)
+        if what == "live":
+            cam = getattr(self, "_cams", {}).get(cam_id)
+            if not cam or not Live.start(cam, lambda i, url: self._call("cameras.frame", i, url)):
+                self._call("cameras.over", cam_id)
+        else:
+            Live.stop("" if what == "closed" else cam_id)
+
+    @staticmethod
+    def _stop_cameras() -> None:
+        import sys
+        mod = sys.modules.get("actions.cameras")     # never loaded: nothing can be running
+        if mod:
+            mod.Live.stop()
 
     # ── the 2D map ───────────────────────────────────────────────────────
     def _map_request(self, req: dict) -> None:
@@ -300,5 +329,6 @@ class GlobeView(QWidget):
         super().hideEvent(e)
         if self._web:
             self._js("globe.setVisible(false)")
+        self._stop_cameras()
         for t in (self._t_flights, self._t_quakes, self._t_iss):
             t.stop()

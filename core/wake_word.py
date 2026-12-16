@@ -38,11 +38,24 @@ def calls_him(text: str) -> bool:
 
 
 def _transcriber():
+    from core import native
+    if native.built():                                       # Parakeet hears better than Whisper base, and 10x sooner
+        from core.voice.ears import parakeet
+        return lambda pcm: parakeet(pcm)[0]
     from core.local_speech import ears
     e = ears()
     if not e.warm():
         raise RuntimeError(e.error or "the local speech model would not load")
     return lambda pcm: e.transcribe(pcm.tobytes())
+
+
+def _log_wake(said: str) -> None:
+    """Every phrase judged in sleep, so wakes that were missed or wrong can be found and tuned."""
+    try:
+        from core.commands import log
+        log.write({"heard": said[:80], "by": "wake", "ok": calls_him(said)})
+    except Exception:
+        pass
 
 
 def _detector():
@@ -101,6 +114,7 @@ class WakeEar:
                 continue
             self.judged += 1
             said = text(phrase)
+            _log_wake(said)
             if calls_him(said):
                 fired = self._clock()
                 self._clear()

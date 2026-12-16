@@ -281,6 +281,31 @@ def safe_facts(facts: list[dict], memory: dict) -> dict:
     return out
 
 
+_FACT = {"type": "object", "order": ["category", "key", "value"], "required": ["category", "key", "value"], "properties": {
+    "category": {"enum": ["identity", "preferences", "projects", "relationships", "wishes", "notes"]},
+    "key": {"type": "string", "description": "two or three words, snake_case"}, "value": {"type": "string"}}}
+_SHAPE = {"type": "object", "order": ["episode", "day", "topics", "facts"], "required": ["episode", "day", "topics", "facts"], "properties": {
+    "episode": {"type": "string"}, "day": {"type": "string"}, "topics": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
+    "facts": {"type": "array", "items": _FACT, "maxItems": 4}}}
+
+
+def grounded(value: str, said: str) -> bool:
+    """Are a fact's words the user's own? Small models fill gaps, and a made-up memory is worse than none."""
+    w = [x for x in re.findall(r"\w+", value.lower()) if len(x) > 3]
+    have = set(re.findall(r"\w+", said.lower()))
+    return bool(w) and sum(x in have or x.rstrip("s") in have for x in w) >= 0.6 * len(w)
+
+
+def _on_device(prompt: str, turns: list[str]) -> str:
+    from core import native
+    r = native.part("brain").ask("pick", timeout=40, instructions="You keep a private journal. Write only what the conversation says.",
+                                 prompt=prompt[-9000:], schema=_SHAPE, show_schema=False, max_tokens=500)
+    d = json.loads(r["json"])
+    said = " ".join(t for t in turns if "User:" in t)
+    d["facts"] = [f for f in d.get("facts", []) if grounded(f.get("value", ""), said)]
+    return json.dumps(d)
+
+
 def digest(turns: list[str], when: datetime | None = None, lang: str = "English", call=None,
            memory: dict | None = None, root: Path | None = None) -> dict:
     """Summarise `turns` into the journal and return {"episode", "learned"}.
@@ -293,6 +318,10 @@ def digest(turns: list[str], when: datetime | None = None, lang: str = "English"
         from core import models
 
         def call(p):
+            try:
+                return _on_device(p, turns)              # private, free, and the model is already in memory
+            except Exception as exc:
+                print(f"[Journal] on-device model: {exc}; using Gemini")
             r = models.call("fast", p, config_overrides={"response_mime_type": "application/json",
                                                           "thinking_config": {"thinking_budget": 0}})
             return getattr(r, "text", "") or ""

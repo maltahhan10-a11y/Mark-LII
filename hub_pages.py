@@ -62,6 +62,7 @@ class SystemPage(QWidget):
     CARDS = (("cpu", "Processor", 100, "%"), ("mem", "Memory", 100, "%"), ("gpu", "Graphics", 100, "%"),
              ("net", "Network", 10, "MB/s"), ("tmp", "Temperature", 100, "°C"), ("own", "JARVIS memory", 4096, "MB"))
     _own = pyqtSignal(float, float)
+    _parts_sig = pyqtSignal(object)
 
     def __init__(self, metrics, links, answer_time, panels, parent=None):
         super().__init__(parent)
@@ -70,6 +71,8 @@ class SystemPage(QWidget):
         self._now: dict[str, float] = {}
         self._own_cpu, self._reading = 0.0, False
         self._own.connect(self._take_own)
+        self._parts: dict = {}
+        self._parts_sig.connect(self._take_parts)
         self._tmr = QTimer(self); self._tmr.timeout.connect(self._step)
         self._slow = QTimer(self); self._slow.timeout.connect(self._read_own)
 
@@ -100,10 +103,27 @@ class SystemPage(QWidget):
                         pass
             finally:
                 try:
+                    self._parts_sig.emit(self._read_parts())
                     self._own.emit(mem, cpu)
                 except RuntimeError:                     # the tab was closed meanwhile
                     pass
         threading.Thread(target=go, daemon=True, name="own-usage").start()
+
+    @staticmethod
+    def _read_parts() -> dict:
+        """Which of JARVIS's parts are up, today's Gemini requests, memory pressure, and how long commands take."""
+        try:
+            from core import budget, memory_watch, services
+            from core.commands import log
+            t = log.timing().get("direct", {}).get("acted", {})
+            return {"parts": services.status(), "gemini": budget.summary(), "pressure": memory_watch.NAMES[memory_watch.pressure()],
+                    "acted": t.get("typical"), "slow": t.get("slow")}
+        except Exception as exc:
+            print(f"[System] {exc}")
+            return {}
+
+    def _take_parts(self, d) -> None:
+        self._parts = d
 
     def _take_own(self, mem: float, cpu: float) -> None:
         self._reading = False
@@ -195,6 +215,18 @@ class SystemPage(QWidget):
             p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(dot)); p.drawEllipse(QRectF(x, y + 7, 6, 6))
             p.setFont(F(8.5)); p.setPen(QColor(c.TEXT)); p.drawText(QRectF(x + 14, y, w - 14, 20), Qt.AlignmentFlag.AlignVCenter, name)
             p.setPen(QColor(c.TEXT_DIM)); p.drawText(QRectF(x, y, w, 20), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, value); y += 23
+        if self._parts:
+            head("JARVIS's parts")
+            names = {"ears": "Hearing", "voice": "Speaking", "brain": "Thinking", "hands": "Scripts"}
+            for k, h in self._parts["parts"].items():
+                line(names[k], f"{h.get('mb', 0):.0f} MB" if h.get("ok") else "Not running", c.GREEN if h.get("ok") else c.BORDER_B)
+            pr = self._parts["pressure"]
+            line("Memory pressure", pr.capitalize(), {"green": c.GREEN, "yellow": c.ACC2}.get(pr, c.RED))
+            g = self._parts["gemini"]
+            line("Gemini today", f"{g['lite']['used'] + g['flash']['used']} of {g['lite']['limit'] + g['flash']['limit']}", c.PRI)
+            if self._parts["acted"] is not None:
+                line("Commands done in", f"{self._parts['acted'] / 1000:.1f} s, slow {self._parts['slow'] / 1000:.1f} s", c.PRI)
+            y += 10
         head("Connections")
         for name, status in self._links():
             line(name, status, {"Connected": c.GREEN, "Slow": c.ACC2, "Error": c.RED}.get(status, c.BORDER_B))

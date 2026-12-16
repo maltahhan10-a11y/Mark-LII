@@ -28,7 +28,7 @@ from core import native
 RATE = 16_000
 WINDOW = 512                                         # Silero's step: 32 ms
 PRE_ROLL_S, QUIET_S, LONGEST_QUIET_S = 0.40, 0.16, 1.5
-SECOND_LOOK_S = 0.55
+SECOND_LOOK_S, FRAGMENT_S = 0.55, 0.75
 PARTIAL_EVERY_S, LONGEST_S, SHORTEST_S = 0.35, 28.0, 0.12
 OWN_VOICE_S = 0.6                                    # a shorter reply is too little to judge a voice by
 # A sentence that stops here was not finished, whatever it sounded like.
@@ -51,9 +51,29 @@ def unfinished(text: str) -> bool:
     return bool(_DANGLING.search(text or ""))
 
 
-def only_name(text: str) -> bool:
-    from core.commands.addressed import named, strip_name
-    return named(text) and not strip_name(text)
+def fragment(text: str) -> bool:
+    """A word or two that mean nothing on their own: "Jarvis," and a breath, with the request still to come.
+    Cut off there, the name alone is often misheard and the rest loses its start."""
+    from core.commands import direct, router
+    from core.commands.addressed import strip_name
+    s = strip_name(text)
+    if not s:
+        return True
+    return len(s.split()) <= 2 and not (direct.match(s) or router.YES.match(s) or router.NO.match(s) or router.STOP.match(s)
+                                        or router.MORE.match(s) or s.endswith("?"))
+
+
+def more_likely(text: str) -> bool:
+    """A flight with a first date and no word on coming back: "..., back Sunday" often follows a breath later."""
+    return bool(re.search(r"\bflights?\b", text, re.I)) and not re.search(r"\b(?:back|return\w*|one[- ]way|people|adults?)\b", text, re.I)
+
+
+def is_command(text: str) -> bool:
+    """A complete command that more words would not change. "Search flights to London" is left out: dates may follow."""
+    from core.commands import direct
+    m = direct.match(text)
+    return m is not None and m.skill not in ("flights", "note_add", "note_new", "search_site", "timer_set", "alarm_set", "open_app",
+                                             "note_open", "youtube_play", "weather")
 
 
 class Vad:
@@ -251,9 +271,11 @@ class Ears:
                 self._finish()
             return
         self._quiet += WINDOW
-        whole = self._kept is not None and re.search(r"[.?!]\W*$", self._kept[0]) and not unfinished(self._kept[0])
+        whole = self._kept is not None and not unfinished(self._kept[0]) and (
+            re.search(r"[.?!]\W*$", self._kept[0]) or is_command(self._kept[0]))
         # The ending did not sound final, but the words are a whole sentence: half a second is enough.
-        if self._quiet >= (SECOND_LOOK_S if whole else LONGEST_QUIET_S) * RATE:
+        short = self._kept is not None and fragment(self._kept[0])
+        if self._quiet >= (FRAGMENT_S if short else SECOND_LOOK_S if whole else LONGEST_QUIET_S) * RATE:
             self._finish()
         elif self._quiet >= QUIET_S * RATE and not self._tried:
             self._tried = True
@@ -261,8 +283,13 @@ class Ears:
             self._kept = self._hear(audio)
             if self._kept[0]:
                 self.on_partial(self._kept[0])
-            if unfinished(self._kept[0]) or only_name(self._kept[0]):
-                return                               # "Jarvis," and a breath: the request is still coming
+            if unfinished(self._kept[0]) or fragment(self._kept[0]):
+                return
+            if is_command(self._kept[0]):            # nothing more to wait for
+                self._finish()
+                return
+            if more_likely(self._kept[0]):
+                return
             if self._turn is not None and self._turn(audio.astype(np.float32) / 32768) < 0.5:
                 return
             self._finish()

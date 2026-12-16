@@ -185,3 +185,6 @@ config/heard_fixes.json
 config/test_commands/
 memory/about_me.md
 memory/common_sense.md
+
+# The reactor skin is committed built (orb3d/exploded.js).
+node_modules/

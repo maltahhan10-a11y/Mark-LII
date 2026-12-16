@@ -299,6 +299,7 @@ def call(task: str, contents, config_overrides: dict | None = None,
     if not keys:
         raise RuntimeError("No Gemini API key is configured.")
     failures: list[str] = []
+    from core import budget
 
     # Model is the outer loop: a better model on a spare key beats a worse
     # model on the primary one. Routes that just failed for a while are
@@ -309,6 +310,7 @@ def call(task: str, contents, config_overrides: dict | None = None,
         cl = client(key)
         for attempt in range(max(1, retries) + 1):
             try:
+                budget.spend(model)
                 return cl.models.generate_content(
                     model=model, contents=contents,
                     config=config_overrides or None,

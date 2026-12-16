@@ -227,6 +227,10 @@ class Router:
             return self._need_detail(q, lambda more: self._fill(s, args, said, more, q))
         if result.startswith("[CONFIRMATION_PENDING]"):
             return self._confirm_on_screen(s, by)
+        if result.startswith("[NEEDS_USER]"):
+            q = result[12:].split(" -- ")[0].strip()
+            tool, a = prepare.ready(*s.call(args), said)
+            return self._need_yes(q, lambda: self._result(s, args, said, by, str(self.execute(tool, {**a, "approved": True}) or "")))
         if result.startswith("[VISION_ACTIVE]"):
             return Outcome(skill=s.name, by=by, args=args)          # the session answers when the picture is read
         if answer.failed(result):
@@ -271,13 +275,29 @@ class Router:
 
     def _task(self, goal: str, ctx: str) -> Outcome:
         try:
-            text = agent.run(goal, declarations=self.declarations(), execute=self.execute, approve=self.ask_yes,
+            text = agent.run(goal, declarations=self.declarations(), execute=self._step, approve=self.ask_yes,
                              progress=self.progress, cancel=self.cancel, context=ctx)
             self.last_question = (goal, text)
             return Outcome(text, "big_task", "agent", not answer.failed(text))
         except agent.NoCloud as exc:
             print(f"[Router] no Gemini: {exc}")
             return self._task_here(goal)
+
+    def _step(self, tool: str, args: dict) -> str:
+        """One step of a longer job. A tool that stops to ask gets the user's spoken answer and goes on."""
+        result = str(self.execute(tool, args) or "")
+        if result.startswith("[NEEDS_USER]"):
+            if not self.ask_yes(result[12:].split(" -- ")[0].strip()):
+                return "The user said no."
+            result = str(self.execute(tool, {**args, "approved": True}) or "")
+        if result.startswith("[CONFIRMATION_PENDING]"):
+            from core import confirm
+            if not self.ask_yes(f"{confirm.pending_title() or 'That'}. Are you sure?"):
+                confirm.resolve(False)
+                return "The user said no."
+            confirm.resolve(True)
+            return "Done, the user said yes."
+        return result
 
     def _task_here(self, goal: str) -> Outcome:
         """No internet or no budget: split the task up and do the parts that are plain commands."""

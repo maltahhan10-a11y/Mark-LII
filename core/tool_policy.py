@@ -51,6 +51,10 @@ DEFAULT_RISK: dict[str, str] = {
     "youtube_video": "SAFE",           # playback/summaries only; no data mutation
     "close_camera": "SAFE",            # turning the camera OFF is never the risk
     "highlight": "SAFE",               # reads the current selection
+    "quick_link": "SAFE",              # opens an https page in the user's browser
+    "flights": "SAFE",                 # opens a search; never books
+    "media": "SAFE",
+    "cameras": "SAFE",                 # official public feeds on the globe
     "world": "SAFE",                  # read-only live data + hub view
     "public_data": "SAFE",
     "hub_control": "SAFE",             # shows/hides the dashboard window
@@ -67,6 +71,7 @@ DEFAULT_RISK: dict[str, str] = {
     "apple_reminders": "SAFE",         # reads reminders; writes escalate
 
     # -- MONITORED: limited side effects, allowed but logged ---------------
+    "mac_app": "MONITORED",            # opens and quits apps; quitting keeps the app's own save question
     "open_app": "MONITORED",           # launches arbitrary local processes
     "reminder": "MONITORED",           # persistent OS scheduler entry
     "screen_process": "MONITORED",     # reads the screen or camera

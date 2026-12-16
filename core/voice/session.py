@@ -189,7 +189,7 @@ class LocalSession:
         about.ensure()
         native.part("ears").start(150)
         try:
-            native.part("ears").ask("words", words=words.vocabulary(), weight=2.0)
+            native.part("ears").ask("words", words=words.vocabulary(), weight=1.0)
         except Exception as exc:
             print(f"[Local] custom words: {exc}")
         threading.Thread(target=self._warm_rest, daemon=True, name="voice-warm").start()

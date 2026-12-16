@@ -78,12 +78,18 @@ class ControlsPage(Page):
         self._switch("welcome_back", "Welcome-back card", "What is coming up, when you unlock after a break.")
         self._switch("clipboard_panel", "Ask panel when you copy", "Copying text offers to explain, answer, write or grade it.")
 
+        self.section("Voice")
+        self._seg("voice_engine", "Where JARVIS listens and thinks", (("auto", "On this Mac"), ("live", "Gemini Live")),
+                  "live" if self.cfg.get("voice_engine") == "live" else "auto", "On this Mac is faster and private. Gemini Live speaks more languages.")
+        self._switch("command_only", "Only act on commands meant for him", "Say Jarvis anywhere in the sentence. Follow-ups within eight seconds don't need it.")
+        self._switch("reply_sounds", "A sound instead of “done”", "Off: actions finish silently.")
+
         self.section("Microphone and camera")
         self._seg("mute_mode", "Mute key", tuple((k, l) for k, l, _d in sc.MUTE_MODES), sc.mute_mode(self.cfg))
         self._mute_hint = label("", 8, "TEXT_DIM", wrap=True); self.add(self._mute_hint)
         self._switch("prefer_builtin_mic", "Use the Mac's microphone with AirPods", "It hears you better than the AirPods' call-quality one.")
         self._switch("mic_autogain", "Boost a quiet voice", "Soft speech is caught the first time.")
-        self._seg("barge_in", "Talk over JARVIS to interrupt", (("auto", "With headphones"), ("on", "Always"), ("off", "Never")),
+        self._seg("barge_in", "Talk over JARVIS to interrupt", (("auto", "Auto"), ("on", "Always"), ("off", "Never")),
                   str(self.cfg.get("barge_in") or "auto"), "Always works through speakers too: its own voice is cancelled out.")
         self._switch("wake_word", "“Hey Jarvis” wakes him from sleep", "Heard on this Mac only, and only while asleep. A microphone you muted stays muted.")
         self._switch("start_muted", "Start muted", "")

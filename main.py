@@ -3395,6 +3395,22 @@ class JarvisLive:
             if not speaking:
                 self._put_latest(self.out_queue, chunk)
 
+    def _weekly_lessons(self) -> None:
+        """Once a week: the commands the user had to correct become word fixes."""
+        time.sleep(120)
+        try:
+            from core.commands import log, words
+            mark = log.FILE.with_name("lessons")
+            if mark.exists() and time.time() - mark.stat().st_mtime < 7 * 86400:
+                return
+            n = words.learn(log.lessons())
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.touch()
+            if n:
+                self.ui.write_log(f"SYS: Learned {n} new word fixes from this week's corrections.")
+        except Exception as e:
+            print(f"[Lessons] {e}")
+
     def _start_guardian(self) -> None:
         """The mandatory start-up face scan, off the event loop.
 
@@ -3463,6 +3479,10 @@ class JarvisLive:
         self._loop = asyncio.get_event_loop()
         self._reconnect_event = asyncio.Event()
         self._start_guardian()
+        from core import memory_watch
+        memory_watch.WATCH._log = self.ui.write_log
+        memory_watch.WATCH.start()
+        threading.Thread(target=self._weekly_lessons, daemon=True, name="lessons").start()
 
         # ── Wire the shared core services to the interface ───────────────────
         # The confirmation gate is useless without a way to ask, and a memory

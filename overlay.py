@@ -66,17 +66,26 @@ _AURORA_BASE = "#00d4ff"
 
 
 _parts_live: dict = {}
-_hud_style = ["clean"]
+_hud_style = ["exploded"]
+HUD_STYLES = ("exploded", "clean", "full")
 
 
 def hud_style() -> str:
-    """"clean" (one status ring, nothing loops on its own) or "full" (the whole instrument)."""
+    """"exploded" (the opened-up core with its gear trains), "clean" (one status ring) or "full" (the whole instrument)."""
     return _hud_style[0]
 
 
 def set_hud_style(style: str) -> str:
-    _hud_style[0] = "full" if str(style).lower() == "full" else "clean"
+    s = str(style).lower()
+    _hud_style[0] = s if s in HUD_STYLES else HUD_STYLES[0]
     return _hud_style[0]
+
+
+def reactor_page(which: str) -> Path:
+    """The page that draws the reactor: the exploded core is one of its own, the other two looks share theirs."""
+    folder = Path(__file__).resolve().parent / "orb3d"
+    new = folder / "exploded.html"
+    return new if hud_style() == "exploded" and new.exists() and (folder / "exploded.js").exists() else folder / f"{which}.html"
 
 
 def reactor_colors() -> dict:
@@ -619,7 +628,7 @@ class FloatingOrb(QWidget):
             from PyQt6.QtCore import QUrl
             from PyQt6.QtGui import QColor as _QC
             from PyQt6.QtWebEngineWidgets import QWebEngineView
-            html = Path(__file__).resolve().parent / "orb3d" / "orb.html"
+            html = reactor_page("orb")
             if not html.exists():
                 return
             v = QWebEngineView(self)
@@ -640,6 +649,12 @@ class FloatingOrb(QWidget):
         except Exception as exc:
             print(f"[Orb] 3D layer unavailable ({exc}); using 2D")
             self._orb3d = None
+
+    def use_page(self, html: Path) -> None:
+        """Change the look while running: another page in the same view. loadFinished sends the state again."""
+        if self._orb3d is not None:
+            from PyQt6.QtCore import QUrl
+            self._orb3d.setUrl(QUrl.fromLocalFile(str(html)))
 
     def _plugins_ready(self) -> None:
         from core import plugin_host

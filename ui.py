@@ -321,7 +321,7 @@ class HudCanvas(QWidget):
         try:
             from PyQt6.QtCore import QUrl
             from PyQt6.QtWebEngineWidgets import QWebEngineView
-            html = Path(__file__).resolve().parent / "orb3d" / "hub.html"
+            html = _ov.reactor_page("hub")
             if not html.exists():
                 return
             v = QWebEngineView(self)
@@ -330,11 +330,23 @@ class HudCanvas(QWidget):
             v.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
             self.layout().addWidget(v)
             v.loadFinished.connect(self._on_web_loaded)
-            v.setUrl(QUrl.fromLocalFile(str(html)))
+            v.setUrl(self._page_url(html))
             self._web, self._web_failed = v, False
         except Exception as exc:
             print(f"[Hub] 3D hub unavailable ({exc}); using 2D")
             self._web = None
+
+    @staticmethod
+    def _page_url(html: Path):
+        from PyQt6.QtCore import QUrl
+        u = QUrl.fromLocalFile(str(html))
+        u.setQuery("hub")                        # the exploded core is one page for both places
+        return u
+
+    def use_page(self, html: Path) -> None:
+        if self._web is not None:
+            self._web_ready = False
+            self._web.setUrl(self._page_url(html))
 
     keep = True                                  # for PanelHost: closing this only unloads the page
 
@@ -1041,7 +1053,7 @@ class MainWindow(QMainWindow):
 
         # Load customization from config
         _cfg = _read_full_config()
-        _ov.set_hud_style(_cfg.get("hud_style") or "clean")
+        _ov.set_hud_style(_cfg.get("hud_style") or "exploded")
         self._assistant_name: str = (_cfg.get("assistant_name") or "JARVIS").strip()
         _display = self._assistant_name.upper()
 
@@ -1836,7 +1848,11 @@ class MainWindow(QMainWindow):
             self._power.set_mode(value)
             self.orb.graphics_mode = value
         elif key == "hud_style":
+            was = _ov.reactor_page("orb")
             style = _ov.set_hud_style(value)
+            if _ov.reactor_page("orb") != was:
+                self.orb.use_page(_ov.reactor_page("orb"))
+                self.hud.use_page(_ov.reactor_page("hub"))
             self.orb._js(f"window.orb && window.orb.setStyle({style!r})")
             self.hud._js(f"window.hub.setStyle({style!r})")
         elif key in sc.AUDIO_KEYS:

@@ -40,8 +40,8 @@ Task.detached(priority: .userInitiated) {
         try serve(service, at: path)
     } catch {
         print("[\(job)] \(error)")
-        // 69: this Mac cannot run the part. launchd is told not to restart it.
-        exit("\(error)".contains("not available") ? 69 : 1)
+        // 0: this Mac cannot run the part, and launchd only restarts failures.
+        exit("\(error)".contains("not available") ? 0 : 1)
     }
 }
 dispatchMain()
