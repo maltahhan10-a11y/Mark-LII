@@ -39,6 +39,9 @@ def stamp(words: str, now: datetime | None = None) -> str | None:
 def ready(tool: str, args: dict, said: str = "") -> tuple[str, dict]:
     a = dict(args)
     act = a.get("action")
+    for k in ("destination", "place", "city"):
+        if isinstance(a.get(k), str):
+            a[k] = _city(a[k])
     if tool == "apple_reminders" and act == "add":
         due = stamp(str(a.pop("due", "") or said))
         if due:
@@ -66,6 +69,17 @@ def ready(tool: str, args: dict, said: str = "") -> tuple[str, dict]:
     elif tool == "home_assistant" and "." not in str(a.get("entity_id") or "."):
         a["entity_id"] = _device(str(a["entity_id"])) or a["entity_id"]
     return tool, a
+
+
+def _city(words: str) -> str:
+    """A misheard city put right ("Damham"), when it is nearly one we know and nothing else."""
+    from core.fast.flights import MAIN
+    from rapidfuzz import fuzz, process
+    low = words.lower().strip(" .,?")
+    if low in MAIN or len(low) < 5 or " " in low:
+        return words
+    hit = process.extractOne(low, [c for c in MAIN if c.isascii()], scorer=fuzz.ratio, score_cutoff=83)
+    return hit[0].title() if hit else words
 
 
 def _device(words: str) -> str | None:

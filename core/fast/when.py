@@ -91,7 +91,7 @@ def clock(text: str, now: datetime | None = None) -> tuple[int, int] | None:
         h, mi = int(number(m[1])), 30
     elif m := re.search(rf"\bquarter (past|to) {NUM}", s):
         h, mi = (int(number(m[2])), 15) if m[1] == "past" else (int(number(m[2])) - 1, 45)
-    elif m := re.search(r"\b(\d{1,2})[:](\d\d)\b", s):
+    elif m := re.search(r"\b(\d{1,2})[: ]([0-5]\d)\b(?!\s*(?:minutes?|percent))", s):
         h, mi = int(m[1]), int(m[2])
     elif m := re.search(rf"\b(?:at|for|to)?\s*{NUM}\s*(?:o'?clock|am|pm)?\b", s):
         h, mi = int(number(m[1])), 0

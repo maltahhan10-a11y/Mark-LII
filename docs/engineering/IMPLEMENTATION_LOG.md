@@ -105,3 +105,26 @@
 - Installed after vetting: trafilatura 2.4.0, pypdf 7.3.1. Rejected: blender-mcp (2026 CVEs, telemetry), @playwright/mcp (CVE-2025-9611, open SSRF report), mcp-server-fetch (stale, no SSRF guard), Anthropic document skills (licence). Deferred: markitdown (forces Pillow 13). Log: `docs/research/EXTENSION_VETTING.md`.
 - Found: this Mac's IPv6 route is broken; Python waited minutes per Gemini call. `core/pipelines/net.py` puts IPv4 first only when an IPv6 probe fails. Live research run 65 s, video 29 s (title cards: image quota used up).
 - Tests: `tests/test_pipelines.py` 62 passed. Full suite: the only failure is still `test_mission_control_paints_offscreen` from the uncommitted `agent_team.py` edits.
+
+## 2026-12-16: the "faster, smarter, Skydive-style" upgrade
+
+Everything from the research PDF, with what was chosen where it gave options. Measured on battery in Low Power Mode, with Mac voices.
+
+| Part | Chosen | Why |
+|---|---|---|
+| Hearing | Parakeet Ultra (FluidAudio, Neural Engine), Whisper when unsure | Same model family and speed as v3, fewer errors; Whisper covers Arabic and Turkish |
+| Voice detector | Silero at 32 ms steps, on the CPU | FluidAudio's works in 256 ms steps, which would be added to every answer |
+| End of turn | Smart Turn v3.2 plus a check on the words | The model alone called cut-off sentences finished |
+| Owner's voice | The print already enrolled (CAM++) | No new recording, and it now costs no waiting |
+| Skill picker | Apple's on-device model | 64/67 right at 0.66 s and no memory of its own; Gemma 4 E2B 65/67 at 0.90 s and 2.4 GB (kept as `skill_picker: gemma`) |
+| Constrained calls | Apple's guided generation | Toolio is built for MLX models, which are not the default here |
+| Offline multi-step | Split into plain commands on the device | An 8B model needs 5.6 GB on a Mac that is already swapping |
+| Memory of facts | The existing journal, now read by the on-device model, each fact checked against the user's words | Mem0 does the same job with 12 more packages, a second database and its own usage reporting |
+| Mac apps | core/ax.py | It already reads and presses by name inside this process; Peekaboo does the same from outside and needs its own permissions |
+| Flight links | fast-flights' format, encoded here | The package's generated code clashes with google-generativeai's protobuf |
+| Face recognition | YuNet and SFace, unloaded after two idle minutes | 39 MB against buffalo_m's 313, and the enrolled faces stay valid |
+| Wake word | Parakeet on the first two seconds | The ready "hey jarvis" model caught 25 of 56 test calls here in December |
+| Globe | JARVIS's own, with cameras added | Already three.js and unloaded when closed |
+| Login services | Written, not switched on | The parts start in 1 to 2 seconds; resident they would hold over 1 GB all day. `python -m core.services install` turns them on |
+
+Not done: noise removal (the PDF says only if it lowers misses), always-on screen recorders, Theatre.js, Blender parts, Windows-MCP.
