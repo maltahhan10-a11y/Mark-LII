@@ -644,6 +644,8 @@ class FloatingOrb(QWidget):
                 f" window.orb.setPet && window.orb.setPet({str(bool(self.pet)).lower()}),"
                 f" window.orb.setStyle && window.orb.setStyle({hud_style()!r}))"),
                 setattr(self, "_accent_sent", None), self._sync_accent(), self._plugins_ready()))
+            from hub_web import watch
+            watch(v, "orb")
             v.setUrl(QUrl.fromLocalFile(str(html)))
             v.lower()                                  # panels paint over it
             self._orb3d = v

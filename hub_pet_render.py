@@ -18,18 +18,22 @@ SCROLL = ("QScrollBar:vertical { background: transparent; width: 6px; margin: 2p
            "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }")
 
 
-def _inline(t: str) -> str:
-    """`code`, **bold**, *italic*, [links](url) on already-escaped text."""
-    t = re.sub(r"`([^`]+)`", r"<code style='font-family:JetBrains Mono,Menlo; background:rgba(255,255,255,0.08);"
-               r" color:#bff4ff;'>&nbsp;\1&nbsp;</code>", t)
-    t = re.sub(r"\*\*(.+?)\*\*", r"<b style='color:#ffffff'>\1</b>", t)
-    t = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)", r"<i>\1</i>", t)
-    return re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"<a style='color:#5ae4ff' href='\2'>\1</a>", t)
+DARK = {"strong": "#ffffff", "code": "#bff4ff", "link": "#5ae4ff", "chip": "rgba(255,255,255,0.08)", "block": "rgba(0,0,0,0.45)"}
 
 
-def md_html(md: str) -> str:
-    """The Markdown a model writes (paragraphs, lists, headers, fenced code) as styled HTML."""
+def md_html(md: str, look: dict | None = None) -> str:
+    """The Markdown a model writes (paragraphs, lists, headers, fenced code) as styled HTML.
+    `look` replaces the colours, which are the pet panel's (always dark), for a page that follows the theme."""
     from core.text_clean import strip_emoji
+    k = {**DARK, **(look or {})}
+
+    def _inline(t: str) -> str:
+        """`code`, **bold**, *italic*, [links](url) on already-escaped text."""
+        t = re.sub(r"`([^`]+)`", rf"<code style='font-family:JetBrains Mono,Menlo; background:{k['chip']};"
+                   rf" color:{k['code']};'>&nbsp;\1&nbsp;</code>", t)
+        t = re.sub(r"\*\*(.+?)\*\*", rf"<b style='color:{k['strong']}'>\1</b>", t)
+        t = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)", r"<i>\1</i>", t)
+        return re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", rf"<a style='color:{k['link']}' href='\2'>\1</a>", t)
     md = strip_emoji(md)
     out, para, lst, code = [], [], None, None
     def flush():
@@ -45,8 +49,8 @@ def md_html(md: str) -> str:
     for raw in (md or "").replace("\r", "").split("\n"):
         if code is not None:
             if raw.strip().startswith("```"):
-                out.append("<pre style='font-family:JetBrains Mono,Menlo; font-size:9pt; background:rgba(0,0,0,0.45);"
-                           " color:#bff4ff; margin:2px 0 8px 0; padding:8px'>" + html.escape("\n".join(code)) + "</pre>")
+                out.append("<pre style='font-family:JetBrains Mono,Menlo; font-size:9pt; background:" + k["block"] + ";"
+                           " color:" + k["code"] + "; margin:2px 0 8px 0; padding:8px'>" + html.escape("\n".join(code)) + "</pre>")
                 code = None
             else:
                 code.append(raw)
@@ -62,7 +66,7 @@ def md_html(md: str) -> str:
         if not line.strip():
             flush()
         elif m_h:
-            flush(); out.append(f"<p style='margin:4px 0 5px 0; color:#ffffff'><b>{_inline(m_h.group(2))}</b></p>")
+            flush(); out.append(f"<p style='margin:4px 0 5px 0; color:{k['strong']}'><b>{_inline(m_h.group(2))}</b></p>")
         elif m_b or m_n:
             tag = "ul" if m_b else "ol"
             if para or (lst and lst[0] != tag):
@@ -74,7 +78,7 @@ def md_html(md: str) -> str:
                 flush()
             para.append(esc)
     if code is not None:
-        out.append("<pre style='font-family:JetBrains Mono,Menlo; background:rgba(0,0,0,0.45)'>"
+        out.append("<pre style='font-family:JetBrains Mono,Menlo; background:" + k["block"] + "'>"
                    + html.escape("\n".join(code)) + "</pre>")
     flush()
     return "".join(out)

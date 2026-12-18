@@ -1,7 +1,7 @@
 """The hub's Phone page, second half: orders from the phone. Switch, pairing, unlock, what ran lately."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from hub_cards import Switch, button, label, row
@@ -12,9 +12,27 @@ STEPS = ("In Telegram, message @BotFather, send /newbot and follow it. It gives 
 WORDS = {"waiting_approval": "waiting for you", "queued": "in the queue"}
 
 
+class _Bus(QObject):
+    """Carries "something changed" from the Telegram and Siri threads to whichever Phone page is open.
+
+    It lives as long as JARVIS does. The desk used to be given the page's own signal, and when the page had
+    been closed the next message from the phone called into freed memory and took the whole app down
+    (17 Dec 2026, 11:08). Qt drops a page's connection to this by itself when the page goes."""
+    changed = pyqtSignal()
+
+
+_bus: _Bus | None = None
+
+
+def bus() -> _Bus:
+    global _bus
+    if _bus is None:
+        _bus = _Bus()
+    return _bus
+
+
 class RemoteOrders(QWidget):
     """Reads everything from the desk each time, so it is right however the state was changed."""
-    _nudge = pyqtSignal()
 
     def __init__(self, desk=None, parent=None):
         super().__init__(parent)
@@ -33,7 +51,7 @@ class RemoteOrders(QWidget):
         self._open = button("Unlock", "solid", icon="shield"); self._open.clicked.connect(lambda: self._with(lambda d: d.unlock()))
         h.addWidget(self._me); h.addWidget(self._open); h.addStretch(); self.v.addWidget(self._act)
         self._list = label("", 9, "TEXT_DIM", wrap=True); self.v.addWidget(self._list)
-        self._nudge.connect(self.refresh)
+        bus().changed.connect(self.refresh)
         self._tmr = QTimer(self); self._tmr.timeout.connect(self.refresh)
         self.refresh()
 
@@ -46,7 +64,6 @@ class RemoteOrders(QWidget):
     def _with(self, work) -> None:
         d = self._desk()
         if d is not None:
-            d.on_change = self._nudge.emit
             work(d)
         self.refresh()
 
@@ -86,6 +103,9 @@ class RemoteOrders(QWidget):
         return "\n".join(lines), False, s["locked"], last
 
     def refresh(self) -> None:
+        d = self._desk()
+        if d is not None:
+            d.on_change = bus().changed.emit
         now = self._words()
         if now == self._shown:
             return

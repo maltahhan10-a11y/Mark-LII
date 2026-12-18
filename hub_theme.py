@@ -232,3 +232,8 @@ def web_vars() -> str:
 
 
 _paint(from_config(read_config()))
+
+
+def md_look() -> dict:
+    """The theme's colours for hub_pet_render.md_html()."""
+    return {"strong": C.TEXT, "code": C.TEXT, "link": C.PRI, "chip": C.PANEL2, "block": C.DARK}

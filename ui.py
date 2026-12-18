@@ -31,6 +31,7 @@ from PyQt6.QtWidgets import (
     QTextEdit, QVBoxLayout, QWidget, )
 
 import hub_theme as T
+import hub_web
 import overlay as _ov
 from hub_cards import label as _label, icon_button as _icon_button
 from hub_fonts import F as _F
@@ -338,6 +339,7 @@ class HudCanvas(QWidget):
             v.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
             self.layout().addWidget(v)
             v.loadFinished.connect(self._on_web_loaded)
+            hub_web.watch(v, "hub reactor")
             v.setUrl(self._page_url(html))
             self._web, self._web_failed = v, False
         except Exception as exc:
@@ -1117,7 +1119,8 @@ class MainWindow(QMainWindow):
         self._fist_muted       = False
         self._active_section   = "overview"
 
-        self._results: list[tuple[str, str, float]] = []      # (title, text, when): the Results panel
+        from hub_pages import load_results
+        self._results: list[tuple[str, str, float]] = load_results()      # (title, text, when): the Results panel
         self._files: list[str] = []                           # handed over this session
         self._tasks_running = 0
         self._globe_mode = "3d"
@@ -3254,16 +3257,18 @@ class MainWindow(QMainWindow):
         title = (title or "Result").strip()
         title = title.capitalize() if title.isupper() else title
         self._results.append((title[:60], text, time.time()))
-        del self._results[:-20]
+        from hub_pages import MOST_RESULTS, keep_results
+        del self._results[:-MOST_RESULTS]
+        keep_results(self._results)
         page = self.panels.widget("content")
-        if page is not None and self.panels.on_screen("content"):
+        if page is not None and hasattr(page, "refresh"):      # an open tab, in front or not, always has the newest
             page.refresh()
-            return
-        if self.panels.is_open("content"):
-            self.panels._drop("content")                       # made again, with this in it, when its tab is next opened
+            if self.panels.on_screen("content"):
+                return
         self._content_title_lbl.setText(title[:60])
         self._content_ts_lbl.setText(time.strftime("%H:%M"))
-        self._content_display.setPlainText(text)
+        from hub_pet_render import md_html
+        self._content_display.setHtml(md_html(text, T.md_look()))
         self._content_display.moveCursor(self._content_display.textCursor().MoveOperation.Start)
         first_show = not self._content_panel.isVisible()
         self._content_panel.show()

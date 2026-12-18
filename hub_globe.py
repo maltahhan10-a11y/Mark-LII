@@ -24,6 +24,7 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 
 import hub_theme as T
+from hub_web import watch
 from actions import world_data as wd
 
 _HTML = Path(__file__).resolve().parent / "orb3d" / "globe.html"
@@ -94,6 +95,7 @@ class GlobeView(QWidget):
             # makes (the map's tiles) is silently refused -- a black map.
             v.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
             v.loadFinished.connect(self._on_loaded)
+            watch(v, "globe")
             v.titleChanged.connect(self._on_title)
             v.setUrl(QUrl.fromLocalFile(str(_HTML)))
             self._lay.addWidget(v)

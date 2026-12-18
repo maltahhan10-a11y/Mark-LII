@@ -5,6 +5,7 @@ is deleted when the tab closes.
 """
 from __future__ import annotations
 
+import json
 import os
 import platform
 import subprocess
@@ -400,12 +401,36 @@ class FilesPage(Page):
 
 
 # ── Results ─────────────────────────────────────────────────────────────────
+RESULTS_FILE = Path(__file__).resolve().parent / "config" / "cache" / "results.json"
+MOST_RESULTS = 20
+
+
+def load_results() -> list[tuple[str, str, float]]:
+    """What was found before JARVIS was last closed."""
+    try:
+        got = json.loads(RESULTS_FILE.read_text(encoding="utf-8"))
+        return [(str(t), str(x), float(at)) for t, x, at in got][-MOST_RESULTS:]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def keep_results(results) -> None:
+    try:
+        RESULTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = RESULTS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(results[-MOST_RESULTS:], ensure_ascii=False), encoding="utf-8")
+        tmp.replace(RESULTS_FILE)
+    except OSError as exc:
+        print(f"[Results] not kept: {exc}")
+
+
 class ResultsPage(QWidget):
     """Briefings, searches and reports: the last twenty, newest first."""
 
     def __init__(self, results, parent=None):
         super().__init__(parent)
         self._results = results                       # a list of (title, text, time), newest last
+        self._at = 0.0                                # when the one being read came in: kept in view as others arrive
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True); self.setObjectName("Results")
         T.css(self, lambda: f"QWidget#Results {{ background: {T.C.BG}; }}")
         h = QHBoxLayout(self); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
@@ -416,32 +441,53 @@ class ResultsPage(QWidget):
                                   f"QListWidget::item:selected {{ background: {T.C.PANEL2}; color: {T.C.TEXT}; }}" + scroll_qss())
         self._list.currentRowChanged.connect(self._show)
         h.addWidget(self._list)
+        side = QWidget(); side.setStyleSheet("background: transparent;"); v = QVBoxLayout(side); v.setContentsMargins(34, 24, 24, 0); v.setSpacing(4)
+        head = QHBoxLayout(); head.setSpacing(10)
+        self._title = label("", 14, weight=600, wrap=True); head.addWidget(self._title, 1)
+        self._copy = button("Copy", "quiet", icon="copy"); self._copy.clicked.connect(self._to_clipboard); head.addWidget(self._copy, 0, Qt.AlignmentFlag.AlignTop)
+        v.addLayout(head)
+        self._when = label("", 8.5, "TEXT_DIM"); v.addWidget(self._when)
         self._text = QTextBrowser(); self._text.setOpenExternalLinks(True); fit(self._text, 9.5)
-        T.css(self._text, lambda: f"QTextBrowser {{ background: transparent; border: none; color: {T.C.TEXT}; padding: 26px 34px; selection-background-color: {T.C.PRI_DIM}; }}" + scroll_qss())
-        h.addWidget(self._text, 1)
+        T.css(self._text, lambda: f"QTextBrowser {{ background: transparent; border: none; color: {T.C.TEXT}; padding: 10px 10px 24px 0; selection-background-color: {T.C.PRI_DIM}; }}" + scroll_qss())
+        v.addWidget(self._text, 1)
+        h.addWidget(side, 1)
         self.refresh()
 
     def refresh(self) -> None:
+        newest, reading = self._list.currentRow() <= 0, self._at
+        self._list.blockSignals(True)
         self._list.clear()
         for title, _t, at in reversed(self._results):
-            self._list.addItem(QListWidgetItem(f"{title}\n{time.strftime('%H:%M', time.localtime(at))}"))
+            self._list.addItem(QListWidgetItem(f"{title}\n{self._clock(at)}"))
+        row = 0 if newest else next((i for i, (_a, _b, at) in enumerate(reversed(self._results)) if at == reading), 0)
+        self._list.setCurrentRow(row if self._results else -1)
+        self._list.blockSignals(False)
+        self._list.setVisible(bool(self._results)); self._copy.setVisible(bool(self._results))
         if self._results:
-            self._list.setCurrentRow(0)
+            self._show(row)
         else:
-            self._text.setHtml(f"<p style='color:{T.C.TEXT_DIM}'>Nothing yet. Briefings, search results and reports land here.</p>")
+            self._title.setText("Nothing yet"); self._when.setText("Briefings, search results and reports land here."); self._text.clear()
+
+    @staticmethod
+    def _clock(at: float, long: bool = False) -> str:
+        t, today = time.localtime(at), time.localtime()
+        if t[:3] == today[:3]:
+            return time.strftime("Today at %H:%M" if long else "%H:%M", t)
+        return time.strftime("%A %d %B at %H:%M" if long else "%a %H:%M", t)
 
     def _show(self, i: int) -> None:
         if not 0 <= i < len(self._results):
             return
-        import html
-        from hub_pet_render import to_html
-        title, text, at = self._results[-1 - i]
-        try:
-            body = to_html(text)
-        except Exception:
-            body = html.escape(text).replace("\n", "<br>")
-        self._text.setHtml(f"<p style='font-size:{F(14).pointSizeF():.0f}pt;font-weight:600'>{html.escape(title)}</p>"
-                           f"<p style='color:{T.C.TEXT_DIM}'>{time.strftime('%A %H:%M', time.localtime(at))}</p>{body}")
+        from hub_pet_render import md_html
+        title, text, self._at = self._results[-1 - i]
+        self._title.setText(title); self._when.setText(self._clock(self._at, True))
+        self._text.setHtml(md_html(text, T.md_look()))
+
+    def _to_clipboard(self) -> None:
+        i = self._list.currentRow()
+        if 0 <= i < len(self._results):
+            from PyQt6.QtWidgets import QApplication
+            QApplication.clipboard().setText(self._results[-1 - i][1])
 
 
 # ── Controls ────────────────────────────────────────────────────────────────

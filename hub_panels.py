@@ -18,6 +18,7 @@ Qt and Chromium, so panels share this process and give back what they used.
 """
 from __future__ import annotations
 
+import sys
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -53,6 +54,23 @@ class Spec:
     fresh: bool = False            # rebuilt on every opening
     wide: bool = False             # takes the side panel's room too
     pinned: bool = False           # no close button
+
+
+class BrokenPanel(QWidget):
+    """Stands in for a panel that could not be made, so one bad panel costs one tab and nothing else."""
+    again = pyqtSignal(str)
+
+    def __init__(self, spec: Spec, why: str):
+        super().__init__()
+        from hub_cards import button, label
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True); self.setObjectName("Broken")
+        T.css(self, lambda: f"QWidget#Broken {{ background: {T.C.BG}; }}")
+        v = QVBoxLayout(self); v.setContentsMargins(40, 40, 40, 40); v.setSpacing(8); v.addStretch()
+        for w in (label(f"{spec.label} could not open", 13, weight=600), label("The rest of JARVIS is fine. The details are in Logs, under Crashes.", 9.5, "TEXT_MED", wrap=True),
+                  label(why, 8.5, "TEXT_DIM", mono=True, wrap=True)):
+            w.setAlignment(Qt.AlignmentFlag.AlignHCenter); v.addWidget(w)
+        b = button("Try again", "solid"); b.clicked.connect(lambda: self.again.emit(spec.key))
+        h = QHBoxLayout(); h.addStretch(); h.addWidget(b); h.addStretch(); v.addSpacing(10); v.addLayout(h); v.addStretch()
 
 
 class PanelWindow(QWidget):
@@ -146,11 +164,33 @@ class PanelHost(QStackedWidget):
     def ensure(self, key: str) -> QWidget:
         w = self._built.get(key)
         if w is None:
-            w = self.specs[key].build()
+            w = self._make(self.specs[key])
             self._built[key] = w
             self.addWidget(w)
         self._asleep.discard(key)
         return w
+
+    def _make(self, spec: Spec) -> QWidget:
+        from core import crash_guard
+        try:
+            with crash_guard.doing(f"opening the {spec.label} panel"):
+                return spec.build()
+        except Exception as exc:
+            crash_guard.caught(type(exc), exc, sys.exc_info()[2], f"opening the {spec.label} panel")
+            w = BrokenPanel(spec, f"{type(exc).__name__}: {exc}"[:300])
+            # On the next turn of the event loop: this deletes the very button that was clicked.
+            w.again.connect(lambda key: QTimer.singleShot(0, lambda: self._retry(key)))
+            return w
+
+    def _retry(self, key: str) -> None:
+        popped = key in self._windows
+        if popped:
+            self.close(key)
+        else:
+            self._drop(key)
+        self.open(key)
+        if popped:
+            self.pop_out(key)
 
     # ── open, close, move ──────────────────────────────────────────────────
     def open(self, key: str) -> QWidget | None:

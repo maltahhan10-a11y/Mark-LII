@@ -6,6 +6,12 @@ anything: the window just vanishes. This keeps a small file that says which
 risky thing is running, removes it on a clean exit, and reads it at the next
 start, so the cause is named instead of guessed. Native tracebacks for every
 thread go to ~/Library/Logs/Jarvis-crash.log.
+
+catch() covers the other half. PyQt ends the whole app when a button's, a timer's
+or a signal's Python code raises and nobody has installed sys.excepthook: one bad
+import in one panel and JARVIS is gone (17 Dec 2026, the Results panel). With the
+hook in, the error is written down, the user is told in a sentence, and everything
+else keeps running.
 """
 from __future__ import annotations
 
@@ -17,6 +23,8 @@ import signal
 import sys
 import threading
 import time
+import traceback
+from collections import deque
 from pathlib import Path
 
 _LOGS = Path.home() / "Library" / "Logs" if sys.platform == "darwin" else Path.home() / ".jarvis"
@@ -29,6 +37,9 @@ _lock = threading.Lock()
 _started = 0.0
 _on = False                             # only the real app keeps the file: tools and tests import this too
 _file = None                            # faulthandler needs it to stay open
+errors: deque = deque(maxlen=50)        # what catch() stopped in this run: {"at", "where", "what", "times"}
+on_error = None                         # fn(one sentence), from any thread; the hub sets it
+_REPEAT_S = 60.0                        # the same error again within this is counted, not written out again
 
 
 def _alive(pid: int) -> bool:
@@ -101,6 +112,92 @@ def doing(what: str):
             if what in _stack:
                 _stack.remove(what)
             _write()
+
+
+# ── Python errors nobody caught ─────────────────────────────────────────────
+def _where(tb) -> str:
+    """The innermost of our own lines, like "hub_pages.py:437 in _show"."""
+    ours = [f for f in traceback.extract_tb(tb) if "site-packages" not in f.filename and "/lib/python" not in f.filename]
+    f = ours[-1] if ours else None
+    return f"{Path(f.filename).name}:{f.lineno} in {f.name}" if f else "an unknown place"
+
+
+def caught(etype, exc, tb, doing_what: str = "") -> dict:
+    """Write one stray error down, once. A paint that fails sixty times a second fills no disk."""
+    where, what = _where(tb), f"{etype.__name__}: {exc}"
+    now = time.time()
+    for e in errors:
+        if e["where"] == where and e["what"] == what and now - e["at"] < _REPEAT_S:
+            e["times"] += 1
+            return e
+    e = {"at": now, "where": where, "what": what, "times": 1}
+    errors.append(e)
+    text = (f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} caught in {where}{f' ({doing_what})' if doing_what else ''}; JARVIS kept running ===\n"
+            + "".join(traceback.format_exception(etype, exc, tb)))
+    try:
+        print(text, file=sys.stderr, flush=True)
+    except (OSError, ValueError, AttributeError):
+        pass
+    if _on:
+        try:
+            with open(TRACES, "a", encoding="utf-8") as f:
+                f.write(text)
+        except OSError:
+            pass
+    tell = on_error
+    if tell is not None:
+        try:
+            tell(f"Something went wrong{f' {doing_what}' if doing_what else ''} and I carried on. {what[:140]}")
+        except Exception:
+            pass                                 # telling must never be the thing that breaks
+    return e
+
+
+def note(text: str) -> None:
+    """One line for the crash log and the run log: something died and was dealt with."""
+    print(f"[JARVIS] {text}", flush=True)
+    if _on:
+        try:
+            with open(TRACES, "a", encoding="utf-8") as f:
+                f.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} {text} ===\n")
+        except OSError:
+            pass
+
+
+def catch() -> None:
+    """Install it for the main thread, every other thread, and objects that fail while being deleted."""
+    def hook(etype, exc, tb):
+        if issubclass(etype, KeyboardInterrupt):
+            return sys.__excepthook__(etype, exc, tb)
+        caught(etype, exc, tb)
+
+    def in_thread(a):
+        if a.exc_type is not SystemExit:
+            caught(a.exc_type, a.exc_value, a.exc_traceback, f"in the background ({a.thread.name})" if a.thread else "in the background")
+    sys.excepthook = hook
+    threading.excepthook = in_thread
+
+
+def qt_messages() -> None:
+    """Qt's own last words before it aborts ("QThread: Destroyed while thread is still running")
+    go to the crash log too; everything else stays where it was."""
+    try:
+        from PyQt6.QtCore import QtMsgType, qInstallMessageHandler
+    except ImportError:
+        return
+
+    def say(kind, ctx, text):
+        if kind in (QtMsgType.QtFatalMsg, QtMsgType.QtCriticalMsg) and _on:
+            try:
+                with open(TRACES, "a", encoding="utf-8") as f:
+                    f.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} Qt {'stopped JARVIS' if kind == QtMsgType.QtFatalMsg else 'warned'}: {text} ===\n")
+            except OSError:
+                pass
+        try:
+            print(text, file=sys.stderr, flush=True)
+        except (OSError, ValueError, AttributeError):
+            pass
+    qInstallMessageHandler(say)
 
 
 def clean_exit() -> None:

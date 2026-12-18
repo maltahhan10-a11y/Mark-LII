@@ -73,6 +73,7 @@ if __name__ == "__main__":
     from core import crash_guard as _crash_guard
     if _crash_guard.start():                # the last run ended without saying goodbye
         print(f"[JARVIS] {_crash_guard.explain(_crash_guard.last)}")
+    _crash_guard.catch()                    # one broken button must not take all of JARVIS with it
 
     def _check_network() -> None:
         from core import net
@@ -3766,6 +3767,8 @@ def main():
     if "--background" in sys.argv:
         ui.start_quietly()
     from core import crash_guard, remote
+    crash_guard.qt_messages()
+    crash_guard.on_error = lambda text: (ui.write_log(f"ERR: {text}"), ui.notify("I ran into a problem", text, "warn", timeout=8))
     if crash_guard.last:
         note = crash_guard.explain(crash_guard.last)
         ui.write_log(f"SYS: {note}")

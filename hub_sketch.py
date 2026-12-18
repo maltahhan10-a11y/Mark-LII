@@ -21,6 +21,7 @@ from PyQt6.QtCore import QObject, QUrl, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 
 import hub_theme as T
+from hub_web import watch
 import sketch_store as ss
 
 _HTML = Path(__file__).resolve().parent / "orb3d" / "sketch" / "sketch.html"
@@ -290,6 +291,7 @@ class SketchView(QWidget):
             v.page().setWebChannel(ch)
             self._channel = ch
             v.loadFinished.connect(self._on_loaded)
+            watch(v, "Sketch Lab")
             v.setUrl(QUrl.fromLocalFile(str(_HTML)))
             self._lay.addWidget(v)
             self._web = v
