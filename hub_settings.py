@@ -102,7 +102,9 @@ class AppearancePage(Page):
         self._seg("Behind it", "", "backdrop", (("clean", "Plain"), ("grid", "Grid")))
         import overlay
         g = Segments([("exploded", "Helix Core"), ("clean", "Clean"), ("full", "Full")], overlay.hud_style()); g.picked.connect(lambda v: win._apply_control("hud_style", v))
-        self.add(row("Detail", "The Helix Core is ten moving layers; say \"show me the core\" to open it up. Clean keeps the housing, coils, core and one ring.", g))
+        self.add(row("Detail", "The Helix Core is twelve moving layers; say \"show me the core\" to open it up. Clean keeps the housing, coils, core and one ring.", g))
+        self._wind = QWidget(); self._wind.setStyleSheet("background: transparent;"); self._wl = QHBoxLayout(self._wind); self._wl.setContentsMargins(0, 0, 0, 0)
+        self.add(row("Cell windings", "What the Helix Core's eighteen glass cells are wound with.", self._wind))
         self._parts = QWidget(); self._parts.setStyleSheet("background: transparent;")
         self._pl = QHBoxLayout(self._parts); self._pl.setContentsMargins(0, 0, 0, 0); self._pl.setSpacing(6)
         self.add(row("Materials", "Copper coils, brass fittings, steel housing, drum.", self._parts))
@@ -166,10 +168,14 @@ class AppearancePage(Page):
         if c.isValid():
             self._accent(c.name().lower())
 
+    WINDINGS = (("#a8683f", "Copper"), ("#3a5f8c", "Blued titanium"))
+
     def _fill_parts(self) -> None:
         from memory.config_manager import REACTOR_PARTS, get_reactor_colors
-        self._empty(self._pl)
+        self._empty(self._pl); self._empty(self._wl)
         cur = get_reactor_colors()
+        g = Segments(self.WINDINGS, cur["copper"]); g.picked.connect(lambda v: self._set_parts({**get_reactor_colors(), "copper": v}, False))
+        self._wl.addWidget(g)
         for part in REACTOR_PARTS:
             d = Dot(cur[part], part.title()); d.setCheckable(False)
             d.clicked.connect(lambda _c=False, k=part: self._pick_part(k))
@@ -182,12 +188,13 @@ class AppearancePage(Page):
         if c.isValid():
             self._set_parts({**cur, part: c.name().lower()})
 
-    def _set_parts(self, parts: dict) -> None:
+    def _set_parts(self, parts: dict, again: bool = True) -> None:
         import overlay
         from memory.config_manager import save_reactor_colors
         save_reactor_colors(parts)
         overlay.set_reactor_colors_live(parts)            # the orb and the hub pick it up
-        self._fill_parts()
+        if again:                                         # not from the windings' own buttons: that would delete the one being pressed
+            self._fill_parts()
 
 
 # ── assistant and voice ─────────────────────────────────────────────────────

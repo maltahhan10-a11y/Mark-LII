@@ -126,6 +126,7 @@ class SpeechOutput:
         self._last_emit = 0.0      # monotonic time real audio last left
         self.hiccups = 0           # mid-turn dry spells that refilled
         self.level = 0.0           # 0..1 loudness of what is playing now
+        self.playing = None        # the block just sent to the speaker, for core/voice_bands.py
         self._level_fn = level_fn
 
         # Output conditioning (see the module docstring).
@@ -349,6 +350,7 @@ class SpeechOutput:
             chunk = self._condition(chunk, fade_in, fade_out)
             outdata[: len(chunk)] = chunk
             self._last_emit = time.monotonic()
+            self.playing = chunk
             if self._level_fn is not None:
                 try:
                     self.level = float(
@@ -364,7 +366,7 @@ class SpeechOutput:
             idle = not chunk and not self._primed
             outdata[len(chunk):] = self._quiet(need - len(chunk), idle)
             if not chunk:
-                self.level = 0.0
+                self.level, self.playing = 0.0, None
         if self._tap is not None:
             try:
                 self._tap(bytes(outdata))

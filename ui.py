@@ -251,6 +251,7 @@ _metrics = _SysMetrics()
 
 class HudCanvas(QWidget):
     core_requested = pyqtSignal(bool)            # the button: open the reactor up, or put it together
+    voice_bands = None
 
     def __init__(self, face_path: str, assistant_name: str = "J.A.R.V.I.S", parent=None):
         super().__init__(parent)
@@ -322,6 +323,7 @@ class HudCanvas(QWidget):
         self._core_b.setParent(self)
         self._core_b.hide()
         self._core_b.clicked.connect(lambda: self.core_requested.emit(not self._apart))
+        self.setMouseTracking(True)
         T.bus.changed.connect(self._push_theme)
 
     # ── 3D hub (WebEngine) ────────────────────────────────────────────────
@@ -405,6 +407,69 @@ class HudCanvas(QWidget):
         on = str(self._apart).lower()
         self._js(f"window.hub.isApart ? window.hub.explode({on}) : {on} && window.hub.assemble('CORE')")
 
+    # ── the pointer ────────────────────────────────────────────────────────
+    # The page never sees the mouse (the view lets it through), so it is told: he leans towards the pointer,
+    # a click on the middle opens him, and once open he can be pulled round, wheeled apart and looked into.
+    def _helix(self) -> bool:
+        return self._web is not None and _ov.hud_style() == "exploded"
+
+    def _tell_pointer(self, code: str, every: float = .03) -> None:
+        if time.monotonic() - self._told >= every:
+            self._told = time.monotonic()
+            self._js(code)
+
+    _told, _held = 0.0, None
+
+    def enterEvent(self, e):
+        super().enterEvent(e)
+        if self._helix():
+            self._js("window.hub.setHover(true)")
+
+    def leaveEvent(self, e):
+        super().leaveEvent(e)
+        if self._helix():
+            self._js("window.hub.setHover(false)")
+
+    def mousePressEvent(self, e):
+        if self._helix() and e.button() == Qt.MouseButton.LeftButton:
+            self._held = [e.position(), 0.0]             # where the last move was told from, and how far it has gone
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if not self._helix():
+            return super().mouseMoveEvent(e)
+        at = e.position()
+        if self._held is not None and e.buttons() & Qt.MouseButton.LeftButton:
+            d = at - self._held[0]
+            if abs(d.x()) + abs(d.y()) >= 3 and time.monotonic() - self._told >= .016:
+                self._held = [at, self._held[1] + abs(d.x()) + abs(d.y())]
+                self._tell_pointer(f"window.hub.orbit({d.x():.0f}, {d.y():.0f})", 0)
+            return
+        w, h = max(1, self.width()), max(1, self.height())
+        self._tell_pointer(f"window.hub.setGaze({at.x() / w * 2 - 1:.2f}, {at.y() / h * 2 - 1:.2f})")
+
+    def mouseReleaseEvent(self, e):
+        held, self._held = self._held, None
+        super().mouseReleaseEvent(e)
+        if held is None or held[1] > 6 or not self._helix() or self._apart:
+            return
+        at, c = e.position(), self.rect().center()
+        if (at.x() - c.x()) ** 2 + (at.y() - c.y()) ** 2 < (min(self.width(), self.height()) * .13) ** 2:
+            self.core_requested.emit(True)
+
+    def mouseDoubleClickEvent(self, e):
+        if self._helix() and self._apart:                # slide that layer out to look at it; again puts it back
+            self._js(f"window.hub.pull({e.position().x() / max(1, self.width()):.3f}, {e.position().y() / max(1, self.height()):.3f})")
+        else:
+            super().mouseDoubleClickEvent(e)
+
+    def wheelEvent(self, e):
+        if self._helix() and self._apart and e.angleDelta().y():
+            self._js(f"window.hub.amount({max(-.15, min(.15, e.angleDelta().y() / 1200)):.3f})")
+            e.accept()
+        else:
+            super().wheelEvent(e)
+
     def _place_core_button(self) -> None:
         b = self._core_b
         b.setVisible(_ov.hud_style() == "exploded" and self._web is not None)
@@ -443,7 +508,7 @@ class HudCanvas(QWidget):
         self._live_amp *= 0.86
         if abs(self._live_amp - self._web_level) > 0.01:
             self._web_level = self._live_amp
-            self._js(f"window.hub.setLevel({self._web_level:.3f})")
+            self._js(f"window.hub.setLevel({self._web_level:.3f}), {_ov.bands_js('hub', self.voice_bands)}")
         from core import look
         glow = look.glow(C.PRI, _ov.hud_style())
         if glow != self._web_accent:
@@ -1941,7 +2006,7 @@ class MainWindow(QMainWindow):
 
     # ── power, meeting mode, gestures ───────────────────────────────────────
     def _apply_power(self, s: dict) -> None:
-        arg = json.dumps({"eco": s["eco"], "paused": s["paused"], "calm": s["calm"]})
+        arg = json.dumps({k: s.get(k, False) for k in ("eco", "low", "paused", "calm")})
         self.orb._js(f"window.orb && window.orb.setPower({arg})")
         self.hud.set_power(arg)
         for key in ("globe", "command"):
@@ -3777,6 +3842,10 @@ class JarvisUI:
     @get_plugins.setter
     def get_plugins(self, cb):
         self._win.get_plugins = cb
+
+    def set_voice_bands(self, bands) -> None:
+        """Thread-safe like set_audio_level: eighteen levels of his voice, or None. The reactor's cells follow them."""
+        self._win.hud.voice_bands = self._win.orb.voice_bands = bands
 
     def set_audio_level(self, level: float) -> None:
         """Thread-safe: feed a 0.0–1.0 live audio level to the HUD waveform.

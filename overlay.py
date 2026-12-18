@@ -72,7 +72,7 @@ HUD_STYLES = ("exploded", "clean", "full")
 
 
 def hud_style() -> str:
-    """"exploded" (the Helix Core, which can open up into its ten layers), "clean" (one status ring) or "full" (the whole instrument)."""
+    """"exploded" (the Helix Core, which can open up into its twelve layers), "clean" (one status ring) or "full" (the whole instrument)."""
     return _hud_style[0]
 
 
@@ -99,6 +99,11 @@ def reactor_colors() -> dict:
         return get_reactor_colors()
     except Exception:
         return {}
+
+
+def bands_js(page: str, bands) -> str:
+    """The call that hands a page his voice as eighteen levels; pages without cells have no setBands."""
+    return f"window.{page}.setBands && window.{page}.setBands({json.dumps(bands)})" if bands else "0"
 
 
 def set_reactor_colors_live(parts: dict) -> None:
@@ -723,6 +728,8 @@ class FloatingOrb(QWidget):
         if lv > self._amp:
             self._amp = lv
 
+    voice_bands = None                               # eighteen levels of his voice while he talks (core/voice_bands.py)
+
     def set_pet(self, on: bool) -> None:
         """Desktop-pet look: bobbing, blinking, eyes on the cursor (orb.html setPet)."""
         self.pet = bool(on)
@@ -882,7 +889,7 @@ class FloatingOrb(QWidget):
         lv = round(min(1.0, max(amp, getattr(self, "music_level", 0.0))), 2)
         if abs(lv - getattr(self, "_last_js_level", -1.0)) >= 0.03:
             self._last_js_level = lv
-            self._js(f"window.orb && window.orb.setLevel({lv})")
+            self._js(f"window.orb && (window.orb.setLevel({lv}), {bands_js('orb', self.voice_bands)})")
         if self._tick % 10 == 0:                     # 3 Hz is plenty for a theme change
             self._sync_accent()
         if self.pet and self._tick % 4 == 0:

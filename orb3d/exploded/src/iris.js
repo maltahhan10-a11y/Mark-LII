@@ -1,6 +1,7 @@
 // The shutter: nine curved blades in a track. The blades are one flat disc; its shader works out which
 // blade lies on top at each point, so the opening is exact at any size and costs one draw.
 import * as THREE from 'three';
+import {IRIS} from './parts.js';
 
 export function iris(mat) {
   const uniforms = {uOpen: {value: .63}, uTurn: {value: 0}};
@@ -20,5 +21,6 @@ export function iris(mat) {
   const g = new THREE.CircleGeometry(.728, 72), n = g.attributes.position.count, c = new THREE.Color('#2b3138'), col = new Float32Array(n * 3), surf = new Float32Array(n * 4);
   for (let i = 0; i < n; i++) { col.set([c.r, c.g, c.b], i * 3); surf.set([.62, .85, .05, 0], i * 4); }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('surf', new THREE.BufferAttribute(surf, 4));
-  return {mesh: new THREE.Mesh(g, m), set(open) { uniforms.uOpen.value = .70 * open; uniforms.uTurn.value = (1 - open) * 1.15; }, uniforms};
+  const mesh = new THREE.Mesh(g, m); mesh.scale.setScalar(IRIS);      // only as big as the core it covers
+  return {mesh, set(open) { uniforms.uOpen.value = .705 * open ** .7; uniforms.uTurn.value = (1 - open) * 1.15; }, uniforms};
 }

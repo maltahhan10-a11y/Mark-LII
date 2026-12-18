@@ -1,6 +1,6 @@
 """The reactor opened up: on the orb and in the hub.
 
-"Show me the core" opens it into its ten layers and leaves it open until "close the
+"Show me the core" opens it into its twelve layers and leaves it open until "close the
 core" (or the button in the hub, or the orb's menu). "Transform" plays the short show
 instead: apart, a word, together again. That also plays by itself when JARVIS wakes
 from standby ("ONLINE"), when start-up lands, and when an agent mission finishes.
