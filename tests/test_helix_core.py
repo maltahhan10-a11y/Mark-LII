@@ -211,11 +211,20 @@ def test_three_levels_of_detail_and_none_of_them_is_heavy(hub):
     whole(hub); step(hub, .1); assert hub.evaluate(read)[:3] == [2, True, 1] and hub.errors == []
 
 
-def test_copper_or_blued_titanium(page):
+def test_copper_or_blued_titanium_and_old_colours_stay_out_of_it(page, tmp_path, monkeypatch):
+    """His own settings hold a yellow "copper" and a black "brass" picked for the old looks: they made the first build yellow."""
+    import json
+
+    from memory import config_manager as cm
+    f = tmp_path / "api_keys.json"
+    f.write_text(json.dumps({"reactor_colors": {"copper": "#d5c240", "brass": "#000000"}, "reactor_parts_chosen": True}))
+    monkeypatch.setattr(cm, "CONFIG_FILE", f); monkeypatch.setattr(cm, "ensure_config_dir", lambda: None); monkeypatch.setattr(cm, "_reactor_cache", (None, {}))
     wire = "__core.core.mat.uniforms.uWire.value.toArray()"
-    page.evaluate("orb.setParts({copper: '#3a5f8c'})"); assert page.evaluate(wire)[0] == -1               # the spec's own two colours
-    page.evaluate("orb.setParts({copper: '#00ff00'})"); r, g, b = page.evaluate(wire); assert g > 1 and r == b == 0
-    page.evaluate("orb.setParts({})"); r, g, b = page.evaluate(wire); assert r > g > b > 0
+    page.evaluate(f"orb.setParts({json.dumps(cm.get_reactor_colors())})"); r, g, b = page.evaluate(wire); assert r > 2 * g > 2 * b > 0         # copper all the same
+    cm.save_reactor_colors({**cm.get_reactor_colors(), "winding": "titanium"})
+    assert cm.get_reactor_colors()["winding"] == "titanium" and cm.get_reactor_colors()["copper"] == "#d5c240"
+    page.evaluate(f"orb.setParts({json.dumps(cm.get_reactor_colors())})"); assert page.evaluate(wire)[0] == -1                              # the spec's own two colours
+    page.evaluate("orb.setParts({})")
 
 
 def test_reactor_is_light_and_never_turns_black(page):

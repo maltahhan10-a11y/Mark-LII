@@ -107,7 +107,7 @@ class AppearancePage(Page):
         self.add(row("Cell windings", "What the Helix Core's eighteen glass cells are wound with.", self._wind))
         self._parts = QWidget(); self._parts.setStyleSheet("background: transparent;")
         self._pl = QHBoxLayout(self._parts); self._pl.setContentsMargins(0, 0, 0, 0); self._pl.setSpacing(6)
-        self.add(row("Materials", "Copper coils, brass fittings, steel housing, drum.", self._parts))
+        self.add(row("Materials", "For the Clean and Full looks: copper coils, brass fittings, steel housing, drum.", self._parts))
         self._fill_parts()
 
         self.section("Movement")
@@ -168,13 +168,13 @@ class AppearancePage(Page):
         if c.isValid():
             self._accent(c.name().lower())
 
-    WINDINGS = (("#a8683f", "Copper"), ("#3a5f8c", "Blued titanium"))
+    WINDINGS = (("copper", "Copper"), ("titanium", "Blued titanium"))
 
     def _fill_parts(self) -> None:
         from memory.config_manager import REACTOR_PARTS, get_reactor_colors
         self._empty(self._pl); self._empty(self._wl)
         cur = get_reactor_colors()
-        g = Segments(self.WINDINGS, cur["copper"]); g.picked.connect(lambda v: self._set_parts({**get_reactor_colors(), "copper": v}, False))
+        g = Segments(self.WINDINGS, cur["winding"]); g.picked.connect(lambda v: self._set_parts({**get_reactor_colors(), "winding": v}, False))
         self._wl.addWidget(g)
         for part in REACTOR_PARTS:
             d = Dot(cur[part], part.title()); d.setCheckable(False)

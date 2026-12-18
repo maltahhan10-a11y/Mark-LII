@@ -10,7 +10,7 @@ export const LOOK = {
   steel: {c: '#9aa4ae', r: .30, m: 1, b: .16}, bare: {c: '#c6cfd9', r: .28, m: 1, b: 0}, polished: {c: '#e8eef4', r: .12, m: 1, b: 0}, chrome: {c: '#f2f6fa', r: .06, m: 1, b: 0},
   black: {c: '#0b0e12', r: .55, m: .25, b: 0}, flange: {c: '#252c35', r: .34, m: .8, b: 0},
   wire: {c: '#4c84c4', r: .26, m: 1, b: 0, w: 1}, band: {c: '#2ba3ab', r: .22, m: 1, b: 0, w: 2},
-  brass: {c: '#dba64a', r: .27, m: 1, b: .12, w: 3}, copper: {c: '#c8693a', r: .25, m: 1, b: 0}, blued: {c: '#2b55ff', r: .22, m: 1, b: 0},
+  brass: {c: '#dba64a', r: .27, m: 1, b: .12}, copper: {c: '#c8693a', r: .25, m: 1, b: 0}, blued: {c: '#2b55ff', r: .22, m: 1, b: 0},
   ruby: {c: '#d3122b', r: .08, m: .1, b: 0, e: .55}, hair: {c: '#3a63ff', r: .3, m: .9, b: 0, e: .22}, amber: {c: '#ffb547', r: .4, m: 0, b: 0, e: 2.4},
   light: {c: '#000000', r: .5, m: 0, b: 0, e: -1.5},
 };
@@ -121,7 +121,7 @@ const DEPTH = `
   }`;
 
 export function metals() {
-  const u = {uGlow: {value: new THREE.Color()}, uChase: {value: 0}, uTalk: {value: 0}, uWire: {value: new THREE.Vector3(.50, .170, .072)}, uBrass: {value: new THREE.Vector3(1, 1, 1)}, uLamp: {value: new THREE.Vector4(1, 1, 1, 1)}, uDraw: {value: 1}, uBrush: {value: brushed()},
+  const u = {uGlow: {value: new THREE.Color()}, uChase: {value: 0}, uTalk: {value: 0}, uWire: {value: new THREE.Vector3(.50, .170, .072)}, uLamp: {value: new THREE.Vector4(1, 1, 1, 1)}, uDraw: {value: 1}, uBrush: {value: brushed()},
     uFloat: {value: new THREE.Matrix4()}, uZ: {value: new THREE.Vector4()}, uFall: {value: new THREE.Vector4(1, 1, 1, 1)}, uEye: {value: new THREE.Vector3()}, uKey: {value: new THREE.Vector3()}, uFill: {value: new THREE.Vector3()},
     uWave: {value: new THREE.Vector3(9, 0, 300)}, uShut: {value: 1}, uRich: {value: 1}, uLev: {value: new Float32Array(18).fill(.42)}, uCage: {value: 0}};
   const patch = (mat, extra) => {
@@ -135,8 +135,8 @@ export function metals() {
           #endif
           mat4 toRoot = uFloat * modelMatrix; vR = (toRoot * inRoot).xyz; vRn = mat3(toRoot) * outRoot;`);
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform vec3 uGlow; uniform vec3 uWire, uBrass; uniform float uChase, uTalk, uDraw; uniform vec4 uLamp; uniform sampler2D uBrush; varying vec4 vSurf; varying vec2 vAt;\n${DEPTH}\n${extra?.head || ''}`)
-        .replace('#include <color_fragment>', `#include <color_fragment>\nif (vColor.a < .9) diffuseColor.rgb = vColor.a > .7 ? diffuseColor.rgb * uBrass : uWire.x < 0. ? diffuseColor.rgb : uWire * (vColor.a < .4 ? 1. : 1.5); diffuseColor.a = 1.;\nfloat lines = vSurf.z > 0. ? texture2D(uBrush, vec2(length(vAt) * 3.7, .5)).r - .5 : 0.; diffuseColor.rgb *= 1. + lines * vSurf.z;\n${extra?.colour || ''}`)
+        .replace('#include <common>', `#include <common>\nuniform vec3 uGlow; uniform vec3 uWire; uniform float uChase, uTalk, uDraw; uniform vec4 uLamp; uniform sampler2D uBrush; varying vec4 vSurf; varying vec2 vAt;\n${DEPTH}\n${extra?.head || ''}`)
+        .replace('#include <color_fragment>', `#include <color_fragment>\nif (vColor.a < .9) diffuseColor.rgb = uWire.x < 0. ? diffuseColor.rgb : uWire * (vColor.a < .4 ? 1. : 1.5); diffuseColor.a = 1.;\nfloat lines = vSurf.z > 0. ? texture2D(uBrush, vec2(length(vAt) * 3.7, .5)).r - .5 : 0.; diffuseColor.rgb *= 1. + lines * vSurf.z;\n${extra?.colour || ''}`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vSurf.x + lines * vSurf.z * .7, .05, 1.);')
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurf.y;')
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${extra?.normal || ''}`)

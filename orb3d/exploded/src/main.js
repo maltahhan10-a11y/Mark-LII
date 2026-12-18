@@ -154,13 +154,9 @@ const api = {
   amount(d) { if (live.apart || live.open.x > .02) { live.go(Math.max(.02, live.open.to + (+d || 0))); wake(1); } },
   pull(x, y) { if (live.open.x < .5) return ''; const n = under(x, y); live.pull(n); wake(1); return n; },
   setCaption(s) { cap.textContent = String(s || '').slice(0, 260); cap.classList.toggle('on', !!s); clearTimeout(cap._t); cap._t = setTimeout(() => cap.classList.remove('on'), 5000 + 45 * cap.textContent.length); },
-  // The colours picked in Settings, under Reactor. Copper is what the cells are wound with; the blued titanium of the
-  // spec is its own two-tone look, with teal bands, and any other colour is simply used.
-  setParts(p) {
-    const wire = core.mat.uniforms.uWire.value, brass = core.mat.uniforms.uBrass.value, c = new THREE.Color(), known = h => /^#[0-9a-f]{6}$/i.test(h || '');
-    const w = known(p?.copper) ? p.copper.toLowerCase() : '#a8683f'; if (w === '#3a5f8c') wire.set(-1, 0, 0); else if (w === '#a8683f') wire.set(.50, .170, .072); else { c.set(w); wire.set(c.r, c.g, c.b).multiplyScalar(1.5); }
-    if (known(p?.brass) && p.brass.toLowerCase() !== '#4a3b22') { c.set(p.brass); brass.set(c.r / .708, c.g / .381, c.b / .069); } else brass.set(1, 1, 1); wake(.5);
-  },
+  // What the cells are wound with: copper, or the blued titanium with teal bands of the spec. The part colours in the
+  // same message belong to the two older looks.
+  setParts(p) { const wire = core.mat.uniforms.uWire.value; if (p?.winding === 'titanium') wire.set(-1, 0, 0); else wire.set(.50, .170, .072); wake(.5); },
   setTheme(t) { film.last.uniforms.grid.value = t?.backdrop === 'grid' ? 1.1 : .45; wake(); },
 };
 // Calls for things this look has no place for (part colours, figures) are simply ignored.
