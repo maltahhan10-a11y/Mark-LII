@@ -15,8 +15,9 @@ from pathlib import Path
 
 import httpx
 
+from core.commands import compound
 from core.remote import power, settings
-from core.remote.orders import ASK_S, Order, Phone
+from core.remote.orders import ASK_S, Order, Phone, listed
 from core.remote.settings import INBOX, scrub
 
 logging.getLogger("httpx").setLevel(logging.WARNING)           # it prints whole addresses, and the token is in them
@@ -24,8 +25,10 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 BIGGEST_IN, BIGGEST_OUT, LONGEST = 20_000_000, 50_000_000, 3800
 EDIT_S = 1.3                                                   # Telegram allows about one message a second in a chat
-HELP = """Send me an order in your own words, typed or as a voice note. Photos and files go to the Jarvis Inbox folder.
+HELP = """Send me an order in your own words, typed or as a voice note. Put as many in one message as you like: “open Safari, Notes and Mail, close Finder and Preview, and what's the weather”. I do them all and send one report. Photos and files go to the Jarvis Inbox folder.
 
+/menu  buttons for everyday things
+/again  do the last order once more
 /status  what is running, battery, heat
 /list  the last 10 tasks
 /cancel 12  stop or drop task 12
@@ -34,7 +37,12 @@ HELP = """Send me an order in your own words, typed or as a voice note. Photos a
 /voice on, /voice off  finish reports as a voice note
 /logs  the last 50 log lines
 /lock  no more orders until you unlock me at the Mac"""
-COMMANDS = [("status", "What is running, battery, heat"), ("list", "The last 10 tasks"), ("cancel", "Stop or drop a task: /cancel 12"),
+# /menu: a word for the button, and the order it stands for
+QUICK = {"battery": ("Battery", "how's my battery"), "apps": ("Open apps", "what apps are open"), "agenda": ("Today", "what's on my calendar"), "mail": ("New mail", "any new emails"),
+         "play": ("Play", "play music"), "pause": ("Pause", "pause the music"), "next": ("Next song", "next song"),
+         "up": ("Louder", "turn it up"), "down": ("Quieter", "turn it down"), "mute": ("Mute", "mute"),
+         "weather": ("Weather", "what's the weather"), "lock": ("Lock the Mac", "lock my mac")}
+COMMANDS = [("menu", "Buttons for everyday things"), ("again", "Do the last order once more"), ("status", "What is running, battery, heat"), ("list", "The last 10 tasks"), ("cancel", "Stop or drop a task: /cancel 12"),
             ("awake", "Stay awake with the lid shut: on or off"), ("screenshot", "A picture of the screen"), ("voice", "Spoken reports: on or off"),
             ("logs", "The last 50 log lines"), ("lock", "No more orders until you unlock at the Mac")]
 
@@ -131,8 +139,8 @@ class Bot(Phone):
         if not self.chat:
             return None
         data = {"chat_id": self.chat, "text": scrub(text)[:LONGEST] or "…", "disable_notification": quiet, "link_preview_options": {"is_disabled": True}}
-        if buttons:
-            data["reply_markup"] = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in buttons]]}
+        if buttons:                                            # up to three in a row
+            data["reply_markup"] = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in buttons[i:i + 3]] for i in range(0, len(buttons), 3)]}
         try:
             return self.api("sendMessage", **data)["message_id"]
         except TelegramError as exc:
@@ -161,7 +169,8 @@ class Bot(Phone):
 
     # ── what the worker needs (orders.Phone) ───────────────────────────────
     def accepted(self, o: Order) -> None:
-        m = self.say(f"Got it, task #{o.id}.", [("Cancel", f"drop:{o.id}")], quiet=True)
+        n = len(compound.split(o.text))
+        m = self.say(f"Got it, task #{o.id}" + (f": {n} things to do." if n > 1 else "."), [("Cancel", f"drop:{o.id}")], quiet=True)
         self.desk.queue.set(o.id, progress_message_id=m)
 
     def progress(self, o: Order, text: str) -> None:
@@ -171,6 +180,16 @@ class Bot(Phone):
         self._last_edit = {o.id: now}
         o = self.desk.queue.get(o.id) or o                     # the message id may have come after the order started
         self._edit(o.progress_message_id, f"Task #{o.id}\n{text}")
+
+    def parts(self, o: Order, parts: list) -> None:
+        """An order with several requests, as a list that ticks itself off. The last state always gets through: the report."""
+        now = time.monotonic()
+        if now - self._last_edit.get(o.id, 0) < EDIT_S and any(p.state != "asking" for p in parts):
+            return
+        self._last_edit = {o.id: now}
+        o = self.desk.queue.get(o.id) or o
+        done = sum(p.state in ("done", "left", "failed") for p in parts)
+        self._edit(o.progress_message_id, f"Task #{o.id}, {done} of {len(parts)}\n{listed(parts)}")
 
     def _wait(self, o: Order, question: str, cancel: threading.Event, text_wanted: bool) -> _Question:
         key, q = str(next(self._ids)), _Question(text_wanted)
@@ -197,8 +216,12 @@ class Bot(Phone):
 
     def report(self, o: Order, text: str, ok: bool, files=()) -> None:
         self._edit(o.progress_message_id, f"Task #{o.id}: {o.status}.")
-        head = f"Done #{o.id}: " if ok else f"#{o.id} {'stopped' if o.status == 'cancelled' else 'failed'}: "
-        self.say(head + text, None if ok else [("Retry", f"again:{o.id}")])
+        head = f"Done #{o.id}: " if ok else f"#{o.id} {'stopped' if o.status == 'cancelled' else o.status}: "
+        if "\n" in text:
+            head = head.rstrip(" ") + "\n"
+        left = len(o.unfinished.splitlines())
+        again = [(f"Retry the {left} that didn't work" if left > 1 else "Retry that one", f"rest:{o.id}")] if o.status == "partly done" and left else [("Retry", f"again:{o.id}")]
+        self.say(head + text, None if ok else again, quiet=o.id in self.desk.told)      # Siri has said it aloud already: no second ping
         if len(text) > LONGEST:
             f = free_spot(self.desk.scratch(), f"task {o.id}.txt"); f.write_text(scrub(text), encoding="utf-8")
             self.send_file(f, "The whole answer"); f.unlink(missing_ok=True)
@@ -350,10 +373,14 @@ class Bot(Phone):
         elif kind == "heard" and what == self._unsure[0]:
             text, self._unsure = self._unsure[1], ("", "")
             self._said(text)
-        elif kind == "again" and what.isdigit():
+        elif kind in ("again", "rest") and what.isdigit():
             old = self.desk.queue.get(int(what))
             if old:
-                self.accepted(self.desk.queue.add("telegram", old.text, old.attachments))
+                self.accepted(self.desk.queue.add("telegram", old.unfinished if kind == "rest" and old.unfinished else old.text, old.attachments))
+        elif kind == "do" and what in QUICK:
+            self.accepted(self.desk.queue.add("telegram", QUICK[what][1]))
+        elif kind == "shot":
+            self._command("/screenshot")
         elif kind == "drop" and what.isdigit():
             note = self.desk.worker.cancel(int(what))
         try:
@@ -372,6 +399,14 @@ class Bot(Phone):
             self.say("I'm locked. Unlock me on the Phone page of the hub, at the Mac.")
         elif name == "status":
             self.say(d.status())
+        elif name == "menu":
+            self.say("What shall I do?", [*((word, f"do:{k}") for k, (word, _order) in QUICK.items()), ("Screenshot", "shot:")])
+        elif name == "again":
+            last = next((o for o in d.queue.recent(20) if o.source in ("telegram", "siri")), None)
+            if last is None:
+                self.say("There is no order to repeat yet.")
+            else:
+                self.accepted(d.queue.add("telegram", last.text, last.attachments))
         elif name == "list":
             rows = d.queue.recent(10)
             self.say("\n".join(f"#{o.id} {o.status.replace('_', ' ')}: {o.text[:60]}" + (f"\n    {o.result_text[:90]}" if o.result_text else "") for o in rows) or "Nothing yet.")

@@ -3,6 +3,9 @@
 An order is a row in SQLite before anything happens with it, so a crash loses nothing. The worker takes
 the oldest, hands it to the same router that answers the microphone, and everything that router wants to
 do passes one door: rules.judge(). One order at a time keeps a 16 GB Mac inside its memory.
+
+An order can hold several requests ("open three apps, close two, what's the weather"). All of them are
+done, what needs a yes is asked about after the rest, and one report says how each of them went.
 """
 from __future__ import annotations
 
@@ -15,7 +18,7 @@ from concurrent.futures import TimeoutError as TooLong
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from core.commands import agent, router
+from core.commands import agent, router, several
 from core.remote import power, rules, settings
 from core.remote.settings import scrub
 
@@ -24,7 +27,7 @@ OPEN = ("queued", "running", "waiting_approval")
 SCHEMA = """create table if not exists tasks(
   id integer primary key autoincrement, source text not null, text text not null, status text not null default 'queued',
   created_at real not null, started_at real, finished_at real, result_text text not null default '',
-  attachments text not null default '[]', progress_message_id integer)"""
+  attachments text not null default '[]', progress_message_id integer, unfinished text not null default '')"""
 
 
 @dataclass
@@ -39,6 +42,7 @@ class Order:
     result_text: str = ""
     attachments: list = field(default_factory=list)
     progress_message_id: int | None = None
+    unfinished: str = ""                             # of several requests, the ones that did not work: for "Retry those"
 
 
 class Queue:
@@ -52,6 +56,8 @@ class Queue:
         if path != ":memory:":
             self._db.execute("pragma journal_mode=wal")
         self._db.execute(SCHEMA)
+        if "unfinished" not in {r["name"] for r in self._db.execute("pragma table_info(tasks)")}:       # a file from before 18 December 2026
+            self._db.execute("alter table tasks add column unfinished text not null default ''")
         self.more = threading.Event()
 
     @staticmethod
@@ -116,6 +122,7 @@ class Phone:
     """What the worker needs from whoever gave the order. The Telegram bot is one; tests use another."""
 
     def progress(self, o: Order, text: str) -> None: ...
+    def parts(self, o: Order, parts: list) -> None: ...          # several requests: how each one stands now
     def approve(self, o: Order, question: str, cancel: threading.Event) -> bool: return False
     def ask(self, o: Order, question: str, cancel: threading.Event) -> str | None: return None
     def report(self, o: Order, text: str, ok: bool, files=()) -> None: ...
@@ -131,6 +138,16 @@ class _Router(router.Router):
 
     def ask_yes(self, question: str) -> bool:
         return self._run.approve(question)
+
+    def holds(self, tool: str, args: dict) -> bool:
+        """What the door will ask about goes after the rest of the order, so one unanswered button holds up nothing."""
+        w = self._run.w
+        return rules.judge(tool, args, lid_shut=w.lid(), locked=w.locked())[0] == rules.ASK
+
+    def on_parts(self, parts: list) -> None:
+        if not self._run.cancel.is_set():
+            self._run.parts = parts
+            self._run.w.phone.parts(self._run.o, parts)
 
     def run_skill(self, s, args, said, by, snap=None, sure=False):
         return super().run_skill(s, args, said, by, snap, sure=True)
@@ -160,6 +177,7 @@ class _Run:
         self.steps, self.last = 0, ""
         self.agreed: set[str] = set()                # questions answered yes and not used yet
         self.results: list[str] = []                 # what the tools said, for the files in it
+        self.parts: list = []                        # of an order with several requests: how each one stands
         self.router = _Router(self, worker.declarations)
         self.router.turns = list(worker.turns)
 
@@ -176,6 +194,8 @@ class _Run:
             if not out.asked:
                 break
             question = _words(out.say)
+            if out.parts:                            # the list on the phone already says how the others went
+                question = question.removeprefix(several.told(out.parts)).strip()
             if self.router.waiting_for == "yes":
                 reply = "yes" if self.approve(question) else "no"
             else:
@@ -185,6 +205,10 @@ class _Run:
             out = self._within(lambda r=reply: self.router.handle(r, Snapshot()))
         if self.cancel.is_set():
             raise Stopped("Stopped.")
+        if out.parts:
+            self.parts = out.parts
+            self.w.turns = self.router.turns[-8:]
+            return listed(out.parts), out.ok
         text = _words(out.say) or (f"{self.last[:1].upper()}{self.last[1:]}." if out.ok and self.last else "Done." if out.ok else "That didn't work.")
         self.w.turns = self.router.turns[-8:]
         return text, out.ok
@@ -325,12 +349,39 @@ class Worker:
         self.run = None
         if self._quit.is_set():
             return                                   # left as running: the next start asks about it
-        self.queue.set(o.id, status=status, finished_at=time.time(), result_text=text[:8000])
+        for p in run.parts:
+            if p.state in ("waiting", "doing", "asking"):
+                p.state = "stopped"
+        if run.parts and not ok and status != "done":
+            done = sum(p.ok for p in run.parts)
+            if text.startswith(("Stopped", "That took", "I needed")):       # cut off half-way: say what was done before that
+                text = f"{text}\n{listed(run.parts)}"
+            elif done:
+                status = "partly done"
+        left = "\n".join(p.text for p in run.parts if not p.ok and p.state != "left")
+        self.queue.set(o.id, status=status, finished_at=time.time(), result_text=text[:8000], unfinished=left[:4000])
         from core.remote.desk import files_for
-        self.phone.report(self.queue.get(o.id), text, ok, files_for(o.text, [*run.results, text], o.started_at or 0) if ok else [])
+        some = ok or any(p.ok for p in run.parts)
+        self.phone.report(self.queue.get(o.id), text, ok, files_for(o.text, [*run.results, text], o.started_at or 0) if some else [])
 
 
 def _words(say) -> str:
     if say is None:
         return ""
     return (say if isinstance(say, str) else " ".join(str(x) for x in say)).strip()
+
+
+MARK = {"done": "✓", "failed": "✗", "left": "–", "stopped": "✗", "doing": "▸", "asking": "?", "waiting": "·"}
+
+
+def listed(parts: list) -> str:
+    """Every request with how it went, a line each."""
+    out = []
+    for p in parts:
+        text, say = p.text[:1].upper() + p.text[1:], p.say.strip()
+        if say.lower().rstrip(".") in ("done", "ok", "stopped"):
+            say = ""                                         # the tick has said that
+        elif p.state == "done" and say and not several.worth_saying(p):
+            text, say = say.rstrip("."), ""                  # "Opened Safari" says it all
+        out.append(f"{MARK.get(p.state, '·')} {text}" + (f": {say}" if say and say.lower() != text.lower() else ""))
+    return "\n".join(out)

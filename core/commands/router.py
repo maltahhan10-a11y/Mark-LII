@@ -1,6 +1,7 @@
-"""One sentence in, one outcome out: the order things are tried in.
+"""One message in, one outcome out: the order things are tried in.
 
   1  a yes, a no, or the answer to something JARVIS just asked
+     several requests in one message: each goes through 2 to 5 on its own (several.py)
   2  a clear command, with no model
   3  the on-device model picks a skill from the shortlist and fills it in
   4  several steps: a saved recipe, then Gemini Flash-Lite, then on-device
@@ -15,17 +16,16 @@ from __future__ import annotations
 import re
 import threading
 import time
-from dataclasses import dataclass, field
 
 from core import turn_guard
-from core.commands import agent, answer, context, direct, log, picker, prepare, recipes, registry, shortlist, words
+from core.commands import agent, answer, compound, context, direct, log, picker, prepare, recipes, registry, shortlist, words
 from core.commands.addressed import strip_name
+from core.commands.several import Outcome, Several, Waiting as _Waiting
 
 YES = re.compile(r"^\W*(?:yes|yeah|yep|yup|sure|do it|go ahead|go on|send it|confirm|confirmed|ok(?:ay)?|please do|correct|that's right|نعم|ايوه|evet)\b[\w\s',.]{0,20}$", re.I)
 NO = re.compile(r"^\W*(?:no|nope|nah|don't|do not|stop|cancel|never ?mind|leave it|wait|لا|hayır)\b[\w\s',.]{0,24}$", re.I)
 STOP = re.compile(r"^\W*(?:stop|stop it|stop talking|quiet|be quiet|shut up|silence|enough|cancel(?: that)?|never ?mind|توقف|dur)\W*$", re.I)
 MORE = re.compile(r"^\W*(?:(?:tell me |say )?more(?: about (?:it|that))?|explain(?: (?:it|that|more))?|go on|in (?:more )?detail|the long version)\W*$", re.I)
-_AND = re.compile(r"\s*(?:,\s*)?\b(?:and then|then|and also|and)\b\s+", re.I)
 ASK_FOR_S = 25.0                                     # how long a question waits for its answer
 SURE_GAP = 0.04
 
@@ -48,27 +48,7 @@ def plain_question(said: str) -> str:
     return "web" if _LIVE.search(said) else "model"
 
 
-@dataclass
-class Outcome:
-    say: object = None                               # text, or an iterator of sentences; None: a sound is enough
-    skill: str = ""
-    by: str = ""                                     # direct | apple | gemma | agent | question | reply | none
-    ok: bool = True
-    sound: str = ""                                  # done | fail | "" for none
-    asked: bool = False                              # waiting for the user now
-    args: dict = field(default_factory=dict)
-
-
-@dataclass
-class _Waiting:
-    kind: str                                        # yes | detail
-    run: object                                      # yes: () -> Outcome; detail: (answer) -> Outcome
-    until: float
-    event: threading.Event | None = None             # set for an agent step blocked on this
-    said_yes: bool = False
-
-
-class Router:
+class Router(Several):
     """execute(tool, args) runs one tool and returns its text. Everything else is a hook with a default."""
 
     def __init__(self, execute, declarations=lambda: [], progress=lambda text, state="running": None, speak=lambda text: None,
@@ -129,9 +109,9 @@ class Router:
         if w.kind == "yes":
             if yes:
                 return w.run()
-            return Outcome("Left it.", by="reply") if no else None
+            return (w.no() if w.no else Outcome("Left it.", by="reply")) if no else None
         if no:
-            return Outcome(by="reply")
+            return w.no() if w.no else Outcome(by="reply")
         # A fresh, clear command is not an answer to "which note?".
         return w.run(said) if direct.match(said) is None else None
 
@@ -161,45 +141,42 @@ class Router:
 
     def _route(self, said: str, snap) -> Outcome:
         self.cancel.clear()
+        parts = compound.split(said)
+        if len(parts) > 1:
+            return self._all(said, parts, snap)
+        return self._decide(parts[0] if parts else said, snap)[-1]()
+
+    def _decide(self, said: str, snap):
+        """What one request comes down to: (its skill or None, its arguments, a function that does it and gives the Outcome)."""
         if m := direct.match(said):
-            return self.run_skill(registry.get(m.skill), m.args, said, "direct")
-        if both := self._several(said):
-            return both
+            s = registry.get(m.skill)
+            return s, m.args, lambda: self.run_skill(s, m.args, said, "direct")
         if recipes.find(said):
-            return self._task(said, "")
+            return None, None, lambda: self._task(said, "")
         if how := plain_question(said):
             if how == "web":
-                return self._look_up(registry.get("web_answer"), {"query": said}, said, "direct")
-            self.last_question = (said, "")
-            return Outcome(answer.question(said, self.turns), "question", "direct")
+                return registry.get("web_answer"), None, lambda: self._look_up(registry.get("web_answer"), {"query": said}, said, "direct")
+            return None, None, lambda: self._answer(said, "direct")
         snap = snap or context.take(said)
         listed = shortlist.pick(said, log.usual_next(self.last_skill))
         try:
             c = picker.choose(said, listed, snap.text())
         except registry.BadCall as exc:
-            return self._unsure(said, listed, str(exc))
+            why = str(exc)
+            return None, None, lambda: self._unsure(said, listed, why)
         except Exception as exc:                     # no on-device model on this Mac: Gemini takes the turn
             print(f"[Router] on-device model: {exc}")
-            return self._task(said, snap.text())
+            return None, None, lambda: self._task(said, snap.text())
         if c.skill == picker.CHAT:
-            return Outcome(answer.question(said, self.turns), "chat", c.by or "chat")
+            return None, None, lambda: Outcome(answer.question(said, self.turns), "chat", c.by or "chat")
         if c.skill == picker.QUESTION:
-            self.last_question = (said, "")
-            return Outcome(answer.question(said, self.turns), "question", "question")
-        return self.run_skill(registry.get(c.skill), c.args, said, c.by, snap)
+            return None, None, lambda: self._answer(said, "question")
+        s = registry.get(c.skill)
+        return s, c.args, lambda: self.run_skill(s, c.args, said, c.by, snap)
 
-    def _several(self, said: str) -> Outcome | None:
-        """ "Open Safari and turn it up": each part a clear command on its own."""
-        parts = [p for p in _AND.split(said) if p.strip()]
-        if not 2 <= len(parts) <= 5:
-            return None
-        ms = [direct.match(p) for p in parts]
-        if not all(ms):
-            return None
-        outs = [self.run_skill(registry.get(m.skill), m.args, p, "direct") for m, p in zip(ms, parts)]
-        bad = next((o for o in outs if not o.ok or o.asked), None)
-        lines = [o.say for o in outs if isinstance(o.say, str)]
-        return bad or Outcome(" ".join(lines) or None, "+".join(m.skill for m in ms), "direct", sound="" if lines else "done")
+    def _answer(self, said: str, by: str) -> Outcome:
+        self.last_question = (said, "")
+        return Outcome(answer.question(said, self.turns), "question", by)
 
     def _unsure(self, said: str, listed, why: str) -> Outcome:
         s = next((x for x in listed if x.name != "big_task"), None)
@@ -242,7 +219,7 @@ class Router:
         if answer.failed(result):
             return Outcome(re.sub(r"^\W*sir,\s*", "", result, flags=re.I)[:220], s.name, by, False, "fail", args=args)
         if s.reply == "sound":
-            return Outcome(None, s.name, by, True, "done", args=args)
+            return Outcome(None, s.name, by, True, "done", args=args, detail=" ".join(result.split())[:220])
         self.last_question = (said, result)
         return Outcome(answer.from_result(said, result), s.name, by, args=args)
 

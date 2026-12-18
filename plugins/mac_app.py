@@ -1,4 +1,5 @@
 """Open, close, hide and list Mac apps, and run Apple Shortcuts."""
+import re
 import subprocess
 
 PLUGIN = {
@@ -7,7 +8,7 @@ PLUGIN = {
                     "the user's Apple Shortcuts by name), shortcuts (list them). Use close here to quit a NAMED app."),
     "parameters": {"type": "OBJECT", "properties": {
         "action": {"type": "STRING", "description": "open | close | hide | list | shortcut | shortcuts"},
-        "name": {"type": "STRING", "description": "The app or Shortcut"}}, "required": ["action"]},
+        "name": {"type": "STRING", "description": "The app or Shortcut. Several apps at once: names with commas"}}, "required": ["action"]},
 }
 
 
@@ -32,4 +33,8 @@ def run(parameters: dict, player=None) -> str:
             return f"There is no Shortcut called {name}."
         r = subprocess.run(["shortcuts", "run", hit[0]], capture_output=True, text=True, timeout=60)
         return f"Ran {hit[0]}." if r.returncode == 0 else f"{hit[0]} failed: {r.stderr.strip()[:120]}"
-    return {"open": apps.open_app, "close": apps.quit_app, "quit": apps.quit_app, "hide": apps.hide_app}.get(act, apps.open_app)(name)
+    do = {"open": apps.open_app, "close": apps.quit_app, "quit": apps.quit_app, "hide": apps.hide_app}.get(act, apps.open_app)
+    many = [n.strip() for n in re.split(r"\s*[,;\n]\s*(?:and\s+)?|\s+and\s+|\s+&\s+", name) if n.strip()]
+    if len(many) > 1 and apps.find(name, 95) is None:     # "Safari, Notes and Mail": a model put them all in one call
+        return " ".join(do(n) for n in many[:12])
+    return do(name)

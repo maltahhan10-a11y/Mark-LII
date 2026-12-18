@@ -1786,6 +1786,10 @@ class JarvisLive:
         # commands: it answers what it is sure of, offline and with no quota,
         # and hands the rest to Gemini. Off, it is the fallback for when the
         # session is not there at all.
+        from core.commands import compound
+        parts = compound.split(text)
+        if len(parts) > 1:                      # the small model takes one request at a time: it would do the first and drop the rest
+            return self._several(text, parts)
         if (_LOCAL_FIRST or self.session is None) and self._try_local(text):
             return
         if self.session is None:                # offline, and not something the local model is sure of
@@ -1824,6 +1828,29 @@ class JarvisLive:
             except Exception as exc:
                 print(f"[LocalBrain] unavailable ({exc})")
         when_quiet(load, name="LocalBrain", need_gb=4.0)
+
+    def _several(self, text: str, parts: list[str]) -> None:
+        """Several requests typed at once while the voice is Gemini's. When every one of them is a plain command it is done
+        here, in order, at once; otherwise Gemini gets the list, numbered, so that none is missed."""
+        from core.commands import direct
+        if not all(direct.match(p) for p in parts):
+            if self.session is None:
+                self.ui.write_log("SYS: Not connected, so I couldn't act on that. Try again in a moment.")
+                return
+            say = (f"{text}\n\n[That is {len(parts)} requests. Call the tools for every one of them, in this order, then answer once for all:\n"
+                   + "\n".join(f"{i}. {p}" for i, p in enumerate(parts, 1)) + "]")
+            asyncio.run_coroutine_threadsafe(self.session.send_client_content(turns={"parts": [{"text": say}]}, turn_complete=True), self._loop)
+            return
+
+        def go() -> None:
+            from core.commands.router import Router
+            from core.remote.orders import listed
+            from core.voice.host import Host
+            host = Host(self, TOOL_DECLARATIONS)
+            out = Router(host.run_tool, host.declarations, host.progress).handle(text)
+            self.ui.write_log("JARVIS: " + (listed(out.parts) if out.parts else str(out.say or "Done.")))
+            self.ui.set_state("LISTENING")
+        threading.Thread(target=go, daemon=True, name="several").start()
 
     def _try_local(self, text: str) -> bool:
         """Run `text` locally if the small model is confident. True if handled.

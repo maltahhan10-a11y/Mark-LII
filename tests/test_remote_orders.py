@@ -214,7 +214,9 @@ class FakeDesk:
     def __init__(self, tmp):
         self.queue, self.lines, self.tmp, self.heard = orders.Queue(":memory:"), [], tmp, ("open my gym note", .9)
         self.worker = orders.Worker(self.queue, orders.Phone(), lambda n, a: "ok", log=self.lines.append)
-        self.awake = power.Awake(run=lambda *a, **k: (0, ""))
+        self.awake, self.told = power.Awake(run=lambda *a, **k: (0, "")), set()
+
+    wait_for = desk_mod.Desk.wait_for
 
     def log(self, t): self.lines.append(t)
     def changed(self): pass
@@ -334,11 +336,12 @@ def post(port, body, key="k" * 40, path="/order"):
 def test_siri_needs_the_key_and_a_short_order_and_not_too_often(bot):
     bot.desk.bot = bot
     s = siri.Siri(bot.desk, 0, key=lambda: "k" * 40, find=lambda: "127.0.0.1", allowed=lambda ip: True)
+    s.wait_s = .2
     s.start()
     try:
         assert power.wait_for(lambda: s.state == "on", 3)
         assert post(s.port, {"text": "open safari"}, key="wrong")[0] == 401
-        assert post(s.port, {"text": "open safari"}) == (200, "Got it, task 1.")
+        assert post(s.port, {"text": "open safari"}) == (200, "I'm on it. The answer comes on Telegram.")      # it takes longer than Siri waits
         assert post(s.port, b"{nope")[0] == 400 and post(s.port, {"text": ""})[0] == 400 and post(s.port, {"text": "x" * 9000})[0] == 413
         assert post(s.port, {"text": "x"}, path="/admin")[0] == 404
         assert [post(s.port, {"text": "x"})[0] for _ in range(5)][-1] == 429

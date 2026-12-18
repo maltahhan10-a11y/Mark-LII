@@ -28,6 +28,7 @@ class Desk:
         self.problem = ""                                     # why it is on but not working, in words
         self.on_change = lambda: None                         # the hub redraws
         self._calls: set[str] = set()
+        self.told: set[int] = set()                           # orders whose answer Siri has already spoken
         self._scratch: tempfile.TemporaryDirectory | None = None
         self._lock = threading.RLock()
 
@@ -142,6 +143,21 @@ class Desk:
         finally:
             self._calls.discard(call.id)
 
+    def wait_for(self, n: int, seconds: float) -> str:
+        """What to say about an order to somebody who is still listening: its answer if that comes in time, else where it will."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            o = self.queue.get(n)
+            if o is None or o.status == "cancelled":
+                return "That was cancelled."
+            if o.status == "waiting_approval":
+                return "I need a yes from you first. Look in Telegram."
+            if o.status not in OPEN:
+                self.told.add(n)
+                return spoken_list(o.result_text) or "Done."
+            time.sleep(.1)
+        return "I'm on it. The answer comes on Telegram."
+
     def stop_tools(self) -> None:
         for c in list(self._calls):
             self.host.live.stop_task(c)
@@ -246,3 +262,10 @@ def files_for(order_text: str, results: list[str], since: float) -> list[Path]:
             except (OSError, ValueError, IndexError):
                 pass
     return out[:3]
+
+
+def spoken_list(text: str) -> str:
+    """A report for the ear: without the ticks, and short enough to listen to."""
+    lines = [re.sub(r"^[✓✗–▸?·]\s*", lambda m: "Not done: " if m[0].startswith("✗") else "Left: " if m[0].startswith("–") else "", l).strip() for l in text.splitlines() if l.strip()]
+    out = " ".join(l if l[-1:] in ".!?" else l + "." for l in lines)
+    return out if len(out) <= 600 else out[:600].rsplit(" ", 1)[0] + "... The rest is on Telegram."

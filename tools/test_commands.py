@@ -1,6 +1,6 @@
-"""Your 30 commands, recorded once and replayed after every change.
+"""Your 31 commands, recorded once and replayed after every change.
 
-    python -m tools.test_commands record     read 30 lines aloud, one at a time, where you normally sit
+    python -m tools.test_commands record     read 31 lines aloud, one at a time, where you normally sit
     python -m tools.test_commands run        replay them: words heard, skill chosen, time taken
     python -m tools.test_commands run --fake the same with Mac voices, when there are no recordings yet
     python -m tools.test_commands memory     what every JARVIS process uses, and the memory pressure
@@ -44,7 +44,8 @@ LINES = [
     ("Jarvis, what's on my screen", "look_screen"), ("Jarvis, how's my battery", "system_status"),
     ("Jarvis, text Ahmad that I'm on my way", "text_send"), ("Jarvis, what's the capital of Australia", "question"),
     ("Jarvis, who won the football last night", "web_answer"), ("Jarvis, take a screenshot", "screenshot"),
-    ("Jarvis, undo that", "undo"), ("Jarvis, lock my Mac", "lock_mac")]
+    ("Jarvis, undo that", "undo"), ("Jarvis, lock my Mac", "lock_mac"),
+    ("Jarvis, open Notes and Calculator, then close Mail and Maps", "several")]
 
 
 def _plain(s: str) -> list[str]:
@@ -78,7 +79,7 @@ def record() -> None:
           "r repeats the last one, q stops.\n")
     i = 0
     while i < len(LINES):
-        a = input(f"{i + 1:2}/30  “{LINES[i][0]}”  [Enter] ").strip().lower()
+        a = input(f"{i + 1:2}/{len(LINES)}  “{LINES[i][0]}”  [Enter] ").strip().lower()
         if a == "q":
             break
         if a == "r" and i:
@@ -97,7 +98,7 @@ def record() -> None:
             continue
         _write(FOLDER / f"{i + 1:02}.wav", x)
         i += 1
-    print(f"{len(list(FOLDER.glob('[0-9]*.wav')))} of 30 saved in {FOLDER}")
+    print(f"{len(list(FOLDER.glob('[0-9]*.wav')))} of {len(LINES)} saved in {FOLDER}")
 
 
 def _write(f: Path, x: np.ndarray) -> None:

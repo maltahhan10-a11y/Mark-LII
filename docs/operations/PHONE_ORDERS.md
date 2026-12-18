@@ -4,6 +4,30 @@ Text or talk to a private Telegram bot, or say "Hey Siri, Jarvis". The order goe
 
 The document this was built from describes an Electron and Flask app. JARVIS is a PyQt6 app, so the parts map like this: the app is `~/Applications/Jarvis.app` (from `tools/build_app.sh`), the thing that restarts it is `core/remote/keeper.py`, and `/health` is served by JARVIS himself on `127.0.0.1:8766`. The bot speaks to Telegram directly with the `httpx` that is already installed, so there is nothing new to install.
 
+## Several requests in one message
+
+Put as many as you like in one message, typed, in a voice note or through Siri: "open Safari, Notes and Mail, close Finder and Preview, and what's the weather". JARVIS does every one, in order. While he works, the message under your order is a list that ticks itself off; at the end there is one report:
+
+```
+Done #12:
+✓ Opened Safari
+✓ Opened Notes
+✓ Opened Mail
+✓ Closed Finder
+✓ Closed Preview
+✓ What's the weather: 24 degrees and clear.
+```
+
+- One that fails stops nothing. The order then ends as "partly done", with a button that retries only what did not work.
+- What needs your Approve button (sending a message, deleting, the real screen) is asked about after the rest, one at a time.
+- Locking, sleeping, restarting or shutting the Mac down always comes last, whatever the order you said it in.
+- "Find the cheapest hub and put it in my shopping note" stays one job, because the second half needs what the first one finds. So does anything that starts with "if" or "when".
+- At the desk it is the same, by voice and in the command bar.
+
+`/menu` gives buttons for everyday things and `/again` repeats the last order. Siri now waits up to 15 seconds and says the answer itself; only what takes longer, or needs a yes, is left to Telegram. The Shortcut does not have to be changed.
+
+Closing an app no longer asks first: it is an ordinary Quit, and an app with unsaved work still asks on the Mac.
+
 ## Set it up
 
 Do the steps in order. Each one works without the ones after it.
@@ -76,7 +100,7 @@ security find-generic-password -s markii-siri -w | pbcopy
    4. **Get Dictionary Value**: `reply` in **Contents of URL**.
    5. **Speak Text**: the **Dictionary Value**.
 
-Test: "Hey Siri, Jarvis", then "what's my battery". Siri says "Got it, task 5" and the answer comes on Telegram.
+Test: "Hey Siri, Jarvis", then "what's my battery". Siri says it. If it takes longer than about 15 seconds she says "I'm on it" and the answer comes on Telegram.
 
 ## What it does
 

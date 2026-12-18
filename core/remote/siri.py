@@ -1,7 +1,8 @@
 """ "Hey Siri, Jarvis": one address, POST /order, that only answers on the Mac's own Tailscale address.
 
 It is never bound to anything else: with Tailscale off there is simply no server. The Shortcut sends a
-long random key that lives in the Keychain; results go to Telegram like everybody else's.
+long random key that lives in the Keychain. Siri waits a few seconds and says the answer itself; whatever
+takes longer, or needs a yes, goes to Telegram like everybody else's. One sentence can hold several orders.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from core.remote import settings
 
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
 PER_MINUTE, BIGGEST = 10, 8192
+WAIT_S = 15.0                                        # Siri gives a Shortcut about half a minute in all
 _TOOLS = ("/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
 
 
@@ -49,6 +51,7 @@ class Siri:
         self._lock = threading.Lock()
         self.state = "waiting for Tailscale"
         self.address = ""
+        self.wait_s = WAIT_S
 
     def start(self) -> None:
         threading.Thread(target=self._run, daemon=True, name="siri").start()
@@ -139,5 +142,5 @@ class Siri:
                     return self._say(423, "I'm locked. Unlock me at the Mac.")
                 o = me.desk.queue.add("siri", text)
                 me.desk.bot.accepted(o)
-                self._say(200, f"Got it, task {o.id}.")
+                self._say(200, me.desk.wait_for(o.id, me.wait_s))
         return Handler

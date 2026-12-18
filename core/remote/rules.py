@@ -26,7 +26,7 @@ FREE: dict[str, set | None] = {
     "create_document": None, "blueprint": None, "model_3d": None, "make_diagram": None, "disk_map": None, "doc_studio": None, "find_files": None,
     "workout": None, "flashcards": None, "nutrition": None, "make_presentation": None, "weather_fx": None, "orb_skin": None, "reactor_show": None,
     "holo_feeds": None, "holo_lab": None, "holo_widgets": None, "orb_control": None, "hub_control": None, "undo": None, "manage_monitor": None,
-    "todoist_control": None, "apple_notes": None, "quick_link": None, "mac_app": {"open", "list", "hide", ""}, "open_app": None,
+    "todoist_control": None, "apple_notes": None, "quick_link": None, "mac_app": {"open", "close", "quit", "list", "hide", ""}, "open_app": None,
     "apple_reminders": {"add", "list", "complete", "search", "lists", ""},
     "apple_native": {"calendar_events", "calendar_create", "calendar_search", "mail_recent", "mail_unread", "mail_search", "mail_draft", "mail_mailboxes"},
     "imessage": {"latest", "read", "conversations", "list_contacts", "list_watches"}, "improvise": {"context", "propose", "cancel", "status"},
