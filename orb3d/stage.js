@@ -34,9 +34,9 @@ const S = {
 };
 const roll = {x: 0, to: 0, v: 0, from: null};          // turned like a dial; keeps turning when let go
 function swing(dt) {
-  const h = dt/2; let stir = Math.abs(roll.v)*.4;
-  for (const n in S) { const q = S[n];
-    for (let i = 0; i < 2; i++) { q.v += ((q.to - q.x)*q.k - q.v*q.d)*h; q.x += q.v*h; }
+  const n = Math.max(1, Math.ceil(dt*120)), h = dt/n; let stir = Math.abs(roll.v)*.4;
+  for (const name in S) { const q = S[name];
+    for (let i = 0; i < n; i++) { q.v += ((q.to - q.x)*q.k - q.v*q.d)*h; q.x += q.v*h; }
     if (Math.abs(q.v) < .002 && Math.abs(q.to - q.x) < .001) { q.x = q.to; q.v = 0; }
     stir += Math.abs(q.v) + Math.abs(q.to - q.x); }
   if (S.flip.x === S.flip.to) S.flip.x = S.flip.to = 0;                // a whole turn is no turn
@@ -282,7 +282,7 @@ function step(t, dt) {
 
   // tipped toward you and swinging slowly, so its depth stays in view; side
   // on while it is apart, so the layers read
-  stir = swing(dt); R.pull(S.pull.x);
+  stir = swing(Math.max(dt, real));                      // to the clock: a slow computer drops frames, not speed R.pull(S.pull.x);
   const ak = R.asmK(), sw = opts.swing*(handOn || gripped ? .35 : 1);
   rig.rotation.x = opts.tilt + .08*Math.sin(t*.45)*sw + S.lookY.x*.42 + S.leanX.x + .10*ak;
   rig.rotation.y = lim(.34*Math.sin(t*.31)*sw + S.lookX.x*.55 + S.leanY.x, 1.05)*(1 - ak*.8) + 1.0*ak + S.flip.x;
