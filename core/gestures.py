@@ -79,6 +79,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import sys
 import threading
 import time
 import urllib.request
@@ -547,8 +548,12 @@ class GestureEngine:
         if self._thread is not None:
             return self.running
         try:
-            import cv2  # noqa: F401
-            import mediapipe  # noqa: F401
+            # Only looked for here: loading them takes about a second, and this
+            # is the window's own thread. The worker does it.
+            from importlib.util import find_spec
+            for name in ("cv2", "mediapipe"):
+                if name not in sys.modules and find_spec(name) is None:
+                    raise ImportError(f"no module named {name}")
         except ImportError as exc:
             self.last_error = f"missing dependency: {exc}"
             print(
@@ -629,10 +634,15 @@ class GestureEngine:
     # --------------------------------------------------------------- worker
 
     def _run(self) -> None:
-        import cv2
-        import mediapipe as mp
-        from mediapipe.tasks import python as mp_python
-        from mediapipe.tasks.python import vision
+        try:
+            import cv2
+            import mediapipe as mp
+            from mediapipe.tasks import python as mp_python
+            from mediapipe.tasks.python import vision
+        except Exception as exc:
+            self.last_error = f"hand tracking would not load: {exc}"
+            print(f"[Gestures] {self.last_error}")
+            return
 
         try:
             model_path = ensure_model()

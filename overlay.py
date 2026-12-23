@@ -568,9 +568,12 @@ class FloatingOrb(QWidget):
     def _init_3d(self) -> None:
         self._orb3d, self._live3d = None, False
         if reactor_view.wanted():
-            self._orb3d = reactor_view.make(self, "orb", self._ready_3d, self._lost_3d)
+            # In a frame the size of the orb's own box: a page is always drawn
+            # over what its window paints, and must not reach the panels.
+            self._box3d = QWidget(self)
+            self._box3d.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._orb3d = reactor_view.make(self._box3d, "orb", self._ready_3d, self._lost_3d)
             if self._orb3d is not None:
-                self._orb3d.lower()                    # panels paint over it
                 self._place_3d()
 
     def _ready_3d(self) -> None:
@@ -585,6 +588,7 @@ class FloatingOrb(QWidget):
     def _lost_3d(self) -> None:
         view, self._orb3d, self._live3d = self._orb3d, None, False
         reactor_view.retire(view)
+        self._box3d.hide()
         self.update()
 
     def _plugins_ready(self) -> None:
@@ -594,10 +598,12 @@ class FloatingOrb(QWidget):
     def _place_3d(self) -> None:
         if self._orb3d is None:
             return
-        # Always as large as the orb can get, centred on it and cut off by the
-        # window; the page is told how much of it to use. See `zoom` in stage.js.
+        # Always as large as the orb can get, centred on it and cut off by its
+        # frame; the page is told how much of it to use. See `zoom` in stage.js.
         side = int(ORB_SIZE * ORB_SCALE_MAX)
-        at = round(ORB_SIZE * self._scale / 2 - side / 2)
+        box = round(ORB_SIZE * self._scale)
+        self._box3d.setGeometry(0, 0, box, box)
+        at = (box - side) // 2
         self._orb3d.setGeometry(at, at, side, side)
         self._js(f"window.orb && window.orb.zoom({self._scale / ORB_SCALE_MAX:.4f})")
 

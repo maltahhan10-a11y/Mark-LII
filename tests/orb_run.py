@@ -144,6 +144,10 @@ def main() -> int:
         gui(lambda: win._on_gesture("halt", ""))
         time.sleep(2.2)
         res["rest"] = pose()
+        limit = time.time() + 8                                 # drawn by a processor, orders reach the page late
+        while res["rest"].get("flip") and time.time() < limit:
+            time.sleep(0.3)
+            res["rest"] = pose()
         res["still"] = not gui(lambda: orb._glide.isActive())
         saved = json.loads(ui_mod.API_FILE.read_text("utf-8")).get("orb_pos")
         res["saved"] = saved == [gui(orb.x), gui(orb.y)]
@@ -175,11 +179,10 @@ def main() -> int:
         def need(ok, what):
             if not ok:
                 bad.append(what)
-        for i, big in ((0, False), (1, True), (2, False)):       # the reactor is really there, at each size
-            im = shots[i]
+        for i, im in enumerate(shots):                  # the reactor is really there, at each size, even edge on
             box = min(im.width(), im.height()) * (168 / 218)
-            px = [im.pixelColor(int(box * (.5 + .27 * math.cos(a / 8))), int(box * (.5 + .27 * math.sin(a / 8)))).alpha() for a in range(50)]
-            need(sum(a > 60 for a in px) >= (12 if big else 20), f"picture {i} has no reactor in it: {sum(a > 60 for a in px)}")
+            hit = sum(im.pixelColor(int(box * (.30 + .05 * x)), int(box * (.30 + .05 * y))).alpha() > 60 for x in range(9) for y in range(9))
+            need(hit >= 9, f"picture {i} has no reactor in it ({hit})")
         need(res["slow_drag"] < -20, "a slow drag was lost")
         need(res["throw_peak"] >= res["edge"] - 25, "the throw never reached the edge")
         need(res["throw_end"] < res["throw_peak"] - 10, "it did not bounce")
