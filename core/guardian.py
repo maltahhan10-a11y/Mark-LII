@@ -762,6 +762,12 @@ def _open_with_face(player=None, scan_seconds: float | None = None) -> str:
     how = face_unlock.method()
     if not how:
         _say("Face ID is not set up -- say 'learn my face' first; not locking")
+        if player is not None and face_unlock.mode() != "off":
+            try:
+                player.notify("Face ID", "Not set up yet, so anyone can open Jarvis. Say \"set up Face ID\".",
+                              key="faceid", timeout=20)
+            except Exception:
+                pass
         return "no owner enrolled"
     seconds = scan_seconds if scan_seconds is not None else float(_cfg().get("guardian_scan_seconds", SCAN_SECONDS))
 

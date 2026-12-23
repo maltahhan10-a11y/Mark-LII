@@ -178,4 +178,4 @@ def run(parameters, player=None):
         return f"I couldn't find a file about that (searched for: {', '.join(pl['keywords'])})."
     lines = [f"{i + 1}. {h['name']} in {Path(h['path']).parent.name}, {_when(h['mtime'])}" + (f" -- {h['why']}" if h.get("why") else "")
              for i, h in enumerate(hits[:5])]
-    return "Found: " + "; ".join(lines) + ". Say 'open' or 'show in Finder' with a number."
+    return "Found: " + "; ".join(lines) + ". Say 'open' or 'show in the folder' with a number."

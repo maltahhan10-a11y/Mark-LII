@@ -75,6 +75,8 @@ faces/
 # memories, logs, state.db), Hunyuan3D, two virtualenvs and ~5.7 GB of
 # weights. None of it belongs in this repo.
 vendor/
+# The offline renderer behind the diagrams plugin does belong here.
+!plugins/web/vendor/
 .sidecar/
 blender_bridge/__pycache__/
 config/models/

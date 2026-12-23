@@ -179,11 +179,7 @@ def make_icons() -> None:
         from PIL import Image
         src = BASE_DIR / "tools" / "jarvis.icns"
         im = Image.open(src)
-        try:
-            im.size = max(im.info.get("sizes", [im.size]))
-        except Exception:
-            pass
-        im.load()
+        im.load()                          # Pillow opens the largest one by itself
         im = im.convert("RGBA")
         for size, path in out.items():
             bg = Image.new("RGBA", (size, size), (2, 8, 14, 255))

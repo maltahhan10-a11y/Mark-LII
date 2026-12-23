@@ -52,5 +52,7 @@ jobs:
           $up = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*main.py*' })
           "Processes: $($up.Count)"
           if (-not $up) { throw "Jarvis is not running" }
-          if ($log -match '^Traceback') { throw "An error reached the top" }
+          if (-not ($log -match 'API key not valid')) { throw "It never reached the Live API" }
+          if (-not ($log -match '22 active, 0 rejected')) { throw "A plugin did not load" }
+          if ($log -match 'icons unavailable|Task exception was never retrieved') { throw "Something failed at start" }
           $up | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
