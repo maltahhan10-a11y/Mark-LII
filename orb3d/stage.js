@@ -21,6 +21,12 @@ let visible = true, running = false, eco = false, paused = false, lastBusy = per
 const look = {x: 0, y: 0, tx: 0, ty: 0};
 
 const renderer = new THREE.WebGLRenderer({alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: "high-performance"});
+{ // Drawn by the processor this would stall the whole window: leave it to the
+  // painted reactor (reactor_view.py), which costs next to nothing.
+  const gl = renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info');
+  const who = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  if (/swiftshader|llvmpipe|softpipe|basic render|software/i.test(who) && location.hash !== '#anyway') { renderer.dispose(); console.log('[reactor] no graphics card: ' + who); return; }
+}
 renderer.setClearColor(0x000000, 0); renderer.physicallyCorrectLights = false;
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene(); scene.environment = FX.studioEnv(THREE, renderer);
@@ -161,7 +167,7 @@ let asmDone = true;
 
 // ── sharpness that fits the machine ──────────────────────────────────────
 const QUALITY = [[2, 1], [1.5, 1], [1.25, 1], [1, 0], [.75, 0]];      // [pixels per point at most, light shafts]
-let tier = 0, avg = 16, slow = 0, fast = 0, held = false;
+let tier = 0, avg = 16, slow = 0, held = false;
 function quality(d) {
   tier = Math.max(eco ? 3 : 0, Math.min(QUALITY.length - 1, tier + d));
   const px = Math.min(devicePixelRatio || 1, QUALITY[tier][0]);
@@ -169,9 +175,9 @@ function quality(d) {
   bloom.uniforms.rays.value = QUALITY[tier][1] ? .45 : 0;
 }
 function measure(gap) {                                              // called for every drawn frame
-  if (gap > 250) return;                                             // the window was hidden, not slow
+  if (gap > 2500) return;                                            // the window was hidden, not slow
   avg += (gap - avg)*.08;
-  if (avg > interval*1.35 + 3) { fast = 0; if (++slow > 40) { slow = 0; if (tier < QUALITY.length - 1) quality(1); else held = true; } } else slow = 0;
+  if (avg > interval*1.35 + 3) { if ((slow += gap > 120 ? 6 : 1) > 40) { slow = 0; if (tier < QUALITY.length - 1) quality(avg > 200 ? 2 : 1); else if (held && avg > 75 && location.hash !== '#anyway') { document.title = 'too slow'; paused = true; } else held = true; } } else slow = 0;
 }
 function resize() {
   const w = innerWidth || 1, h = innerHeight || 1;

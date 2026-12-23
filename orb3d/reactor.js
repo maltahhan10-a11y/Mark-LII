@@ -388,7 +388,7 @@ function buildReactor(THREE, rig, opts = {}) {
 
   // handles for plugins (orb skins, the music visualiser): they may hide or
   // add things, never rebuild the reactor
-  const parts = {spin, core, heart, flare, halo, blades: rotB, ring: frame, ringGlow, gyros, motes, wave, segMats: [], boardMat,
+  const parts = {bolts, spin, core, heart, flare, halo, blades: rotB, ring: frame, ringGlow, gyros, motes, wave, segMats: [], boardMat,
     plasmaMat, coronaMat, PARTS, vringU, shieldU, layers};
   return {update, setParts, boot, colored, sprite, glowTex, spin, DEFAULTS, shield, vring, parts, assemble, asmK, asmPhase};
 }

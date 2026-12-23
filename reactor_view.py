@@ -3,12 +3,14 @@
     view = reactor_view.make(parent, "orb", ready=..., lost=...)
 
 `ready` runs once the reactor is really on screen, `lost` if this computer
-cannot draw it: no WebGL, no web engine, or the graphics process died. The
+cannot draw it well: no WebGL, no graphics card behind it, frames too slow
+to look smooth, or the graphics process died. The
 caller paints presence.py's reactor before the first and after the second, at
 the same place and size, so there is always a reactor to see.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer, QUrl
@@ -54,5 +56,9 @@ def make(parent, page: str, ready, lost):
 
     v.loadFinished.connect(loaded)
     v.renderProcessTerminated.connect(lambda *_: settle(False))
-    v.setUrl(QUrl.fromLocalFile(str(_DIR / f"{page}.html")))
+    v.titleChanged.connect(lambda title: settle(False) if title == "too slow" else None)
+    url = QUrl.fromLocalFile(str(_DIR / f"{page}.html"))
+    if os.environ.get("JARVIS_REACTOR") == "anyway":      # tests on machines without a graphics card
+        url.setFragment("anyway")
+    v.setUrl(url)
     return v

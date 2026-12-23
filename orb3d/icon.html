@@ -24,7 +24,7 @@ function picture(size, o) {
   color.copy(FX.lin(THREE, o.hex)); if (!o.glow) color.setRGB(0, 0, 0);
   bloom.uniforms.strength.value = o.glow ? .5 : 0; for (const p of ['heart', 'core', 'flare', 'halo']) R.parts[p].visible = !!o.glow;
   for (let i = 0; i < 300; i++) { t += 1/60; R.update(t, 1/60, {color, energy: o.energy, level: 0, amp: o.amp, waveT: 9, dim: o.dim, glow: o.glow}); }
-  R.parts.spin.rotation.z = 0; rig.rotation.set(o.tilt, o.turn, 0);
+  R.parts.bolts.visible = false; R.parts.spin.rotation.z = 0; rig.rotation.set(o.tilt, o.turn, 0);
   bloom.render(scene, cam);
   return renderer.domElement.toDataURL('image/png');
 }
