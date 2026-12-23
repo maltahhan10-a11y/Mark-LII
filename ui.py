@@ -3462,12 +3462,9 @@ class MainWindow(QMainWindow):
             self._camera_view.set_engine(eng)
             set_engine(eng)
             self._log.append_log(
-                "SYS: Bare-hand control armed, clap: wake / hub, palm swipe: "
-                "hide, pinch tap: wake, palm push: stop, pinch-drag: move the "
-                "orb, two fingers + thumb out turned like a knob: volume, "
-                "two fingers + thumb tucked slid up-down: brightness, "
-                "closed fist: hold to mute, both hands pinched and pulled "
-                "apart: resize the orb."
+                "SYS: Hand gestures are on. Clap to wake Jarvis, push your palm out to stop, swipe to hide. "
+                "Hold a fist to mute. Pinch and drag to move the orb, pull two pinches apart to resize it. "
+                "Two fingers and thumb: turn them for volume, or slide them with the thumb tucked for brightness."
             )
         elif eng.last_error:
             self._log.append_log(f"SYS: Gesture control off ({eng.last_error}).")

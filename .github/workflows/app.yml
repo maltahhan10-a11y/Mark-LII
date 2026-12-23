@@ -96,7 +96,10 @@ jobs:
         shell: pwsh
         run: |
           $env:TOUR_TO_LOG = "1"
-          python -X utf8 tests/reactor_run.py painted.png 12 2>&1 | Select-String -CaseSensitive "^REACTOR|^PICTURE|reactor\]|^  File"
+          # the very first start on a fresh Windows: nothing may hold the window up
+          $first = python -X utf8 tests/reactor_run.py painted.png 12 2>&1 | Select-String -CaseSensitive "^REACTOR|^PICTURE|reactor\]|^  File"
+          $first
+          if ("$first" -notmatch '"worst_ms": (\d+)' -or [int]$Matches[1] -gt 1500) { throw "the window stalled" }
           $env:JARVIS_REACTOR = "anyway"        # 3D on the processor: this machine has no graphics card
           $env:QTWEBENGINE_CHROMIUM_FLAGS = "--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist"
           python -X utf8 tests/reactor_run.py processor.png 25 2>&1 | Select-String -CaseSensitive "^REACTOR|^PICTURE|reactor\]|^  File"
