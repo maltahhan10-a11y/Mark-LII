@@ -91,6 +91,22 @@ It runs at 60 frames a second while something is happening and 30 at rest, lower
 
 **Settings > Appearance** has Light, Dark and System (follows Windows), and any accent colour. `theme` (`system`, `light`, `dark`) and `orb_style` (`reactor`, `minimal`) in `config/api_keys.json` are the same switches. After changing the reactor, `python tools/make_icon.py` redraws the icon from it.
 
+**The floating orb is something you can handle.** With a hand in front of the camera, or the mouse:
+
+| Do this | The orb |
+|---|---|
+| Hold a hand up, or point at it | turns to face you |
+| Pinch and move, or drag | follows, leaning into the movement |
+| Let go while still moving | flies on, slows, and bounces off the edges of the screen |
+| Lean your hand while pinching | turns with it |
+| Pinch with both hands, move apart or together, or scroll over it | grows and shrinks |
+| Keep pulling once it is at its largest | comes apart into its layers; let go and it snaps shut |
+| Turn both pinched hands like a wheel | turns, and keeps turning a little |
+| Swipe an open palm | flips right over |
+| Push your palm at the camera | is knocked back, and Jarvis stops talking |
+| Two fingers, turned or slid | shows the volume or brightness on a ring |
+| Hold a fist | draws in, microphone off |
+
 ### Live Theming — Recolour the Entire Interface
 Drag the hue wheel (or type an exact hex code) and the whole HUD re-themes in real time — panels, borders, the reactor core, the waveform, every button. Make it classic arc-reactor cyan, Iron Man gold, hostile red, or anything in between. Your choice is saved and restored on the next launch.
 

@@ -2,7 +2,7 @@
 
 MARK LII normally runs with no window at all. What stays on screen is
 `FloatingOrb` -- a small frameless, translucent, always-on-top widget that can
-be dragged with the mouse or with a bare-hand pinch, and that opens the full
+be dragged or thrown with the mouse or a bare-hand pinch, and that opens the full
 hub only when asked. Everything else (voice, tools, integrations, the remote
 dashboard) runs whether or not the hub window exists, because the backend only
 ever talks to the `JarvisUI` facade.
@@ -21,6 +21,7 @@ import json
 
 import math
 import presence
+import orb_motion
 import reactor_view
 from reactor_view import RADIUS
 import theme
@@ -48,6 +49,7 @@ GLOW_LAYERS = 5         # independent depth bands — each sweeps at a different
 # transform in paintEvent and the inverse in _zone_at.
 ORB_SCALE_MIN = 0.55
 ORB_SCALE_MAX = 2.60
+OPEN_TRAVEL = 0.60      # pulled this much past its largest, the reactor is fully apart
 
 # Fallback accent for the glow when the configured colour is not valid.
 _AURORA_BASE = "#3b7cf5"
@@ -483,6 +485,7 @@ class FloatingOrb(QWidget):
     meeting_toggled = pyqtSignal()
     graphics_cycle = pyqtSignal()
     gestures_toggled = pyqtSignal()
+    scaled = pyqtSignal()
 
     def __init__(self, assistant_name: str = "JARVIS", parent=None):
         super().__init__(parent)
@@ -517,6 +520,11 @@ class FloatingOrb(QWidget):
         self._agent_zone = -1           # hovered RUN button, -1 = none
         self._agent_busy: set = set()   # keys currently working
         self._scale = 1.0               # live zoom, driven by the two-hand pinch
+        self._scale_to = 1.0            # where the zoom is heading
+        self._open = 0.0                # how far the reactor is pulled apart, 0 to 1
+        self._grip = ""                 # what holds the orb: "one" hand, "two", "mouse"
+        self._travel_sent = (0.0, 0.0)
+        self.motion = orb_motion.Motion()
         self._panel_w = 0.0             # animated 0 -> PANEL_W
         self._apply_size()
         self._log: list[str] = []       # last few activity lines, newest last
@@ -549,6 +557,12 @@ class FloatingOrb(QWidget):
     # orb rect; everything around it stays QPainter, so drag, hover and every
     # interaction are the same with either look.
 
+        # Travel and zoom run on their own timer, at the screen's own pace and
+        # only while something moves; the paint timer above is far too slow.
+        self._glide = QTimer(self)
+        self._glide.setTimerType(Qt.TimerType.PreciseTimer)
+        self._glide.timeout.connect(self._glide_step)
+        self._glide_at = 0.0
         self._init_3d()
 
     def _init_3d(self) -> None:
@@ -712,17 +726,101 @@ class FloatingOrb(QWidget):
         # full-screen apps.
         raise_above_menubar(self)
 
-    def nudge(self, dx: int, dy: int) -> None:
+    # ── travel: held, thrown, bouncing ───────────────────────────────────
+    def nudge(self, dx: float, dy: float) -> None:
         """Move by a pixel delta, clamped to the screen. Used by pinch-drag."""
-        g = self.geometry()
-        self._move_to(g.x() + int(dx), g.y() + int(dy))
+        if self.motion.mode != "held":
+            self.motion.hold(self.x(), self.y())
+        self.motion.drag(dx, dy, time.monotonic())
+        self._start_glide()
+
+    def grip(self, how: str, on: bool) -> None:
+        """A hand (or two) took hold of the orb, or let it go."""
+        if on:
+            self._grip = how
+            if how == "one":
+                self.motion.hold(self.x(), self.y())
+            else:
+                self.motion.stop()
+            self._js(f"window.orb && window.orb.grab({how!r})")
+        else:
+            if how == "one":
+                self.motion.let_go(time.monotonic(), throw=self._grip != "two")
+            elif self._open:
+                self._open = 0.0                       # it springs back together
+                self._js("window.orb && window.orb.pull(0)")
+            if self._grip == how:
+                self._grip = ""
+                self._js("window.orb && window.orb.grab('')")
+        self._start_glide()
+
+    def pull(self, ratio: float, may_open: bool = True) -> str:
+        """Two hands moved apart (over 1) or together: grow or shrink, and
+        past the largest size pull the reactor open. Returns what to say."""
+        try:
+            ratio = float(ratio)
+        except (TypeError, ValueError):
+            return ""
+        if not (ratio > 0.0) or not math.isfinite(ratio):
+            return ""
+        want = self._scale_to * ratio
+        if self._open > 0.0 or (want > ORB_SCALE_MAX and may_open and self._live3d):
+            self._open = max(0.0, min(1.0, self._open + math.log(ratio) / OPEN_TRAVEL))
+            self._scale_to = ORB_SCALE_MAX
+            self._js(f"window.orb && window.orb.pull({self._open:.3f})")
+        else:
+            self._scale_to = max(ORB_SCALE_MIN, min(ORB_SCALE_MAX, want))
+        self._start_glide()
+        self.scaled.emit()
+        if self._open > 0.0:
+            return "pulled open"
+        if self._scale_to in (ORB_SCALE_MIN, ORB_SCALE_MAX):
+            return "smallest" if self._scale_to == ORB_SCALE_MIN else "largest"
+        return f"orb {self._scale_to:.0%}"
+
+    def _start_glide(self) -> None:
+        if not self._glide.isActive():
+            scr = self.screen()
+            hz = scr.refreshRate() if scr is not None else 60.0
+            self._glide_at = time.monotonic()
+            self._glide.start(max(8, int(1000 / max(30.0, min(hz, 120.0)))))
+
+    def _glide_step(self) -> None:
+        now = time.monotonic()
+        dt, self._glide_at = now - self._glide_at, now
+        if abs(self._scale_to - self._scale) > 0.002:
+            k = 1 - math.exp(-dt / 0.06)
+            to = self._scale + (self._scale_to - self._scale) * k
+            self.set_scale(self._scale_to if abs(self._scale_to - to) < 0.004 else to, settle=False)
+        m = self.motion
+        if m.moving:
+            hit = m.step(dt, self._keep_on)
+            x, y = round(m.x), round(m.y)
+            if (x, y) != (self.x(), self.y()):
+                self.move(x, y)
+            side = ORB_SIZE * self._scale
+            if hit is not None:
+                self._js(f"window.orb && window.orb.bump({hit[0] / side:.2f},{hit[1] / side:.2f})")
+            v = (round(m.vx / side, 1), round(m.vy / side, 1))
+            if v != self._travel_sent:
+                self._travel_sent = v
+                self._js(f"window.orb && window.orb.travel({v[0]},{v[1]})")
+            if not m.moving:
+                self.position_changed.emit(self.x(), self.y())
+        if not m.moving and self._travel_sent != (0.0, 0.0):
+            self._travel_sent = (0.0, 0.0)
+            self._js("window.orb && window.orb.travel(0,0)")
+        if not m.moving and abs(self._scale_to - self._scale) <= 0.002:
+            self._glide.stop()
+
+    def _keep_on(self, x: float, y: float) -> tuple[float, float]:
+        areas = [s.availableGeometry() for s in QApplication.screens()]
+        return orb_motion.keep_on_screens(x, y, self.width(), self.height(),
+                                          [(a.left(), a.top(), a.left() + a.width(), a.top() + a.height()) for a in areas])
 
     def _move_to(self, x: int, y: int) -> None:
-        scr = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
-        if scr is not None:
-            a = scr.availableGeometry()
-            x = max(a.left() - 12, min(x, a.right() - self.width() + 12))
-            y = max(a.top() - 12, min(y, a.bottom() - self.height() + 12))
+        x, y = (round(v) for v in self._keep_on(x, y))
+        self.motion.shift(x - self.x(), y - self.y())
         self.move(x, y)
         self.position_changed.emit(x, y)
 
@@ -822,7 +920,7 @@ class FloatingOrb(QWidget):
             return self._scale
         return self.set_scale(self._scale * ratio)
 
-    def set_scale(self, scale: float) -> float:
+    def set_scale(self, scale: float, settle: bool = True) -> float:
         try:
             scale = float(scale)
         except (TypeError, ValueError):
@@ -830,6 +928,8 @@ class FloatingOrb(QWidget):
         if not math.isfinite(scale):
             return self._scale
         scale = max(ORB_SCALE_MIN, min(ORB_SCALE_MAX, scale))
+        if settle:
+            self._scale_to = scale
         if abs(scale - self._scale) < 1e-3:
             return self._scale
         # Grow about the orb's centre rather than its top-left, so the orb
@@ -977,7 +1077,7 @@ class FloatingOrb(QWidget):
     def _status_word(self) -> str:
         if self.gesture_hint or self.timer_text:
             text = self.gesture_hint or self.timer_text
-            return text.capitalize() if text.isupper() else text
+            return text.capitalize() if text.isupper() else text[:1].upper() + text[1:]
         if self.hand_pose:
             return self.hand_pose.replace("_", " ").capitalize()
         return "Hand in view" if self.hands_seen else presence.word(self.state, self.muted)
@@ -1045,6 +1145,8 @@ class FloatingOrb(QWidget):
         if e.button() == Qt.MouseButton.LeftButton:
             self._drag_from = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
             self._moved = False
+            self._caught = self.motion.mode == "free"       # stopped in flight: that click opens nothing
+            self.motion.stop()
             e.accept()
 
     def mouseMoveEvent(self, e) -> None:
@@ -1057,14 +1159,22 @@ class FloatingOrb(QWidget):
         if az != self._agent_zone:
             self._agent_zone = az
             self.update()
+        if self._drag_from is None:                      # it turns to face the pointer
+            p, side = e.position() / self._scale, ORB_SIZE / 2
+            if p.x() < ORB_SIZE:
+                self._js(f"window.orb && window.orb.lookAt({p.x() / side - 1:.2f},{p.y() / side - 1:.2f})")
         if self._drag_from is not None and e.buttons() & Qt.MouseButton.LeftButton:
             target = e.globalPosition().toPoint() - self._drag_from
             if not self._moved:
                 start = self.frameGeometry().topLeft()
                 if (target - start).manhattanLength() > 4:
                     self._moved = True
+                    self.motion.hold(self.x(), self.y(), orb_motion.MOUSE_LAG)
+                    self._grip = "mouse"
+                    self._js("window.orb && window.orb.grab('mouse')")
             if self._moved:
-                self._move_to(target.x(), target.y())
+                self.motion.to(target.x(), target.y(), time.monotonic())
+                self._start_glide()
             e.accept()
 
     def mouseReleaseEvent(self, e) -> None:
@@ -1072,6 +1182,13 @@ class FloatingOrb(QWidget):
             return
         self._drag_from = None
         if self._moved:
+            self.motion.let_go(time.monotonic())
+            self._grip = ""
+            self._js("window.orb && window.orb.grab('')")
+            self._start_glide()
+            return
+        if getattr(self, "_caught", False):
+            self.position_changed.emit(self.x(), self.y())
             return
 
         # The launcher sits over the area a stray click would otherwise read
@@ -1094,6 +1211,18 @@ class FloatingOrb(QWidget):
             self.toggle_expanded()
         else:
             self.hub_toggled.emit()
+
+    def leaveEvent(self, e) -> None:
+        super().leaveEvent(e)
+        self._js("window.orb && window.orb.lookAt(0,0)")
+
+    def wheelEvent(self, e) -> None:
+        """Scroll over the orb to resize it."""
+        turn = e.angleDelta().y() / 120.0
+        if turn:
+            # only two hands can hold it open, so a wheel never does
+            self.flash_gesture(self.pull(1.09 ** max(-4.0, min(4.0, turn)), may_open=False))
+        e.accept()
 
     def mouseDoubleClickEvent(self, e) -> None:
         self.wake_requested.emit()

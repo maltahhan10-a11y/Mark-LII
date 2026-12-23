@@ -105,6 +105,20 @@ jobs:
           $env:QTWEBENGINE_CHROMIUM_FLAGS = "--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist"
           python -X utf8 tests/reactor_run.py processor.png 25 2>&1 | Select-String -CaseSensitive "^REACTOR|^PICTURE|reactor\]|^  File"
           exit 0
+      - name: Drag, throw, turn and open the orb with made-up hands
+        if: always()
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $env:TOUR_TO_LOG = "1"
+          $keep = "^ORB|^PICTURE|^  File|Traceback|Error:"
+          $painted = python -X utf8 tests/orb_run.py orb-painted.png 2>&1 | Select-String -CaseSensitive $keep
+          $painted
+          $env:JARVIS_REACTOR = "anyway"
+          $env:QTWEBENGINE_CHROMIUM_FLAGS = "--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist"
+          $solid = python -X utf8 tests/orb_run.py orb-3d.png 2>&1 | Select-String -CaseSensitive $keep
+          $solid
+          if ("$painted" -notmatch "ORB PASSED" -or "$solid" -notmatch "ORB PASSED") { throw "the orb did not do as it was told" }
       - name: Photograph every page
         if: always()
         timeout-minutes: 8

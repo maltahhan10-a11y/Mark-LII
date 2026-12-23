@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import threading
@@ -37,7 +38,7 @@ import reactor_view
 import theme
 from hub_fonts import F as _F
 from hub_nav import CommandPalette, NavRail
-from overlay import FloatingOrb, ScreenGlow, ORB_SCALE_MIN, ORB_SCALE_MAX
+from overlay import FloatingOrb, ScreenGlow
 
 
 def _base_dir() -> Path:
@@ -2269,7 +2270,10 @@ class MainWindow(QMainWindow):
     _agent_done_sig = pyqtSignal(str, str)   # agent key, result
     _orb_sig        = pyqtSignal(str)        # show|hide|expand|minimize|toggle — orb
     _gesture_sig    = pyqtSignal(str, str)   # (gesture, detail) — from the camera thread
-    _drag_sig       = pyqtSignal(int, int)   # pinch-drag delta in pixels
+    _drag_sig       = pyqtSignal(float, float)   # pinch-drag delta in pixels; whole numbers lost slow moves
+    _grip_sig       = pyqtSignal(str, bool)  # a hand took hold of the orb, or let go
+    _twist_sig      = pyqtSignal(float)      # two pinched hands turning, radians
+    _aim_sig        = pyqtSignal(object)     # where the hand is, or None
     _dial_sig       = pyqtSignal(str, int)   # (volume|brightness, +1/-1)
     _dial_fb_sig    = pyqtSignal(str)        # dial feedback, from its worker
     _hand_sig       = pyqtSignal(int, str)   # (hands seen, pose) — gesture readiness
@@ -2475,6 +2479,9 @@ class MainWindow(QMainWindow):
         self._gesture_sig.connect(self._on_gesture)
         self._marks_sig.connect(self._on_marks)
         self._drag_sig.connect(self._on_gesture_drag)
+        self._grip_sig.connect(self._on_gesture_grip)
+        self._twist_sig.connect(self._on_gesture_twist)
+        self._aim_sig.connect(self._on_gesture_aim)
         self._dial_sig.connect(self._on_gesture_dial)
         self._dial_fb_sig.connect(self._on_dial_feedback)
         self._hand_sig.connect(self._on_hand_state)
@@ -2554,16 +2561,19 @@ class MainWindow(QMainWindow):
         self.orb.mute_toggled.connect(self._toggle_mute)
         self.orb.interrupt_requested.connect(self._do_interrupt)
         self.orb.quit_requested.connect(self._quit_everything)
-        self.orb.position_changed.connect(
-            lambda x, y: _write_config_key("orb_pos", [x, y])
+        # Written once it has come to rest, not for every pixel it travels.
+        self._orb_pos_save = QTimer(self)
+        self._orb_pos_save.setSingleShot(True)
+        self._orb_pos_save.setInterval(500)
+        self._orb_pos_save.timeout.connect(
+            lambda: _write_config_key("orb_pos", [self.orb.x(), self.orb.y()])
         )
+        self.orb.position_changed.connect(lambda *_: self._orb_pos_save.start())
         self.orb.agent_run_requested.connect(self._on_agent_run)
         self.orb.expanded_changed.connect(
             lambda v: _write_config_key("orb_expanded", bool(v))
         )
         self._log_sig.connect(self.orb.push_log)
-        self._restore_orb_position()
-        self.orb.show()
         cfg0 = _read_full_config()
         if cfg0.get("orb_expanded"):
             self.orb.set_expanded(True)
@@ -2573,6 +2583,8 @@ class MainWindow(QMainWindow):
             saved_scale = 1.0
         if saved_scale != 1.0:
             self.orb.set_scale(saved_scale)
+        self._restore_orb_position()             # after the size: a change of size moves it
+        self.orb.show()
         # Written on a timer rather than per frame: a resize gesture emits a
         # ratio every frame it moves, and that must not become a file write
         # every frame it moves.
@@ -2582,6 +2594,7 @@ class MainWindow(QMainWindow):
         self._orb_scale_save.timeout.connect(
             lambda: _write_config_key("orb_scale", round(self.orb.scale(), 3))
         )
+        self.orb.scaled.connect(self._orb_scale_save.start)
 
         # Power: one eco/paused decision for the orb, the hub and the globe.
         from hub_power import PowerWatch
@@ -2659,10 +2672,8 @@ class MainWindow(QMainWindow):
         else:
             x = scr.right() - self.orb.width() - 28
             y = scr.bottom() - self.orb.height() - 40
-        self.orb.move(
-            max(scr.left(), min(x, scr.right() - self.orb.width())),
-            max(scr.top(), min(y, scr.bottom() - self.orb.height())),
-        )
+        x, y = self.orb._keep_on(x, y)           # on whichever screen it was left
+        self.orb.move(round(x), round(y))
 
     AWAKE_TIMEOUT = 14.0    # seconds of quiet before the aurora fades out
 
@@ -3449,7 +3460,10 @@ class MainWindow(QMainWindow):
             on_gesture=lambda name, meta: self._gesture_sig.emit(
                 name, str(meta.get("direction") or meta.get("via") or "")
             ),
-            on_drag=lambda dx, dy: self._drag_sig.emit(int(dx * _px), int(dy * _px)),
+            on_drag=lambda dx, dy: self._drag_sig.emit(dx * _px, dy * _px),
+            on_grip=lambda how, on: self._grip_sig.emit(how, bool(on)),
+            on_twist=lambda turn: self._twist_sig.emit(float(turn)),
+            on_hand=lambda at: self._aim_sig.emit(at),
             on_dial=lambda kind, direction: self._dial_sig.emit(kind, direction),
             on_presence=lambda n, pose: self._hand_sig.emit(n, pose),
             on_hold=lambda name, active: self._hold_sig.emit(name, bool(active)),
@@ -3461,7 +3475,8 @@ class MainWindow(QMainWindow):
             set_engine(eng)
             self._log.append_log(
                 "SYS: Hand gestures are on. Clap to wake Jarvis, push your palm out to stop, swipe to hide. "
-                "Hold a fist to mute. Pinch and drag to move the orb, pull two pinches apart to resize it. "
+                "Hold a fist to mute. Pinch and drag to move the orb, or let go mid-swing to throw it. "
+                "Pinch with both hands to resize it, turn it, or keep pulling to open it up. "
                 "Two fingers and thumb: turn them for volume, or slide them with the thumb tucked for brightness."
             )
         elif eng.last_error:
@@ -3550,7 +3565,7 @@ class MainWindow(QMainWindow):
             # that means wake it; if it is already listening there is nothing
             # to wake, so the clap brings the hub up instead.
             if self._asleep():
-                self.orb.flash_gesture("clap — waking")
+                self.orb.flash_gesture("clap: waking")
                 self._do_wake()
             else:
                 self._apply_hub("show")
@@ -3559,11 +3574,13 @@ class MainWindow(QMainWindow):
             # computed and then thrown away. Right opens outward, left folds
             # back, and hiding the hub stays where it was: what a left swipe
             # does once there is nothing left to close.
+            self._reactors(f"spin({-1 if detail == 'left' else 1})")
             self._swipe_panels(detail)
         elif name == "wake":
             self._do_wake()
         elif name == "halt":
             self.orb.flash_gesture("halt")
+            self._reactors("recoil()")
             self._do_interrupt()
 
     def _swipe_panels(self, direction: str) -> None:
@@ -3575,10 +3592,10 @@ class MainWindow(QMainWindow):
 
         if direction == "right":
             if not orb.expanded and not orb.agents_mode:
-                orb.flash_gesture("swipe — panel")
+                orb.flash_gesture("swipe: panel")
                 self._apply_orb("expand")
             elif orb.expanded and not orb.agents_mode:
-                orb.flash_gesture("swipe — agents")
+                orb.flash_gesture("swipe: agents")
                 self._apply_orb("agents")
             else:
                 orb.flash_gesture("already open")
@@ -3591,11 +3608,11 @@ class MainWindow(QMainWindow):
             # the agents view clears `expanded` because the two share the same
             # space, so unwinding has to put it back deliberately or the left
             # swipe skips a rung the right swipe climbed.
-            orb.flash_gesture("swipe — back to panel")
+            orb.flash_gesture("swipe: back to panel")
             self._apply_orb("hide_agents")
             self._apply_orb("expand")
         elif orb.expanded:
-            orb.flash_gesture("swipe — minimise")
+            orb.flash_gesture("swipe: minimise")
             self._apply_orb("minimize")
         else:
             self._apply_hub("hide")
@@ -3605,6 +3622,32 @@ class MainWindow(QMainWindow):
             return                                   # the desk reads pinches itself; the orb stays put
         self.orb.nudge(dx, dy)
 
+    def _reactors(self, call: str) -> None:
+        """Run `call` on the floating orb's reactor, and the overview's if it shows."""
+        self.orb._js(f"window.orb && window.orb.{call}")
+        if self.hud.isVisible():
+            self.hud._js(f"window.hub.{call}")
+
+    def _on_gesture_grip(self, how: str, on: bool) -> None:
+        if on and self._holo_active():
+            return
+        self.orb.grip(how, on)
+        if self.hud.isVisible():
+            self.hud._js(f"window.hub.grab({(how if on else '')!r})")
+            if not on:
+                self.hud._js("window.hub.pull(0)")
+
+    def _on_gesture_twist(self, turn: float) -> None:
+        if not self._holo_active():
+            self._reactors(f"twist({turn:.4f})")
+
+    def _on_gesture_aim(self, at) -> None:
+        """The reactor faces the hand. A direction, never a place on the screen."""
+        if at is None or self._holo_active():
+            self._reactors("hand(null)")
+        else:
+            self._reactors("hand({:.3f},{:.3f},{:.3f})".format(*at))
+
     def _on_gesture_resize(self, ratio: float) -> None:
         """Two pinched hands moving apart or together resize the orb."""
         if self._holo_active():
@@ -3613,19 +3656,11 @@ class MainWindow(QMainWindow):
         orb = getattr(self, "orb", None)
         if orb is None:
             return
-        before = orb.scale()
-        after = orb.scale_by(ratio)
-        # Only announce when it actually moved, and only at the ends of the
-        # range, so a continuous resize does not spam the readout.
-        if after == before:
-            return
-        if after in (ORB_SCALE_MIN, ORB_SCALE_MAX):
-            orb.flash_gesture("smallest" if after == ORB_SCALE_MIN else "largest")
-        else:
-            orb.flash_gesture(f"orb {after:.0%}")
-        saver = getattr(self, "_orb_scale_save", None)
-        if saver is not None:
-            saver.start()
+        said = orb.pull(ratio)
+        if said:
+            orb.flash_gesture(said)
+        if self.hud.isVisible():
+            self.hud._js(f"window.hub.pull({orb._open:.3f})")
 
     def _on_gesture_hold(self, name: str, active: bool) -> None:
         """A held gesture began or ended. GUI thread.
@@ -3637,10 +3672,11 @@ class MainWindow(QMainWindow):
         """
         if name != "mute":
             return
+        self._reactors(f"clench({str(active).lower()})")
         if active:
             self._fist_muted = not self._muted
             if self._fist_muted:
-                self.orb.flash_gesture("fist — mic off")
+                self.orb.flash_gesture("fist: mic off")
                 self._toggle_mute()
             return
 
@@ -3677,6 +3713,9 @@ class MainWindow(QMainWindow):
 
     def _on_dial_feedback(self, text: str) -> None:
         self.orb.flash_gesture(text)
+        level = re.search(r"(\d+)%", text)
+        if level:                                    # shown on the ring round the reactor as well
+            self._reactors(f"gauge({int(level[1]) / 100:.2f})")
 
     def _show_camera_frame(self, img_bytes: bytes):
         """Slot — display camera preview overlay (main thread)."""

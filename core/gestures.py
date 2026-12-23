@@ -14,11 +14,15 @@ it headless on a worker thread and drives the assistant itself:
     SWIPE       open palm thrown sideways across the frame    -> hide the hub
     TAP         a quick pinch on a hand that stays still      -> wake / enable
     THRUST      open palm pushed at the camera                -> halt / mute
-    PINCH-DRAG  pinch and move                                -> drag the orb
+    PINCH-DRAG  pinch and move                                -> drag the orb; let go
+                                                                 moving to throw it
     KNOB        index + middle out, THUMB OUT, hand rotated   -> volume
     SLIDER      index + middle out, THUMB TUCKED, up or down   -> brightness
     FIST        a closed fist, held                           -> mute the mic
-    TWO-PINCH   pinch with both hands, move apart/together    -> resize the orb
+    TWO-PINCH   pinch with both hands, move apart/together    -> resize the orb, and pull
+                                                                 it open past its largest
+                turn the two hands like a wheel               -> turn the reactor
+    ANY HAND    held up or moved about                        -> the reactor faces it
 
 The last two are *held* states rather than one-shot events: the mic stays
 muted for exactly as long as a fist is visible, and the orb tracks the hands
@@ -246,6 +250,10 @@ RESIZE_MIN_SPAN = 0.06       # ignore hands practically on top of each other
 RESIZE_DEADZONE = 0.012      # ignore ratio noise smaller than this
 RESIZE_DROPOUT_FRAMES = 3    # a pinch lost for this many frames does not end a resize
 GLOBAL_LOCKOUT = 0.4
+TWIST_DEADZONE = 0.012       # radians: a smaller turn between frames is noise
+TWIST_GLITCH = 0.60          # and a larger one is the tracker, not two wrists
+GRIP_OFF_FRAMES = 2          # a grip lost for this many frames has been let go
+HAND_STEP = 0.012            # how far a hand moves before it is reported again
 
 
 def _cfg() -> dict:
@@ -425,6 +433,9 @@ class GestureEngine:
         on_presence: Callable[[int, str], None] | None = None,
         on_hold: Callable[[str, bool], None] | None = None,
         on_resize: Callable[[float], None] | None = None,
+        on_grip: Callable[[str, bool], None] | None = None,
+        on_twist: Callable[[float], None] | None = None,
+        on_hand: Callable[[tuple[float, float, float] | None], None] | None = None,
         camera_index: int | None = None,
         target_fps: int | None = None,
     ):
@@ -440,6 +451,20 @@ class GestureEngine:
         # Incremental rather than absolute so the engine never has to know
         # what size the thing being resized currently is.
         self._on_resize = on_resize
+        # Taking hold and letting go: ("one", ...) for a pinch-drag, ("two", ...)
+        # for both hands. The release is what turns a drag into a throw.
+        self._on_grip = on_grip
+        self._grips = {"one": False, "two": False}
+        self._grip_miss = {"one": 0, "two": 0}
+        # Two pinched hands turned like a wheel: radians since the last call,
+        # clockwise positive.
+        self._on_twist = on_twist
+        self._twist_angle: float | None = None
+        # Where the working hand is in the camera's view, (x, y) from -1 to 1,
+        # and how far it leans in radians; None once it has gone. Good for a
+        # direction to face, and nothing finer: see _emit_presence.
+        self._on_hand = on_hand
+        self._hand_at: tuple[float, float, float] | None = None
         self._presence = (0, "")   # last (hand count, pose) actually reported
 
         self._fist_on = 0          # consecutive frames with a fist visible
@@ -696,6 +721,7 @@ class GestureEngine:
                             last_seq = 0
                             self._hands.clear()
                             self.hands_seen = 0
+                            self._let_go()
                         self._released.set()
                         time.sleep(0.2)
                         continue
@@ -763,6 +789,7 @@ class GestureEngine:
                             self._frame_sink = None
                     sink = self._capture_sink
                     if sink is not None:
+                        self._let_go()
                         try:
                             sink(landmarks, _handedness(result), aspect)
                         except Exception as exc:
@@ -901,12 +928,74 @@ class GestureEngine:
         self._detect_clap(now)
         self._detect_fist()
         self._detect_resize()
+        self._emit_grips()
+        self._emit_hand(aspect)
         self._emit_presence()
+
+    def _call(self, fn, *args) -> None:
+        if fn is None:
+            return
+        try:
+            fn(*args)
+        except Exception as exc:
+            print(f"[Gestures] handler failed: {exc}")
+
+    def _emit_grips(self) -> None:
+        """Say when a hand takes hold of the orb and when it lets go.
+
+        A grip must be gone for GRIP_OFF_FRAMES before it counts as released:
+        the tracker loses a pinch for a frame now and then, and mid-drag that
+        would throw the orb out of the hand.
+        """
+        two = self._resize_frames >= RESIZE_ARM_FRAMES
+        now = {"one": any(h.dragging for h in self._hands.values()), "two": two}
+        for kind, on in now.items():
+            if on:
+                self._grip_miss[kind] = 0
+                if not self._grips[kind]:
+                    self._grips[kind] = True
+                    self._call(self._on_grip, kind, True)
+            elif self._grips[kind]:
+                self._grip_miss[kind] += 1
+                if self._grip_miss[kind] >= GRIP_OFF_FRAMES:
+                    self._grips[kind] = False
+                    self._call(self._on_grip, kind, False)
+
+    def _emit_hand(self, aspect: float) -> None:
+        """Which way the working hand is, for the reactor to face it."""
+        if self._on_hand is None:
+            return
+        usable = [h for h in self._hands.values() if not h.suppressed]
+        hand = next((h for h in usable if h.dragging), usable[0] if usable else None)
+        at = None
+        if hand is not None:
+            (wx, wy), (mx, my) = hand.wrist, hand.mcp
+            at = (max(-1.0, min(1.0, mx * 2 - 1)),
+                  max(-1.0, min(1.0, my / aspect * 2 - 1 if aspect else 0.0)),
+                  math.atan2(mx - wx, wy - my))         # 0 upright, clockwise positive
+        was = self._hand_at
+        if at is None and was is None:
+            return
+        if at is not None and was is not None and max(abs(a - b) for a, b in zip(at, was)) < HAND_STEP:
+            return
+        self._hand_at = at
+        self._call(self._on_hand, at)
+
+    def _let_go(self) -> None:
+        """The camera has been taken away: nothing may stay held."""
+        for kind, on in self._grips.items():
+            if on:
+                self._grips[kind] = False
+                self._call(self._on_grip, kind, False)
+        if self._hand_at is not None:
+            self._hand_at = None
+            self._call(self._on_hand, None)
+        self._resize_frames, self._resize_span, self._twist_angle = 0, 0.0, None
 
     def _emit_presence(self) -> None:
         """Report *whether* a hand is being tracked, and what it is doing.
 
-        Deliberately not *where*. Nothing tells us where the camera sits
+        Deliberately not *where* on the screen. Nothing tells us where the camera sits
         relative to the screen, how wide its lens is, or how far away the hand
         is, so any frame-to-screen mapping is a guess that will be wrong by
         some centimetres -- and every gesture here is relative anyway, so a
@@ -1671,6 +1760,7 @@ class GestureEngine:
             if self._resize_miss > RESIZE_DROPOUT_FRAMES:
                 self._resize_frames = 0
                 self._resize_span = 0.0
+            self._twist_angle = None
             return
         resumed = self._resize_miss > 0
         self._resize_miss = 0
@@ -1686,6 +1776,7 @@ class GestureEngine:
         if self._resize_frames < RESIZE_ARM_FRAMES:
             self._resize_span = span      # settle before acting on it
             return
+        self._turn_wheel(a, b)
         if self._resize_span <= 0.0 or resumed:
             # First measurement, or the pinch just came back after a dropout:
             # anchor to where the hands are now. Measuring against the span
@@ -1701,6 +1792,23 @@ class GestureEngine:
             self._on_resize(ratio)
         except Exception as exc:
             print(f"[Gestures] resize handler failed: {exc}")
+
+    def _turn_wheel(self, a: _Hand, b: _Hand) -> None:
+        """The line between two pinched hands, turning.
+
+        Read as a line and not an arrow, because the tracker may swap which
+        hand it calls first from one frame to the next.
+        """
+        angle = math.atan2(b.y - a.y, b.x - a.x)
+        if self._twist_angle is None:
+            self._twist_angle = angle
+            return
+        turn = (angle - self._twist_angle + math.pi / 2) % math.pi - math.pi / 2
+        if abs(turn) < TWIST_DEADZONE:
+            return
+        self._twist_angle = angle
+        if abs(turn) < TWIST_GLITCH:
+            self._call(self._on_twist, turn)
 
     def _fire(self, name: str, meta: dict) -> None:
         now = time.monotonic()

@@ -10,13 +10,17 @@
 //   R.update(t, dt, {color, energy, level, amp, waveT, think})   // every frame
 //   R.boot()                                              // power-up
 //   R.assemble()                                          // apart, and back
+//   R.pull(k)                                             // held apart by hand, 0 to 1
+//
+// `opts.small` is the floating orb: the same machine with fewer, bolder
+// shapes, because at 170 pixels a fine line only shimmers.
 //
 // The ring's light is worked out inside the metal's own shader (`lit`): a
 // pulse running round the ring sweeps across the copper beside it, without a
 // single extra light. Parts that never move apart are one mesh, repeated
 // parts are instanced, everything animated in bulk is a shader.
 function buildReactor(THREE, rig, opts = {}) {
-  const TAU = Math.PI*2, N_COILS = 10;
+  const TAU = Math.PI*2, N_COILS = 10, small = !!opts.small, line = small ? 2.1 : 1;      // `line`: how much bolder a hairline is
   const R_RING = 1.52, W_RING = .23;                        // the acrylic: middle radius, half width
   const color = opts.color || new THREE.Color(0x00d4ff);
   const colored = [];                                       // [mat, gain]: follow the state colour
@@ -137,7 +141,19 @@ function buildReactor(THREE, rig, opts = {}) {
   housing.add(new THREE.Mesh(turned([[2.121, -.02], [2.15, -.035], [2.15, -.105], [2.121, -.12]]), M.steel));
   housing.add(copies(boxed([[-.05, -.012], [.05, -.012], [.05, .012], [-.05, .012]], .10, .004), M.dark, ringOf(90, a => round(2.095, a, -.25))));
   housing.add(copies(screwGeo, M.steel, ringOf(N_COILS, a => round(1.845, a, .152))));
-  const outline = new THREE.Mesh(new THREE.TorusGeometry(2.135, .006, 6, 200), glow(.8, 1.6)); outline.position.z = -.07; housing.add(outline);
+  const outline = new THREE.Mesh(new THREE.TorusGeometry(2.135, .006*line, 6, small ? 120 : 200), glow(.8, 1.6)); outline.position.z = -.07; housing.add(outline);
+
+  // the back: a turned cover with cooling vents, six bolts and its own lit
+  // ring, so the machine is whole from every side. Drawn only when it shows.
+  const rear = new THREE.Group(); rear.rotation.y = Math.PI; rear.position.z = -.30; housing.add(rear);
+  rear.add(new THREE.Mesh(turned([[0, .10], [.40, .10], [.46, .06], [.58, .06], [.62, .10], [1.02, .10], [1.08, .04], [1.22, .04], [1.28, .08], [1.80, .08], [1.88, .02], [2.045, 0]]), M.dark));
+  rear.add(new THREE.Mesh(turned([[.40, .105], [.415, .125], [.445, .125], [.46, .065]]), M.steel), new THREE.Mesh(turned([[1.80, .085], [1.815, .105], [1.85, .105], [1.88, .025]]), M.steel));
+  rear.add(copies(boxed([[-.20, -.026], [.20, -.026], [.20, .026], [-.20, .026]], .012, .006), M.black, ringOf(24, a => round(1.54, a, .078))));
+  rear.add(copies(boxed([[-.16, -.008], [.16, -.008], [.16, .008], [-.16, .008]], .004, .002), glow(1, 1.5), ringOf(24, a => round(1.54, a, .098))));
+  rear.add(copies(screwGeo, M.steel, ringOf(6, a => round(.82, a, .115))), copies(screwGeo, M.brass, ringOf(12, a => round(1.15, a, .055))));
+  rear.add(copies(arcPlate(.66, .74, 0, TAU/3 - .5, .02), M.brass, ringOf(3, a => at(0, 0, .10, 0, 0, a))));
+  const rearGlow = new THREE.Mesh(new THREE.TorusGeometry(.52, .022, 8, 96), glow(1, 2.2)); rearGlow.position.z = .075;
+  const rearRing = new THREE.Mesh(new THREE.TorusGeometry(1.15, .010*line, 6, 120), glow(1, 1.6)); rearRing.position.z = .06; rear.add(rearGlow, rearRing);
 
   // the voice slits, milled into the housing: sixty of them, lit by speech or
   // by the real spectrum while music plays (uB, uBandsOn)
@@ -147,7 +163,7 @@ function buildReactor(THREE, rig, opts = {}) {
     fragmentShader: RING + `uniform float uBandsOn; uniform float uB[16]; varying vec2 vP;
       float h(float n){ return fract(sin(n*91.7)*43758.5453); }
       void main(){
-        float r = length(vP), a = turn(vP), N = 120., i = floor(a*N), g = abs(fract(a*N) - .5);
+        float r = length(vP), a = turn(vP), N = ${small ? 72 : 120}., i = floor(a*N), g = abs(fract(a*N) - .5);
         float u = abs(a*2. - 1.), f = floor(uTime*10.);
         float v = uLevel*mix(h(i + f), h(i + f + 1.), fract(uTime*10.))*(.55 + .45*sin(u*20. + uTime*6.));
         if (uBandsOn > .5) { float b = floor(u*15.99); v = 0.; for (int k = 0; k < 16; k++) if (float(k) == b) v = uB[k]; }
@@ -192,12 +208,12 @@ function buildReactor(THREE, rig, opts = {}) {
     [[hx - rc, hz - rc, 0], [-(hx - rc), hz - rc, 1], [-(hx - rc), -(hz - rc), 2], [hx - rc, -(hz - rc), 3]].forEach(([x, z, q]) => {
       for (let k = 0; k <= n; k++) { const a = (q + k/n)*Math.PI/2; pts.push(new THREE.Vector3(x + Math.cos(a)*rc, 0, z + Math.sin(a)*rc)); } });
     return new THREE.CatmullRomCurve3(pts, true, 'centripetal'); };
-  const TURNS = 10, PITCH = .0365;
+  const TURNS = small ? 7 : 10, PITCH = .365/TURNS;
   const wires = [], flanges = [];
   for (let i = 0; i < N_COILS; i++) { const a = i/N_COILS*TAU;
     for (let k = 0; k < TURNS; k++) wires.push(round(R_RING, a + (k - (TURNS - 1)/2)*PITCH, .02));
-    for (const s of [-1, 1]) flanges.push(round(R_RING, a + s*(TURNS/2 + .32)*PITCH, .02)); }
-  coils.add(copies(new THREE.TubeGeometry(loop(.262, .20, .085), 34, .0275, 6, true), M.copper, wires));
+    for (const s of [-1, 1]) flanges.push(round(R_RING, a + s*(.1825 + .0117), .02)); }
+  coils.add(copies(new THREE.TubeGeometry(loop(.262, .20, .085), small ? 28 : 34, .275/TURNS, small ? 8 : 6, true), M.copper, wires));
   const flange = (() => { const w = .262, h = .20, r = .085, s = new THREE.Shape(); s.moveTo(-w + r, -h); s.lineTo(w - r, -h); s.quadraticCurveTo(w, -h, w, -h + r); s.lineTo(w, h - r);
     s.quadraticCurveTo(w, h, w - r, h); s.lineTo(-w + r, h); s.quadraticCurveTo(-w, h, -w, h - r); s.lineTo(-w, -h + r); s.quadraticCurveTo(-w, -h, -w + r, -h);
     const g = new THREE.ExtrudeGeometry(s, {depth: .018, bevelEnabled: true, bevelThickness: .008, bevelSize: .034, bevelSegments: 2}); g.translate(0, 0, -.009); g.rotateX(Math.PI/2); return g; })();
@@ -206,9 +222,9 @@ function buildReactor(THREE, rig, opts = {}) {
   // ── bezel and perforated plate ───────────────────────────────────────────
   const bezel = layer(.42, -.35);
   bezel.add(new THREE.Mesh(turned([[1.10, -.05], [1.10, .20], [1.13, .235], [1.205, .235], [1.215, .22], [1.245, .22], [1.27, .18], [1.27, -.05]]), M.steel));
-  bezel.add(copies(new THREE.BoxGeometry(.045, .006, .01), M.black, ringOf(100, (a, i) => at(Math.cos(a)*1.168, Math.sin(a)*1.168, .234, 0, 0, a, i % 10 ? .75 : 1.5, i % 10 ? 1 : 2.2, 1))));
+  bezel.add(copies(new THREE.BoxGeometry(.045, .006, .01), M.black, ringOf(small ? 50 : 100, (a, i) => at(Math.cos(a)*1.168, Math.sin(a)*1.168, .234, 0, 0, a, i % 10 ? .75 : 1.5, (i % 10 ? 1 : 2.2)*line, 1))));
   const plate = new THREE.Mesh(new THREE.RingGeometry(.70, 1.11, 128, 1), metal('drum', {roughness: .45}, {key: 'mesh', head: '', body: `
-      vec2 hp = vLp.xy*15.; vec2 hr = vec2(1., 1.7320508), hh = hr*.5;
+      vec2 hp = vLp.xy*${small ? 10 : 15}.; vec2 hr = vec2(1., 1.7320508), hh = hr*.5;
       vec2 ha = mod(hp, hr) - hh, hb = mod(hp - hh, hr) - hh; vec2 hg = dot(ha, ha) < dot(hb, hb) ? ha : hb;
       vec2 deep = hg + normalize(vViewPosition).xy*.16;                          // you see a little way in
       float hole = smoothstep(.37, .33, length(hg)), lamp = smoothstep(.42, .0, length(deep));
@@ -221,7 +237,7 @@ function buildReactor(THREE, rig, opts = {}) {
   const rotA = layer(.85, 0), rotB = layer(1.2, 0), wheelA = new THREE.Group(), wheelB = new THREE.Group(); rotA.add(wheelA); rotB.add(wheelB);
   const third = TAU/3 - .30, fifth = TAU/5 - .34, turnedTo = (n, z) => ringOf(n, a => at(0, 0, z, 0, 0, a));
   wheelA.add(copies(arcPlate(.975, 1.055, 0, third, .035), M.steel, turnedTo(3, .055)));
-  wheelA.add(copies(new THREE.TorusGeometry(.962, .006, 5, 60, third), glow(1, 2.2), turnedTo(3, .10)));
+  wheelA.add(copies(new THREE.TorusGeometry(.962, .006*line, 5, 60, third), glow(1, 2.2), turnedTo(3, .10)));
   wheelA.add(copies(boxed([[-.022, -.014], [.022, -.010], [.022, .010], [-.022, .014]], .03, .005), M.steel, ringOf(48, a => round(1.072, a, .058)).filter((_, i) => i % 16 < 13)));
   wheelB.add(copies(arcPlate(.80, .895, 0, fifth, .03), M.brass, turnedTo(5, .085)));
   wheelB.add(copies(new THREE.SphereGeometry(.020, 10, 8), glow(1, 3.2), ringOf(5, a => round(.848, a, .10), .86)));
@@ -275,8 +291,8 @@ function buildReactor(THREE, rig, opts = {}) {
   // while Jarvis is thinking
   const gyros = [[2.27, [1, .25, 0], 1], [2.42, [.2, 1, 0], -.8]].map(([r, axis, w]) => {
     const g = new THREE.Group(), m = glow(.5, 1.7); rig.add(g);
-    g.add(new THREE.Mesh(new THREE.TorusGeometry(r, .009, 6, 180), m));
-    g.add(copies(new THREE.SphereGeometry(.032, 10, 8), glow(1, 2.6), ringOf(3, a => round(r, a))));
+    g.add(new THREE.Mesh(new THREE.TorusGeometry(r, .009*line, 6, 180), m));
+    g.add(copies(new THREE.SphereGeometry(small ? .05 : .032, 10, 8), glow(1, 2.6), ringOf(3, a => round(r, a))));
     return {g, m, w, axis: new THREE.Vector3(...axis).normalize(), a: 0}; });
 
   // discharges from the lens ring out to a coil, and the wave a wake-up sends
@@ -315,7 +331,7 @@ function buildReactor(THREE, rig, opts = {}) {
   // ── coming together and apart ────────────────────────────────────────────
   // `apart` runs 0 to 1; each layer leaves and returns a little after the one
   // before it, turning as it goes.
-  let bootT = 1, asm = null, lit0 = 1;
+  let bootT = 1, asm = null, lit0 = 1, held = 0;
   const boot = () => { bootT = 0; };
   const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
   const inOut = x => x < .5 ? 4*x*x*x : 1 - Math.pow(-2*x + 2, 3)/2;
@@ -325,13 +341,15 @@ function buildReactor(THREE, rig, opts = {}) {
   function apartAt(i, n) {
     const lag = i/n*.10;
     if (asm) { const u = asm.t/asm.dur; return u < .5 ? inOut(clamp((u - lag)/.24)) : 1 - settle(clamp((u - .60 - (.10 - lag))/.28)); }
+    if (held > 0) return inOut(clamp(held*1.25 - lag*2.5));
     if (bootT < 1) return .55*(1 - settle(clamp((bootT - (.10 - lag)*1.6)/.62)));
     return 0;
   }
-  const asmK = () => asm ? apartAt(layers.length/2, layers.length) : 0;
+  const pull = k => { held = k > .002 ? clamp(k) : 0; };
+  const asmK = () => asm || held ? apartAt(layers.length/2, layers.length) : 0;
   let moved = true;
   function place(t) {
-    const live = asm || bootT < 1;
+    const live = asm || bootT < 1 || held;
     if (!live && !moved) return;
     moved = !!live;
     layers.forEach((L, i) => { const k = apartAt(i, layers.length);
@@ -340,6 +358,7 @@ function buildReactor(THREE, rig, opts = {}) {
   }
 
   let think = 0, nextBolt = 1, phase = 0;
+  const unturn = new THREE.Quaternion(), facing = new THREE.Vector3();
   function update(t, dt, s) {
     const {color, energy, level, amp} = s;
     if (bootT < 1) bootT = Math.min(1, bootT + (s.real || dt)/2.2);
@@ -357,6 +376,10 @@ function buildReactor(THREE, rig, opts = {}) {
     spin.rotation.z += (.035 + .10*energy)*dt;
     wheelA.rotation.z += (.22 + 1.1*energy + 1.6*level + (1 - bootE)*5)*dt;
     wheelB.rotation.z -= (.34 + 1.5*energy + 2.2*level + (1 - bootE)*7)*dt;
+
+    // light in the air belongs to the view, not to the turning machine
+    unturn.copy(rig.quaternion).invert(); halo.position.set(0, 0, -.9).applyQuaternion(unturn); flare.quaternion.copy(unturn);
+    rear.visible = facing.set(0, 0, 1).applyQuaternion(rig.quaternion).z < .35;
 
     const shimmer = .05*Math.sin(t*13.1) + .03*Math.sin(t*7.3 + 1.7) + .025*Math.sin(t*23.7), on = Math.max(.001, bootE)*(.55 + .45*lit0);
     core.scale.setScalar(on*(.66 + .04*Math.sin(t*2.2) + .30*level + shimmer*amp)); heart.scale.setScalar(on*(.42 + .60*amp + shimmer*.5));
@@ -390,5 +413,5 @@ function buildReactor(THREE, rig, opts = {}) {
   // add things, never rebuild the reactor
   const parts = {bolts, spin, core, heart, flare, halo, blades: rotB, ring: frame, ringGlow, gyros, motes, wave, segMats: [], boardMat,
     plasmaMat, coronaMat, PARTS, vringU, shieldU, layers};
-  return {update, setParts, boot, colored, sprite, glowTex, spin, DEFAULTS, shield, vring, parts, assemble, asmK, asmPhase};
+  return {update, setParts, boot, colored, sprite, glowTex, spin, DEFAULTS, shield, vring, parts, assemble, asmK, asmPhase, pull};
 }

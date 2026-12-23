@@ -1,7 +1,7 @@
 // The reactor on its stage: the page behind the floating orb and the
 // overview. Both load this one file, so they move and answer alike.
 //
-//   stage({page: "orb" | "hub", tilt, swing, distance})  ->  window.orb / window.hub
+//   stage({page: "orb" | "hub", small, tilt, swing, distance})  ->  window.orb / window.hub
 //
 // Smoothness rules. The loop is locked to the display and skips refreshes to
 // hit its pace: 60 a second while anything is happening, 30 at rest, 20
@@ -18,7 +18,37 @@ let color = accent.clone(), target = color.clone();
 const colourFor = s => muted ? L(PAL.muted) : PAL[s] ? L(PAL[s]) : accent.clone();
 let level = 0, levelDisp = 0, energy = .3, energyT = .3, mode = 'idle', waveT = 9;
 let visible = true, running = false, eco = false, paused = false, lastBusy = performance.now();
-const look = {x: 0, y: 0, tx: 0, ty: 0};
+
+// ── how it moves ─────────────────────────────────────────────────────────
+// Everything a hand, a pointer or a throw does to the reactor lands on a
+// spring, never on the pose itself, so the motion is smooth whatever rate the
+// orders arrive at (the camera gives 30 a second) and two can overlap.
+const spring = (k, d, x = 0) => ({x, v: 0, to: x, k, d});
+const S = {
+  lookX: spring(60, 11), lookY: spring(60, 11),        // turned to a hand or the pointer
+  leanX: spring(90, 9), leanY: spring(90, 9),          // tipped by its own travel; swings a little past upright
+  flip: spring(16, 7.4),                               // whole turns, thrown by a swipe
+  push: spring(150, 11),                               // knocked back into the screen
+  grip: spring(230, 17, 1),                            // drawn in while it is held
+  pull: spring(120, 19),                               // held apart, 0 to 1
+};
+const roll = {x: 0, to: 0, v: 0, from: null};          // turned like a dial; keeps turning when let go
+function swing(dt) {
+  const h = dt/2; let stir = Math.abs(roll.v)*.4;
+  for (const n in S) { const q = S[n];
+    for (let i = 0; i < 2; i++) { q.v += ((q.to - q.x)*q.k - q.v*q.d)*h; q.x += q.v*h; }
+    if (Math.abs(q.v) < .002 && Math.abs(q.to - q.x) < .001) { q.x = q.to; q.v = 0; }
+    stir += Math.abs(q.v) + Math.abs(q.to - q.x); }
+  if (S.flip.x === S.flip.to) S.flip.x = S.flip.to = 0;                // a whole turn is no turn
+  if (gripped) { const was = roll.x; roll.x += (roll.to - roll.x)*(1 - Math.pow(1e-8, dt)); roll.v += ((roll.x - was)/Math.max(dt, .001) - roll.v)*.35; }
+  else { roll.x += roll.v*dt; roll.to = roll.x; roll.v *= Math.pow(.22, dt); if (Math.abs(roll.v) < .01) roll.v = 0; }
+  return stir;
+}
+const lim = (v, a = 1) => Math.max(-a, Math.min(a, +v || 0));
+let gripped = '', clenched = false, handOn = false, pointer = [0, 0], stir = 0;
+const aim = (x, y) => { S.lookX.to = lim(x); S.lookY.to = lim(y); };
+const hold = () => { S.grip.to = clenched ? .86 : gripped ? .93 : 1; };
+const gauge = {t: 0, x: 0, to: 0};
 
 const renderer = new THREE.WebGLRenderer({alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: "high-performance"});
 { // Drawn by the processor this would stall the whole window: leave it to the
@@ -35,8 +65,8 @@ const rig = new THREE.Group(); scene.add(rig);
 scene.add(new THREE.HemisphereLight(0xb4c6da, 0x0a0d12, .45));
 const key = new THREE.DirectionalLight(0xfff4e6, 1.5); key.position.set(3.5, 4.5, 4); scene.add(key);
 const fill = new THREE.DirectionalLight(0x88aaff, .5); fill.position.set(-4, -2, 3); scene.add(fill);
-const R = buildReactor(THREE, rig, {color});
-const bloom = FX.Bloom(THREE, renderer, {alpha: true, strength: .50, threshold: 1.0, levels: 5, streak: .22, rays: .45, samples: 3});
+const R = buildReactor(THREE, rig, {color, small: opts.small});
+const bloom = FX.Bloom(THREE, renderer, {alpha: true, strength: .50, threshold: 1.0, levels: 5, streak: .22, rays: .45, samples: 4});
 
 // ── countdown ring: the running timer / focus phase, on the HUD plane ──────
 // Sits between the HUD's dashed ring and its outer arcs. The arc is the time
@@ -129,7 +159,27 @@ const api = {
   setHands(n, pose) { handsSeen = n | 0; poseHeld = !!pose; },
   timerDone() { burstT = 0; waveT = 0; energy = 1.2; timer = null; },
   // where the pointer is, -1 to 1 across the view: the reactor turns to it
-  lookAt(x, y) { look.tx = Math.max(-1, Math.min(1, +x || 0)); look.ty = Math.max(-1, Math.min(1, +y || 0)); },
+  lookAt(x, y) { pointer = [x, y]; if (!handOn) aim(x, y); wake(); },
+  // a hand in front of the camera, -1 to 1 across its view; `tilt` is how far
+  // it leans, in radians. The reactor faces it, and turns with it when held.
+  hand(x, y, tilt) {
+    if (x == null) { handOn = false; aim(...pointer); return; }
+    handOn = true; aim(x*1.1, y*1.1);
+    if (gripped === 'one') { if (roll.from == null) roll.from = roll.to - tilt; roll.to = roll.from + tilt; } else roll.from = null;
+    wake(); },
+  // 'one' hand holds it, 'two' do, or '' lets go
+  grab(how) { if (how === gripped) return; if (!how) { waveT = Math.min(waveT, .35); S.grip.v += 1.6; } gripped = how; roll.from = null; hold(); wake(); },
+  twist(a) { roll.to += lim(a, .6); wake(); },
+  pull(k) { S.pull.to = lim(k); wake(); },
+  // how fast its window is travelling, in orb widths a second
+  travel(vx, vy) { S.leanY.to = lim(vx*.085, .62); S.leanX.to = lim(vy*.085, .62); wake(); },
+  // it met the edge of the screen, going (vx, vy)
+  bump(vx, vy) { S.leanY.v -= lim(vx, 9)*.9; S.leanX.v -= lim(vy, 9)*.9; S.push.v -= 5; waveT = 0; energy = Math.max(energy, 1); wake(); },
+  spin(dir) { S.flip.to += (dir < 0 ? -1 : 1)*Math.PI*2; energy = Math.max(energy, .9); wake(); },
+  recoil() { S.push.v -= 17; S.leanX.v -= 3.2; waveT = 0; wake(); },
+  clench(on) { clenched = !!on; hold(); wake(); },
+  // the volume or brightness being turned, 0 to 1, on the ring round the reactor
+  gauge(v) { gauge.to = Math.max(0, lim(v)); if (gauge.t <= 0) gauge.x = gauge.to; gauge.t = 1.8; wake(); },
   setBackground(css) { document.body.style.background = css || 'transparent'; },
   setVisible(v) { visible = !!v; wake(); },
   setName() {}, setTelemetry() {},
@@ -138,6 +188,7 @@ const api = {
   // eco: battery, Low Power or a meeting. paused: locked or display asleep,
   // nothing renders at all.
   setPower(p) { p = p || {}; if (!!p.eco !== eco) { eco = !!p.eco; quality(0); } paused = !!p.paused; wake(); },
+  pose() { return Object.assign({roll: +roll.x.toFixed(3), hand: handOn}, ...Object.entries(S).map(([n, q]) => ({[n]: +q.x.toFixed(3)}))); },
   stats() { return {tier, interval, ms: +avg.toFixed(1), px: renderer.getPixelRatio(), calls: renderer.info.render.calls, tris: renderer.info.render.triangles}; },
 };
 window[opts.page] = api;
@@ -169,8 +220,11 @@ let asmDone = true;
 const QUALITY = [[2, 1], [1.5, 1], [1.25, 1], [1, 0], [.75, 0]];      // [pixels per point at most, light shafts]
 let tier = 0, avg = 16, slow = 0, held = false;
 function quality(d) {
-  tier = Math.max(eco ? 3 : 0, Math.min(QUALITY.length - 1, tier + d));
-  const px = Math.min(devicePixelRatio || 1, QUALITY[tier][0]);
+  tier = Math.max(eco ? (opts.small ? 1 : 3) : 0, Math.min(QUALITY.length - 1, tier + d));
+  // The orb is so small that drawing it at twice the size of the screen's own
+  // pixels costs less than the overview does, and it takes the shimmer out.
+  const dpr = devicePixelRatio || 1;
+  const px = Math.min(opts.small ? Math.max(dpr, Math.min(2, 900/(innerWidth || 1))) : dpr, QUALITY[tier][0]);
   if (px !== renderer.getPixelRatio()) { renderer.setPixelRatio(px); resize(); }
   bloom.uniforms.rays.value = QUALITY[tier][1] ? .45 : 0;
 }
@@ -183,7 +237,10 @@ function resize() {
   const w = innerWidth || 1, h = innerHeight || 1;
   renderer.setSize(w, h, false); cam.aspect = w/h; cam.position.z = opts.distance/Math.min(1, w/h); cam.updateProjectionMatrix(); bloom.setSize();
 }
-addEventListener('resize', resize); quality(0); resize(); setTimeout(resize, 100); setTimeout(resize, 600);
+// While it is being resized the browser stretches the last picture; new
+// buffers thirty times a second would cost more than the drawing.
+let sizing = 0;
+addEventListener('resize', () => { clearTimeout(sizing); sizing = setTimeout(() => { quality(0); resize(); }, renderer.domElement.width < 3 ? 0 : 90); }); quality(0); resize(); setTimeout(resize, 100); setTimeout(resize, 600);
 
 JP.init({page: opts.page, THREE, scene, rig, R, cam, renderer, bloom, accent: () => accent, mode: () => mode});
 R.boot();
@@ -207,7 +264,8 @@ function step(t, dt) {
   retU.uHeld.value += ((poseHeld ? 1 : 0) - retU.uHeld.value)*ease(.0005, dt);
   reticle.visible = retU.uSeen.value > .01;
   if (reticle.visible) { retU.uTime.value = t % 1000; retU.uColor.value.copy(color); }
-  timerRing.visible = !!timer || timerOn > .01 || burstT >= 0;
+  gauge.t = Math.max(0, gauge.t - dt); gauge.x += (gauge.to - gauge.x)*ease(.00001, dt);
+  timerRing.visible = !!timer || timerOn > .01 || burstT >= 0 || gauge.t > 0;
   if (timerRing.visible) {
     const nowMs = Date.now();
     if (timer) {
@@ -218,16 +276,19 @@ function step(t, dt) {
       timerU.uUrgent.value += ((left < 10500 ? 1 : 0) - timerU.uUrgent.value)*ease(.05, dt);
     }
     if (burstT >= 0) { burstT += dt/1.3; if (burstT >= 1) burstT = -1; }
-    timerU.uBurst.value = burstT; timerU.uOn.value = timerOn; timerU.uTime.value = t % 1000; timerU.uColor.value.copy(accent);
+    if (gauge.t > 0) { timerU.uFrac.value = 1 - gauge.x; timerU.uPaused.value = timerU.uUrgent.value = 0; }
+    timerU.uBurst.value = burstT; timerU.uOn.value = Math.max(timerOn, Math.min(1, gauge.t*3)); timerU.uTime.value = t % 1000; timerU.uColor.value.copy(accent);
   }
 
   // tipped toward you and swinging slowly, so its depth stays in view; side
   // on while it is apart, so the layers read
-  look.x += (look.tx - look.x)*ease(.02, dt); look.y += (look.ty - look.y)*ease(.02, dt);
-  const ak = R.asmK(), sw = opts.swing;
-  rig.rotation.x = opts.tilt + .08*Math.sin(t*.45)*sw + look.y*.28 + .10*ak;
-  rig.rotation.y = (.34*Math.sin(t*.31)*sw + look.x*.42)*(1 - ak) + 1.0*ak;
-  rig.position.z = -2.6*ak; rig.position.x = -.62*ak;
+  stir = swing(dt); R.pull(S.pull.x);
+  const ak = R.asmK(), sw = opts.swing*(handOn || gripped ? .35 : 1);
+  rig.rotation.x = opts.tilt + .08*Math.sin(t*.45)*sw + S.lookY.x*.42 + S.leanX.x + .10*ak;
+  rig.rotation.y = lim(.34*Math.sin(t*.31)*sw + S.lookX.x*.55 + S.leanY.x, 1.05)*(1 - ak*.8) + 1.0*ak + S.flip.x;
+  rig.rotation.z = -roll.x;                              // clockwise is positive, as you see it
+  rig.position.z = -2.6*ak + S.push.x; rig.position.x = -.40*ak;
+  rig.scale.setScalar(Math.max(.5, S.grip.x));
   asmTick(); if (!asmDone && R.asmPhase() < 0) { asmDone = true; waveT = 0; energy = 1.2; }
   if (R.asmPhase() >= 0) document.documentElement.style.setProperty('--asm', '#' + accent.clone().convertLinearToSRGB().getHexString());
   return amp;
@@ -245,9 +306,8 @@ function frame(now) {
   const plugBusy = JP.frame(t, dt, {color, energy, level: levelDisp, amp, mode, waveT});
   bloom.render(scene, cam);
 
-  const turning = Math.abs(look.tx - look.x) + Math.abs(look.ty - look.y) > .01;
   const busy = mode === 'speaking' || mode === 'thinking' || mode === 'processing' || levelDisp > .04 || waveT < 1 || burstT >= 0 || handsSeen > 0
-    || (timer && timerU.uUrgent.value > .05) || plugBusy || R.asmPhase() >= 0 || turning || now - born < 3500;
+    || (timer && timerU.uUrgent.value > .05) || plugBusy || R.asmPhase() >= 0 || stir > .02 || gauge.t > 0 || now - born < 3500;
   if (busy) lastBusy = now;
   const deep = now - lastBusy > 45000;
   const want = busy ? (eco || held ? 33.3 : 16.7) : (mode === 'sleeping' || deep || eco) ? 50 : 33.3;
