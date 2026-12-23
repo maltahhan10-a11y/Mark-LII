@@ -213,11 +213,10 @@ class SkillsView(QWidget):
         top.addWidget(label("✦  SKILLS", 13, display=True, color=c.PRI))
         self._count = label("", 8, mono=True, color=c.TEXT_DIM)
         top.addWidget(self._count)
-        top.addStretch()
         self._search = line_edit("Search skills — “email”, “timer”, “screen”…")
-        self._search.setFixedWidth(300)
+        self._search.setMinimumWidth(120); self._search.setMaximumWidth(300)
         self._search.textChanged.connect(lambda _t: self._debounce.start())
-        top.addWidget(self._search)
+        top.addWidget(self._search, 1)
         root.addLayout(top)
         self._debounce = QTimer(self, singleShot=True, interval=120, timeout=self._fill)
 

@@ -9,6 +9,11 @@
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:#cfefff;font-family:Rajdhani,sans-serif;overflow:hidden;user-select:none}
 #app{display:flex;height:100%}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(0,212,255,.28);border-radius:4px}
+::-webkit-scrollbar-thumb:hover{background:rgba(0,212,255,.5)}
+@media (max-width:640px){#side{width:150px}}
 /* ── sidebar ───────────────────────────────────────────────── */
 #side{width:210px;flex:none;background:linear-gradient(180deg,#061019,#03080d);border-right:1px solid var(--line);display:flex;flex-direction:column}
 #side.hide{display:none}
@@ -27,7 +32,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:#cfefff;font-family:Ra
 /* ── toolbar ───────────────────────────────────────────────── */
 main{flex:1;display:flex;flex-direction:column;min-width:0}
 #bar{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);background:rgba(4,14,22,.9);backdrop-filter:blur(8px);flex-wrap:wrap}
-.grp{display:flex;gap:3px;align-items:center;padding:0 6px;border-right:1px solid var(--line)}
+.grp{display:flex;flex-wrap:wrap;gap:3px;align-items:center;padding:0 6px;border-right:1px solid var(--line)}
 .grp:last-child{border-right:0}
 button{font-family:Rajdhani;font-weight:700;font-size:12px;letter-spacing:.06em;color:#bfe9ff;background:rgba(255,255,255,.03);border:1px solid rgba(0,212,255,.22);border-radius:8px;padding:5px 9px;cursor:pointer;transition:all .15s}
 button:hover{border-color:var(--pri);color:#fff;background:color-mix(in srgb,var(--pri) 14%,transparent)}
@@ -94,9 +99,9 @@ body.pen .it,body.hl .it,body.erase .it{pointer-events:none}
       </div>
       <div class="grp" id="colors"></div>
       <div class="grp" id="sizes"></div>
-      <div class="grp"><button id="bUndo" title="Undo (⌘Z)">↶</button><button id="bRedo" title="Redo (⌘⇧Z)">↷</button></div>
+      <div class="grp"><button id="bUndo" title="Undo (Ctrl or ⌘ Z)">↶</button><button id="bRedo" title="Redo (Ctrl or ⌘ Shift Z)">↷</button></div>
       <div class="grp">
-        <button id="bPaste" title="Paste (⌘V)">⎘ PASTE</button>
+        <button id="bPaste" title="Paste (Ctrl or ⌘ V)">⎘ PASTE</button>
         <button id="bCopy" title="Copy the page as an image">⧉ COPY</button>
         <button id="bImport" title="Import part of the screen">⤓ SCREEN</button>
         <button id="bAsk" class="ask" title="JARVIS explains the problem on your screen">✦ EXPLAIN</button>

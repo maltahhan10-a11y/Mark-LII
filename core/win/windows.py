@@ -27,6 +27,15 @@ if IS_WIN:
     _user32.GetWindow.argtypes = (HWND, ctypes.c_uint)
     _user32.GetWindow.restype = HWND
     _user32.GetWindowDisplayAffinity.argtypes = (HWND, ctypes.POINTER(wintypes.DWORD))
+    _user32.WindowFromPoint.argtypes = (wintypes.POINT,)
+    _user32.WindowFromPoint.restype = HWND
+    _user32.GetAncestor.argtypes = (HWND, ctypes.c_uint)
+    _user32.GetAncestor.restype = HWND
+    _user32.GetWindowLongPtrW.argtypes = (HWND, ctypes.c_int)
+    _user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+    _user32.SetWindowLongPtrW.argtypes = (HWND, ctypes.c_int, ctypes.c_ssize_t)
+    _user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+    _user32.SetLayeredWindowAttributes.argtypes = (HWND, wintypes.DWORD, ctypes.c_ubyte, wintypes.DWORD)
     _user32.PostMessageW.argtypes = (HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM)
     _user32.AttachThreadInput.argtypes = (wintypes.DWORD, wintypes.DWORD, wintypes.BOOL)
     _WNDENUM = ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM)
@@ -230,6 +239,34 @@ def popups_over(front: Window) -> list[Window]:
         if r - l > 4 and b - t > 4 and (w.pid == front.pid or w.cls in ("#32768", "Xaml_WindowedPopupClass")):
             out.append(w)
     return out[:3]
+
+
+def at(x: int, y: int) -> Window | None:
+    """The top-level window a click at this point would reach."""
+    hwnd = _user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+    hwnd = _user32.GetAncestor(hwnd, 2) if hwnd else None
+    return describe(hwnd) if hwnd else None
+
+
+def step_aside(x: int, y: int) -> list[tuple[int, int]]:
+    """Let input at this point pass through our own windows (the orb, a card).
+    Returns what `step_back` needs to undo it."""
+    moved = []
+    for _ in range(4):
+        w = at(x, y)
+        if w is None or w.pid != os.getpid():
+            break
+        style = _user32.GetWindowLongPtrW(w.hwnd, -20)
+        moved.append((w.hwnd, style))
+        _user32.SetWindowLongPtrW(w.hwnd, -20, style | 0x20 | 0x80000)       # TRANSPARENT | LAYERED
+        if not style & 0x80000:
+            _user32.SetLayeredWindowAttributes(w.hwnd, 0, 255, 2)            # stays visible
+    return moved
+
+
+def step_back(moved: list[tuple[int, int]]) -> None:
+    for hwnd, style in moved:
+        _user32.SetWindowLongPtrW(hwnd, -20, style)
 
 
 def not_captured(hwnd: int, hidden: bool = True) -> bool:

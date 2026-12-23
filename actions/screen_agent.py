@@ -426,8 +426,34 @@ def _target(step: dict, snap=None) -> tuple[int, int] | None:
     return to_screen(step["x"], step["y"])
 
 
+_POPUPS = ("#32768", "Xaml_WindowedPopupClass")
+
+
 def _execute(step: dict, snap=None) -> str:
     """Do one decided action. Returns a one-line record of what happened."""
+    if not _WIN:
+        return _perform(step, snap)
+    at = _target(step, snap) if step.get("id") is not None or step.get("x") is not None else None
+    if at is None:
+        return _perform(step, snap)
+    # The point has to belong to the program the step is for. Our own orb or a
+    # card on top lets the click through; anybody else's window is reported.
+    from core.win import windows
+    aside = windows.step_aside(*at)
+    try:
+        if step.get("id") is not None:
+            over, work = windows.at(*at), windows.working()
+            if over is not None and work is not None and over.pid != work.pid and over.cls not in _POPUPS:
+                raise ValueError(f"'{over.title or windows.app_name(over)}' is on top of it")
+        record = _perform(step, snap)
+        if aside:
+            time.sleep(0.03)                         # the press is delivered before we are back in the way
+        return record
+    finally:
+        windows.step_back(aside)
+
+
+def _perform(step: dict, snap=None) -> str:
     from actions import computer_control as cc
 
     act = str(step.get("action") or "").strip().lower()

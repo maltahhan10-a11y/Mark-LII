@@ -37,7 +37,13 @@ class _Worker:
 
     def _loop(self, jobs: queue.Queue) -> None:
         import comtypes
-        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        try:
+            comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        except OSError:
+            # Importing comtypes joins the importing thread to a single-threaded
+            # apartment. When that is this thread, leave it and join the right one.
+            comtypes.CoUninitialize()
+            comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
         api = None
         while True:
             fn, box, done = jobs.get()

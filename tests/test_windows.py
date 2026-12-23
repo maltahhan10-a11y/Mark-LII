@@ -108,16 +108,42 @@ def test_the_screen_agent_drives_a_real_form():
     """Unicode typing, tabbing, a click by number, an animated window of ours on
     top and a bar that never stops moving underneath."""
     import json
+    from core.win import windows
+    for w in [w for w in windows.top_level() if "Jarvis Test" in w.title or w.title.startswith("Pressed")]:
+        windows.show(w.hwnd, "minimize")                          # the other tests' window lies on top otherwise
     env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
     r = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "tests" / "screen_agent_run.py")], env=env,
                        capture_output=True, text=True, encoding="utf-8", timeout=100)
     print(r.stdout[-1500:], r.stderr[-1500:])
     got = json.loads(r.stdout.rsplit("RESULT ", 1)[1])
-    assert "error" not in got, got
+    assert "error" not in got and "ORB TOOK" not in r.stdout and "Traceback" not in r.stderr, got
     assert got["title"] == "Saved Zoë Ω/Dubai" and got["said"].startswith("Done.") and got["looks"] == 2
     assert got["cleared"] and got["click_model_calls"] == 0        # named outright: no model needed
     assert got["text_seen"]
     assert got["form_ms"] < 4000 and got["click_ms"] < 1500
+
+
+def test_a_window_on_top_is_reported_not_clicked(window):
+    """The tk window is always on top; a click meant for what is under it must not land on it."""
+    from actions import screen_agent as sa
+    from core.ax_tree import Element, Snapshot
+    from core.win import windows
+    note = subprocess.Popen(["notepad.exe"])
+    try:
+        under = _until(lambda: windows.find("notepad"), 15)
+        if under is None:
+            pytest.skip("no Notepad here")
+        windows.show(window.hwnd, "restore")
+        windows.focus(under.hwnd)
+        l, t, r, b = windows.rect_of(window.hwnd)
+        x, y = (l + r) // 2, (t + b) // 2
+        if windows.at(x, y).hwnd != window.hwnd or windows.foreground().pid == window.pid:
+            pytest.skip("the windows did not stack")
+        snap = Snapshot(elements=[Element(1, "AXButton", "Below", x - 5, y - 5, 10, 10)])
+        with pytest.raises(ValueError, match="on top of it"):
+            sa._execute({"action": "click", "id": 1}, snap)
+    finally:
+        note.kill()
 
 
 def test_pyautogui_is_ours():

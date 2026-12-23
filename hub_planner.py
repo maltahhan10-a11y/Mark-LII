@@ -213,8 +213,8 @@ class PlannerView(QWidget):
         root.addWidget(self._section("NOW"))
         self._dial_row = QHBoxLayout(); self._dial_row.setSpacing(10)
         self._empty = label("Nothing counting down. Pick a chip above, or say “set a timer for 10 minutes”.", 8.5,
-                            color=c.TEXT_DIM)
-        self._dial_row.addWidget(self._empty); self._dial_row.addStretch()
+                            color=c.TEXT_DIM, wrap=True)
+        self._dial_row.addWidget(self._empty, 1); self._dial_row.addStretch()
         root.addLayout(self._dial_row)
 
         # stopwatch
@@ -243,6 +243,7 @@ class PlannerView(QWidget):
         aw.setLayout(self._alarms); rw.setLayout(self._routines)
         cols.addWidget(aw, 1, 0, Qt.AlignmentFlag.AlignTop); cols.addWidget(rw, 1, 1, Qt.AlignmentFlag.AlignTop)
         cols.setColumnStretch(0, 1); cols.setColumnStretch(1, 1)
+        aw.setMinimumWidth(1); rw.setMinimumWidth(1)         # share the width evenly, however long a line is
         root.addLayout(cols)
 
         # new routine
@@ -251,7 +252,7 @@ class PlannerView(QWidget):
         nl.addWidget(label("NEW ROUTINE", 8, mono=True, color="#3ddc97"))
         row = QHBoxLayout(); row.setSpacing(6)
         self._r_name = line_edit("Name — “study mode”")
-        self._r_time = line_edit("Runs at (optional) — 07:30"); self._r_time.setFixedWidth(190)
+        self._r_time = line_edit("Runs at (optional) — 07:30"); self._r_time.setMaximumWidth(190)
         save = button("Save", kind="solid", h=32, accent="#3ddc97"); save.clicked.connect(self._save_routine)
         row.addWidget(self._r_name, 1); row.addWidget(self._r_time); row.addWidget(save)
         nl.addLayout(row)
@@ -325,7 +326,7 @@ class PlannerView(QWidget):
                                        [("✕", lambda _=False, k=i.id: (s.cancel(k), self.refresh(force=True)), "ghost")],
                                        accent="#ffb347" if i.kind == "alarm" else "#3ddc97"))
         if not sched:
-            self._alarms.addWidget(label("No alarms. Try “7:30 weekdays wake up” above.", 8.5, color=C().TEXT_DIM))
+            self._alarms.addWidget(label("No alarms. Try “7:30 weekdays wake up” above.", 8.5, color=C().TEXT_DIM, wrap=True))
 
         self._clear(self._routines)
         from actions import routines as rt

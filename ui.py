@@ -29,7 +29,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter,
+    QGridLayout, QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter,
     QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar,
 )
 
@@ -1265,8 +1265,8 @@ class TelemetryMatrix(QWidget):
             p.setPen(QPen(qcol(color, 200), 2)); p.drawLine(QPointF(x + 14, y + 1), QPointF(x + 44, y + 1))
             v = vals.get(key, 0.0)
             frac = 0.0 if v < 0 else min(1.0, v / vmax)
-            gs = min(ch - 34, cw * 0.36)                    # gauge
-            gr = QRectF(x + 14, y + 26, gs, gs)
+            gs = min(ch - 46, cw * 0.36)                    # gauge
+            gr = QRectF(x + 14, y + 34, gs, gs)
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(_round_pen(qcol(C.BAR_BG), 6)); p.drawArc(gr, 225 * 16, -270 * 16)
             p.setPen(_round_pen(qcol(color, 60), 11)); p.drawArc(gr, 225 * 16, int(-270 * 16 * frac))
@@ -1278,7 +1278,7 @@ class TelemetryMatrix(QWidget):
             p.drawText(gr.adjusted(0, gs * 0.38, 0, 0), Qt.AlignmentFlag.AlignCenter, unit)
             tx = gr.right() + 14
             p.setFont(_F(8, QFont.Weight.Bold)); p.setPen(qcol(color))
-            p.drawText(QRectF(tx, y + 12, cw - (tx - x) - 12, 18), Qt.AlignmentFlag.AlignLeft, label)
+            p.drawText(QRectF(x + 14, y + 10, cw - 26, 18), Qt.AlignmentFlag.AlignLeft, label)
             hist = self._hist.get(key, [])
             sp = QRectF(tx, y + 38, x + cw - tx - 14, ch - 56)
             if len(hist) > 1 and sp.width() > 20:
@@ -1293,7 +1293,7 @@ class TelemetryMatrix(QWidget):
                 p.setPen(Qt.PenStyle.NoPen); p.setBrush(lg); p.drawPath(fill)
                 p.setPen(QPen(qcol(color), 1.4)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawPath(path)
                 p.setFont(_F(6.5, mono=True)); p.setPen(qcol(C.TEXT_DIM))
-                p.drawText(QRectF(sp.left(), sp.bottom() + 2, sp.width(), 12), Qt.AlignmentFlag.AlignRight,
+                p.drawText(QRectF(x + 14, sp.bottom() + 2, cw - 28, 12), Qt.AlignmentFlag.AlignRight,
                            f"peak {fmt(max(hist))[0]}{fmt(max(hist))[1]}")
         p.end()
 
@@ -1825,7 +1825,7 @@ class CustomizeOverlay(QWidget):
         _general = QWidget()
         _general.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(_general)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(0, 0, 8, 0)
         lay.setSpacing(8)
 
         def _lbl(txt, fs=9, bold=False, color=C.PRI, align=Qt.AlignmentFlag.AlignCenter):
@@ -1853,7 +1853,14 @@ class CustomizeOverlay(QWidget):
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
         sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
         outer.addWidget(sep)
-        self._tab_stack.addWidget(_general)
+        # Taller than a small hub: it scrolls, instead of piling up on itself.
+        from hub_cards import scroll_qss
+        _scroll = QScrollArea()
+        _scroll.setWidgetResizable(True)
+        _scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        _scroll.setStyleSheet(scroll_qss())
+        _scroll.setWidget(_general)
+        self._tab_stack.addWidget(_scroll)
         outer.addWidget(self._tab_stack, 1)
 
         lay.addWidget(_lbl("ASSISTANT NAME", 8, color=C.TEXT_DIM,
@@ -1893,8 +1900,8 @@ class CustomizeOverlay(QWidget):
         def _voice_row(names, caption):
             lay.addWidget(_lbl(caption, 7, color=C.TEXT_DIM,
                                align=Qt.AlignmentFlag.AlignLeft))
-            row = QHBoxLayout(); row.setSpacing(4)
-            for _v in names:
+            row = QGridLayout(); row.setSpacing(4)
+            for _i, _v in enumerate(names):          # four to a row: every name readable
                 b = QPushButton(_v)
                 b.setCheckable(True)
                 b.setFixedHeight(26)
@@ -1902,7 +1909,7 @@ class CustomizeOverlay(QWidget):
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 b.clicked.connect(lambda _=False, name=_v: self._on_voice_pick(name))
                 self._voice_btns[_v] = b
-                row.addWidget(b)
+                row.addWidget(b, _i // 4, _i % 4)
             lay.addLayout(row)
 
         _voice_row(JARVIS_VOICES, "jarvis — calm, british delivery")
@@ -2121,7 +2128,7 @@ class CustomizeOverlay(QWidget):
     )
 
     def _build_voice_style(self, lay, _lbl) -> None:
-        from PyQt6.QtWidgets import QGridLayout, QSlider
+        from PyQt6.QtWidgets import QSlider
         from core import voice_style as vs
         self._style0 = vs.get()
         hdr = QHBoxLayout()
@@ -3161,12 +3168,8 @@ class _Spotlight(QWidget):
     def point_at(self, widget: QWidget, label: str = "") -> None:
         if widget is None or not widget.isVisible():
             return
-        tl = widget.mapTo(self.parentWidget(), QPointF(0, 0).toPoint())
-        pad = 5
-        self.setGeometry(
-            tl.x() - pad, tl.y() - pad,
-            widget.width() + pad * 2, widget.height() + pad * 2,
-        )
+        self._target = widget
+        self._follow()
         self._label = label.upper()
         self._life = 1.0
         self.show()
@@ -3174,9 +3177,27 @@ class _Spotlight(QWidget):
         if not self._tmr.isActive():
             self._tmr.start(16)
 
+    def _follow(self) -> None:
+        """Sit on the target where it is now: views slide and the rail folds
+        while the outline is still fading."""
+        w = self._target
+        try:
+            tl = w.mapTo(self.parentWidget(), QPointF(0, 0).toPoint())
+            shown = w.isVisible()
+        except RuntimeError:                         # the panel was rebuilt meanwhile
+            shown = False
+        if not shown:
+            self._life = 0.0
+            return
+        pad = 5
+        want = QRectF(tl.x() - pad, tl.y() - pad, w.width() + pad * 2, w.height() + pad * 2).toRect()
+        if want != self.geometry():
+            self.setGeometry(want)
+
     def _step(self):
         self._phase = (self._phase + 0.012) % 1.0
         self._life -= 0.006          # ~2.7s from full to gone
+        self._follow()
         if self._life <= 0:
             self._tmr.stop()
             self.hide()
@@ -3208,9 +3229,13 @@ class _Spotlight(QWidget):
         if self._label:
             p.setOpacity(fade)
             p.setFont(_F(7, QFont.Weight.Bold))
+            text = f"◈ {self._label}"
+            tag = QRectF(W - p.fontMetrics().horizontalAdvance(text) - 26, 4, p.fontMetrics().horizontalAdvance(text) + 14, 16)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(qcol(C.BG, 235))              # a tag of its own, not text over the panel's title
+            p.drawRoundedRect(tag, 4, 4)
             p.setPen(qcol(C.PRI, 235))
-            p.drawText(QRectF(8, 2, W - 16, 14),
-                       Qt.AlignmentFlag.AlignLeft, f"◈ {self._label}")
+            p.drawText(tag, Qt.AlignmentFlag.AlignCenter, text)
         p.setOpacity(1.0)
         p.end()
 
@@ -5373,7 +5398,7 @@ class MainWindow(QMainWindow):
                 ow, oh,
             )
         if self._customize_overlay and self._customize_overlay.isVisible():
-            ow, oh = CustomizeOverlay._OW, CustomizeOverlay._OH
+            ow, oh = CustomizeOverlay._OW, min(CustomizeOverlay._OH, cw.height() - 16)
             self._customize_overlay.setGeometry(
                 (cw.width()  - ow) // 2,
                 (cw.height() - oh) // 2,
@@ -5651,7 +5676,7 @@ class MainWindow(QMainWindow):
         def _st_to_ui(label: str, is_configured: bool) -> tuple[str, str, str]:
             """Return (dot_color, status_text, status_color)."""
             if not is_configured:
-                return "#1a3040", "OFFLINE", C.TEXT_DIM
+                return "#1a3040", "OFF", C.TEXT_DIM
             raw = _wstatus.get(label, "")
             if raw == "degraded":
                 return C.ACC, "DEGRADED", C.ACC

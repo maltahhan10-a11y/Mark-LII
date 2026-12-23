@@ -92,11 +92,12 @@ jobs:
           exit 0
       - name: Photograph every page
         if: always()
+        timeout-minutes: 5
         shell: pwsh
         run: |
-          python -X utf8 tests/ui_tour.py shots/100 2>&1 | Select-String "CLIPPED|ERRORS|Error"
+          python -X utf8 tests/ui_tour.py shots/100 2>&1 | Select-String -NotMatch "WebGL|gpu"
           $env:QT_SCALE_FACTOR = "1.5"
-          python -X utf8 tests/ui_tour.py shots/150 2>&1 | Select-String "CLIPPED|ERRORS|Error"
+          python -X utf8 tests/ui_tour.py shots/150 2>&1 | Select-String "CLIPPED|ERRORS|PAGE|File"
           exit 0
       - uses: actions/upload-artifact@v4
         if: always()

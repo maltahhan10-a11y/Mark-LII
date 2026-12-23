@@ -56,6 +56,26 @@ def main() -> int:
         def paintEvent(self, _e):
             QPainter(self).fillRect(self.rect(), QColor.fromHsv(self.n * 9 % 360, 255, 255, 200))
     glow = Glow(); glow.show()
+
+    class Orb(QWidget):
+        """Clickable, and right on top of the button to press."""
+        def __init__(self):
+            super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            self.t = QTimer(self, timeout=self.place); self.t.start(50)
+
+        def place(self):
+            if ORB:
+                x, y = ORB.pop()
+                self.setGeometry(x - 60, y - 14, 120, 28); self.show(); self.raise_(); ORB_UP.set()
+
+        def paintEvent(self, _e):
+            QPainter(self).fillRect(self.rect(), QColor(0, 200, 255, 220))
+
+        def mousePressEvent(self, _e):
+            print("THE ORB TOOK THE CLICK", flush=True)
+    orb = Orb()
     form = subprocess.Popen([sys.executable, "-c", FORM])
     out: dict = {}
 
@@ -73,6 +93,10 @@ def main() -> int:
     form.kill()
     print("RESULT " + json.dumps(out), flush=True)
     return 0 if out and "error" not in out else 1
+
+
+ORB: list = []
+ORB_UP = threading.Event()
 
 
 def until(test, seconds=20.0):
@@ -110,6 +134,10 @@ def run() -> dict:
                       {"action": "click", "id": ids["Save draft"]}):
                 yield json.dumps(s) + "\n"
     sa._stream = model
+    if hasattr(windows, "step_aside"):
+        button = next(e for e in sa._controls().elements if e.label == "Save draft")
+        ORB.append(button.centre)
+        ORB_UP.wait(3); time.sleep(0.2)
     t = time.perf_counter()
     said = sa.do("fill in the form and keep it")
     form_ms = (time.perf_counter() - t) * 1000
