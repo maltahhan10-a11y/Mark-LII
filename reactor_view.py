@@ -17,6 +17,7 @@ from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor
 
 _DIR = Path(__file__).resolve().parent / "orb3d"
+_retired: list = []
 RADIUS = 0.394                     # the housing's radius as a share of the view's side
 
 
@@ -24,6 +25,27 @@ def wanted() -> bool:
     """3D unless the user chose the light version in Settings."""
     from core import models
     return str(models.config().get("orb_style") or "reactor").lower() != "minimal"
+
+
+def retire(view) -> None:
+    """Take a view that cannot draw the reactor off the screen for good.
+
+    It is kept, not deleted: Python's garbage collector crashed on Windows
+    over what a deleted web view leaves behind. Discarding the page ends its
+    renderer process, so what is kept is only an empty widget.
+    """
+    if view is None:
+        return
+    _retired.append(view)
+    view.hide()
+
+    def discard() -> None:
+        try:
+            page = view.page()
+            page.setLifecycleState(page.LifecycleState.Discarded)
+        except RuntimeError:                                # the window it was in has gone
+            pass
+    QTimer.singleShot(1000, discard)
 
 
 def make(parent, page: str, ready, lost):
@@ -55,7 +77,7 @@ def make(parent, page: str, ready, lost):
             settle(False)
 
     v.loadFinished.connect(loaded)
-    v.renderProcessTerminated.connect(lambda *_: settle(False))
+    v.renderProcessTerminated.connect(lambda *_: v not in _retired and settle(False))
     v.titleChanged.connect(lambda title: settle(False) if title == "too slow" else None)
     url = QUrl.fromLocalFile(str(_DIR / f"{page}.html"))
     if os.environ.get("JARVIS_REACTOR") == "anyway":      # tests on machines without a graphics card

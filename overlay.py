@@ -21,6 +21,7 @@ import json
 
 import math
 import presence
+import reactor_view
 from reactor_view import RADIUS
 import theme
 from hub_fonts import F as _F
@@ -552,7 +553,6 @@ class FloatingOrb(QWidget):
 
     def _init_3d(self) -> None:
         self._orb3d, self._live3d = None, False
-        import reactor_view
         if reactor_view.wanted():
             self._orb3d = reactor_view.make(self, "orb", self._ready_3d, self._lost_3d)
             if self._orb3d is not None:
@@ -569,9 +569,7 @@ class FloatingOrb(QWidget):
 
     def _lost_3d(self) -> None:
         view, self._orb3d, self._live3d = self._orb3d, None, False
-        if view is not None:
-            view.hide()
-            view.deleteLater()
+        reactor_view.retire(view)
         self.update()
 
     def _plugins_ready(self) -> None:

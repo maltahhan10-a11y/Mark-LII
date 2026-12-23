@@ -369,9 +369,7 @@ class HudCanvas(QWidget):
 
     def _web_lost(self) -> None:
         view, self._web, self._web_ready = self._web, None, False
-        if view is not None:
-            view.hide()
-            view.deleteLater()
+        reactor_view.retire(view)
         self.update()
 
     def _spot(self) -> tuple[float, float]:
