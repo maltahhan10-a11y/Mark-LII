@@ -49,6 +49,7 @@ let gripped = '', clenched = false, handOn = false, pointer = [0, 0], stir = 0;
 const aim = (x, y) => { S.lookX.to = lim(x); S.lookY.to = lim(y); };
 const hold = () => { S.grip.to = clenched ? .86 : gripped ? .93 : 1; };
 const gauge = {t: 0, x: 0, to: 0};
+let zoom = 1;                                          // share of the page the reactor takes
 
 const renderer = new THREE.WebGLRenderer({alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: "high-performance"});
 { // Drawn by the processor this would stall the whole window: leave it to the
@@ -178,6 +179,9 @@ const api = {
   spin(dir) { S.flip.to += (dir < 0 ? -1 : 1)*Math.PI*2; energy = Math.max(energy, .9); wake(); },
   recoil() { S.push.v -= 17; S.leanX.v -= 3.2; waveT = 0; wake(); },
   clench(on) { clenched = !!on; hold(); wake(); },
+  // How large it is, as a share of the page. The orb's page never changes size:
+  // Chromium is slow to follow a window that does, and shows it blank or cut.
+  zoom(z) { zoom = Math.max(.05, Math.min(1, +z || 1)); document.documentElement.style.setProperty('--zoom', zoom); fitSoon(); wake(); },
   // the volume or brightness being turned, 0 to 1, on the ring round the reactor
   gauge(v) { gauge.to = Math.max(0, lim(v)); if (gauge.t <= 0) gauge.x = gauge.to; gauge.t = 1.8; wake(); },
   setBackground(css) { document.body.style.background = css || 'transparent'; },
@@ -188,7 +192,7 @@ const api = {
   // eco: battery, Low Power or a meeting. paused: locked or display asleep,
   // nothing renders at all.
   setPower(p) { p = p || {}; if (!!p.eco !== eco) { eco = !!p.eco; quality(0); } paused = !!p.paused; wake(); },
-  pose() { return Object.assign({roll: +roll.x.toFixed(3), hand: handOn}, ...Object.entries(S).map(([n, q]) => ({[n]: +q.x.toFixed(3)}))); },
+  pose() { return Object.assign({roll: +roll.x.toFixed(3), hand: handOn, apart: +R.asmK().toFixed(3)}, ...Object.entries(S).map(([n, q]) => ({[n]: +q.x.toFixed(3)}))); },
   stats() { return {tier, interval, ms: +avg.toFixed(1), px: renderer.getPixelRatio(), calls: renderer.info.render.calls, tris: renderer.info.render.triangles}; },
 };
 window[opts.page] = api;
@@ -210,7 +214,7 @@ function asmTick(){
 }
 function assembleWith(text){
   asmWord = String(text || 'ONLINE').toUpperCase().slice(0, 28);
-  const fit = Math.min(MAXPX, (innerWidth * .82) / Math.max(4, asmWord.length * .95));
+  const fit = Math.min(MAXPX, (innerWidth * zoom * .82) / Math.max(4, asmWord.length * .95));
   asmEl.style.fontSize = Math.max(9, fit) + 'px';
   R.assemble(); asmDone = false;
 }
@@ -224,7 +228,7 @@ function quality(d) {
   // The orb is so small that drawing it at twice the size of the screen's own
   // pixels costs less than the overview does, and it takes the shimmer out.
   const dpr = devicePixelRatio || 1;
-  const px = Math.min(opts.small ? Math.max(dpr, Math.min(2, 900/(innerWidth || 1))) : dpr, QUALITY[tier][0]);
+  const px = Math.min(opts.small ? Math.max(dpr, Math.min(2, 900/((innerWidth || 1)*zoom))) : dpr, QUALITY[tier][0]);
   if (px !== renderer.getPixelRatio()) { renderer.setPixelRatio(px); resize(); }
   bloom.uniforms.rays.value = QUALITY[tier][1] ? .45 : 0;
 }
@@ -234,13 +238,15 @@ function measure(gap) {                                              // called f
   if (avg > interval*1.35 + 3) { if ((slow += gap > 120 ? 6 : 1) > 40) { slow = 0; if (tier < QUALITY.length - 1) quality(avg > 200 ? 2 : 1); else if (held && avg > 75 && location.hash !== '#anyway') { document.title = 'too slow'; paused = true; } else held = true; } } else slow = 0;
 }
 function resize() {
-  const w = innerWidth || 1, h = innerHeight || 1;
+  const w = (innerWidth || 1)*zoom, h = (innerHeight || 1)*zoom;
   renderer.setSize(w, h, false); cam.aspect = w/h; cam.position.z = opts.distance/Math.min(1, w/h); cam.updateProjectionMatrix(); bloom.setSize();
 }
 // While it is being resized the browser stretches the last picture; new
 // buffers thirty times a second would cost more than the drawing.
 let sizing = 0;
-addEventListener('resize', () => { clearTimeout(sizing); sizing = setTimeout(() => { quality(0); resize(); }, renderer.domElement.width < 3 ? 0 : 90); }); quality(0); resize(); setTimeout(resize, 100); setTimeout(resize, 600);
+addEventListener('resize', fitSoon);
+function fitSoon() { clearTimeout(sizing); sizing = setTimeout(() => { quality(0); resize(); }, renderer.domElement.width < 3 ? 0 : 90); }
+quality(0); resize(); setTimeout(resize, 100); setTimeout(resize, 600);
 
 JP.init({page: opts.page, THREE, scene, rig, R, cam, renderer, bloom, accent: () => accent, mode: () => mode});
 R.boot();
@@ -282,7 +288,9 @@ function step(t, dt) {
 
   // tipped toward you and swinging slowly, so its depth stays in view; side
   // on while it is apart, so the layers read
-  stir = swing(Math.max(dt, real));                      // to the clock: a slow computer drops frames, not speed R.pull(S.pull.x);
+  // to the clock: a slow computer drops frames, not speed
+  stir = swing(Math.max(dt, real));
+  R.pull(S.pull.x);
   const ak = R.asmK(), sw = opts.swing*(handOn || gripped ? .35 : 1);
   rig.rotation.x = opts.tilt + .08*Math.sin(t*.45)*sw + S.lookY.x*.42 + S.leanX.x + .10*ak;
   rig.rotation.y = lim(.34*Math.sin(t*.31)*sw + S.lookX.x*.55 + S.leanY.x, 1.05)*(1 - ak*.8) + 1.0*ak + S.flip.x;

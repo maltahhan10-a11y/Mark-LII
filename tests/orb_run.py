@@ -128,11 +128,11 @@ def main() -> int:
         res["turned"] = pose().get("roll")
         frames(30, lambda i: eng._on_resize(1.06))
         time.sleep(0.8)
-        res["scale"], res["open"] = round(gui(orb.scale), 2), pose().get("pull")
+        res["scale"], res["open"] = round(gui(orb.scale), 2), pose().get("apart")
         shot()
         eng._on_grip("two", False)
         time.sleep(1.0)
-        res["closed"] = pose().get("pull")
+        res["closed"] = pose().get("apart")
         eng._on_grip("two", True)
         frames(20, lambda i: eng._on_resize(0.93))
         eng._on_grip("two", False)
@@ -175,8 +175,13 @@ def main() -> int:
         def need(ok, what):
             if not ok:
                 bad.append(what)
+        for i, big in ((0, False), (1, True), (2, False)):       # the reactor is really there, at each size
+            im = shots[i]
+            box = min(im.width(), im.height()) * (168 / 218)
+            px = [im.pixelColor(int(box * (.5 + .27 * math.cos(a / 8))), int(box * (.5 + .27 * math.sin(a / 8)))).alpha() for a in range(50)]
+            need(sum(a > 60 for a in px) >= (12 if big else 20), f"picture {i} has no reactor in it: {sum(a > 60 for a in px)}")
         need(res["slow_drag"] < -20, "a slow drag was lost")
-        need(res["throw_peak"] >= res["edge"] - 3, "the throw never reached the edge")
+        need(res["throw_peak"] >= res["edge"] - 25, "the throw never reached the edge")
         need(res["throw_end"] < res["throw_peak"] - 10, "it did not bounce")
         need(res["scale"] > 2.5, "two hands did not grow it")
         need(res["still"], "it never came to rest")

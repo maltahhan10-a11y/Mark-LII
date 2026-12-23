@@ -575,6 +575,7 @@ class FloatingOrb(QWidget):
 
     def _ready_3d(self) -> None:
         self._live3d = True
+        self._place_3d()
         self._accent_sent = self._parts_sent = None
         self._js(f"window.orb.setState({self.state.lower()!r}); window.orb.setMuted({str(bool(self.muted)).lower()})")
         self._sync_accent()
@@ -593,11 +594,12 @@ class FloatingOrb(QWidget):
     def _place_3d(self) -> None:
         if self._orb3d is None:
             return
-        r = self._orb_rect()
-        pad = r.x()                                    # the whole box: its glow must not meet an edge
-        s = self._scale
-        self._orb3d.setGeometry(int((r.x() - pad) * s), int((r.y() - pad) * s),
-                                int((r.width() + 2 * pad) * s), int((r.height() + 2 * pad) * s))
+        # Always as large as the orb can get, centred on it and cut off by the
+        # window; the page is told how much of it to use. See `zoom` in stage.js.
+        side = int(ORB_SIZE * ORB_SCALE_MAX)
+        at = round(ORB_SIZE * self._scale / 2 - side / 2)
+        self._orb3d.setGeometry(at, at, side, side)
+        self._js(f"window.orb && window.orb.zoom({self._scale / ORB_SCALE_MAX:.4f})")
 
     def _js(self, code: str) -> None:
         if self._orb3d is not None:
