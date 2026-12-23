@@ -100,13 +100,15 @@ class NavRail(QWidget):
     def _rows(self):
         """(kind, key, glyph, label, rect) for every head and item.
 
-        Rows shrink (down to 22 px) when the hub is short, so the last group
-        never slides under the vitals box at the bottom.
+        Rows shrink when the hub is short, then the headings turn into thin
+        lines and the vitals box goes, so every page stays within reach.
         """
         n_items = sum(len(items) for _h, items in GROUPS)
-        room = self.height() - TOP - 66
+        room = self.height() - TOP - (66 if self._vitals_fit() else 8)
         head = HEAD if room >= len(GROUPS) * HEAD + n_items * ROW else 20
-        row = max(23.0, min(float(ROW), (room - len(GROUPS) * head) / max(1, n_items)))
+        if room < len(GROUPS) * head + n_items * 23:
+            head = 8
+        row = max(18.0, min(float(ROW), (room - len(GROUPS) * head) / max(1, n_items)))
         y, out = TOP, []
         for grp, items in GROUPS:
             out.append(("head", grp, "", grp, QRectF(0, y, self.width(), head)))
@@ -115,6 +117,9 @@ class NavRail(QWidget):
                 out.append(("item", key, glyph, label, QRectF(8, y, self.width() - 16, row - 2)))
                 y += row
         return out
+
+    def _vitals_fit(self) -> bool:
+        return self.height() >= 540
 
     def _hit(self, pos) -> str:
         if QRectF(8, 12, self.width() - 16, 34).contains(pos):
@@ -174,10 +179,10 @@ class NavRail(QWidget):
             p.drawText(pill.adjusted(0, 0, -9, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, hint("⌘K"))
 
         for kind, key, glyph, label, r in self._rows():
-            if r.bottom() > H - (58 if wide else 40):
+            if r.bottom() > H - ((58 if wide else 40) if self._vitals_fit() else 2):
                 break
             if kind == "head":
-                if wide:
+                if wide and r.height() >= 16:
                     p.setFont(F(8, QFont.Weight.Medium)); p.setPen(_q(C.TEXT_DIM))
                     p.drawText(r.adjusted(20, 0, 0, -3), Qt.AlignmentFlag.AlignBottom, label)
                 elif r.top() > TOP:
@@ -202,7 +207,8 @@ class NavRail(QWidget):
                 if wide:
                     p.setPen(_q(C.ON_FILL)); p.drawText(br, Qt.AlignmentFlag.AlignCenter, badge)
 
-        self._paint_vitals(p, C, W, H, wide)
+        if self._vitals_fit():
+            self._paint_vitals(p, C, W, H, wide)
         p.end()
 
     def _paint_vitals(self, p, C, W, H, wide):

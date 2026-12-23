@@ -39,6 +39,7 @@ canvas:active{cursor:grabbing}
 #radar canvas{position:static!important;width:100%!important;height:calc(100% - 20px)!important;cursor:crosshair}
 #radar .hd{display:flex;justify-content:space-between;font-size:12px;font-weight:500;height:18px}
 #tip{padding:4px 8px;font-size:12px;display:none;white-space:nowrap}
+@media(max-width:760px){#side{top:60px!important}}
 </style><link rel="stylesheet" href="map/maplibre-gl.css"><link rel="stylesheet" href="map/map.css"></head><body>
 <div id="modeSw"><span data-m="3d" class="on">Globe</span><span data-m="2d">Map</span></div><div id="map"></div>
 <script src="three.min.js"></script><script src="fx.js"></script><script src="globe/topojson-client.min.js"></script>

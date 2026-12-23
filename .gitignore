@@ -67,6 +67,7 @@ faces/
 *.webp
 !config/jarvis.ico
 !tools/jarvis.icns
+!assets/reactor/*.png
 !dashboard/static/**/*.png
 !dashboard/static/**/*.svg
 

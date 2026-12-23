@@ -60,6 +60,8 @@ def test_the_reactor_ships_with_everything_it_loads():
             assert (ROOT / "orb3d" / src).exists(), (page, src)
     for layer in ("metal", "light", "hot"):
         assert (ROOT / "assets" / "reactor" / f"{layer}.png").stat().st_size > 10_000
+    ignored = subprocess.run(["git", "check-ignore", "assets/reactor/metal.png", "orb3d/stage.js"], cwd=ROOT, capture_output=True, text=True)
+    assert not ignored.stdout, "git would leave these out of the installer: " + ignored.stdout
     from dashboard.phone import ORB_FILES
     assert {"three.min.js", "fx.js", "reactor.js"} <= set(ORB_FILES)
 
@@ -81,6 +83,17 @@ def test_the_painted_reactor_shows_state(look):
     awake, asleep, muted = shot(state="LISTENING"), shot(state="SLEEPING"), shot(state="LISTENING", muted=True)
     assert awake[0] > asleep[0] + 15
     assert muted[1] > muted[0]
+
+
+@pytest.mark.parametrize("height", [500, 560, 640, 760, 1000])
+def test_every_page_is_in_reach_on_a_short_screen(height):
+    from PyQt6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    import hub_nav
+    rail = hub_nav.NavRail()
+    rail.resize(rail.width(), height)
+    bottom = max(r.bottom() for kind, *_x, r in rail._rows() if kind == "item")
+    assert bottom <= height - (58 if rail._vitals_fit() else 2)
 
 
 def test_an_old_saved_copy_of_the_metal_is_not_a_choice(monkeypatch):

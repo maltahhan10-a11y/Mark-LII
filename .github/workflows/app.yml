@@ -96,8 +96,10 @@ jobs:
         shell: pwsh
         run: |
           $env:TOUR_TO_LOG = "1"
-          $env:TOUR_THEME = "light"
-          python -X utf8 tests/ui_tour.py shots/light 1280 800 2>&1 | Select-String -NotMatch "WebGL|gpu"
+          $env:TOUR_THEME = "light"      # the 3D reactor, drawn by the processor: this machine has no graphics card
+          $env:QTWEBENGINE_CHROMIUM_FLAGS = "--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist"
+          python -X utf8 tests/ui_tour.py shots/light 1280 800 2>&1 | Select-String -CaseSensitive "CLIPPED|ERRORS|^PAGE|Traceback|File|REACTOR|^PICTURE|^js:"
+          $env:QTWEBENGINE_CHROMIUM_FLAGS = ""        # and the painted one, where there is no WebGL
           $env:TOUR_THEME = "dark"
           $env:QT_SCALE_FACTOR = "1.5"
           python -X utf8 tests/ui_tour.py shots/dark150 2>&1 | Select-String "CLIPPED|ERRORS|PAGE|File|REACTOR|PICTURE"
