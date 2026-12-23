@@ -127,7 +127,7 @@ def test_the_tool_uses_the_inapp_map_and_never_apple_maps_unasked(net, monkeypat
     import hub_globe
     shown, opened = [], []
     monkeypatch.setattr(hub_globe, "request", lambda cmd, **kw: shown.append((cmd, kw)))
-    monkeypatch.setattr(tool.subprocess, "Popen", lambda args, **kw: opened.append(args))
+    monkeypatch.setattr(tool, "open_path", opened.append)
     mc.set_fix(HERE["lat"], HERE["lon"])
     player = types.SimpleNamespace(show_hub=lambda s: shown.append(("hub", s)))
     out = tool.maps({"action": "route", "destination": "Dubai Mall", "mode": "car"}, player)
@@ -137,7 +137,7 @@ def test_the_tool_uses_the_inapp_map_and_never_apple_maps_unasked(net, monkeypat
     assert "Cafe B" in out and shown[-2][1]["data"]["kind"] == "nearby"
     assert opened == []
     tool.maps({"action": "apple_maps", "destination": "Dubai Mall"}, player)       # only when asked
-    assert opened and opened[0][0] == "open" and "maps.apple.com" in opened[0][1]
+    assert len(opened) == 1 and "maps.apple.com" in opened[0]
 
 
 def test_page_requests_arrive_through_the_title(monkeypatch):

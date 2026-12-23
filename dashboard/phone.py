@@ -213,9 +213,9 @@ TS_KEY = BASE_DIR / "config" / "certs" / "tailscale.key"
 
 
 def _ts_exe() -> str:
-    import shutil
-    exe = shutil.which("tailscale") or "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-    return exe if Path(exe).exists() else ""
+    from core.opener import tailscale
+    exe = tailscale()
+    return exe
 
 
 def tailscale_name() -> str:

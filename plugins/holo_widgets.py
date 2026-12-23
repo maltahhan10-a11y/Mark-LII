@@ -106,6 +106,13 @@ return r'''
 
 
 def fetch_music():
+    if sys.platform == "win32":
+        from core.win import system
+        np_ = system.now_playing()
+        if not np_.get("title") or not np_.get("playing", True):
+            return None
+        return {"app": np_.get("app", ""), "name": np_["title"], "artist": np_.get("artist", ""),
+                "pos": float(np_.get("position") or 0), "dur": float(np_.get("duration") or 0), "at": time.monotonic()}
     out = subprocess.run(["osascript", "-e", _NOW_PLAYING], capture_output=True, text=True, timeout=4).stdout.strip()
     if not out:
         return None

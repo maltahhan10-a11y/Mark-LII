@@ -11,6 +11,7 @@ instead of firing its old action.
 """
 from __future__ import annotations
 
+import sys
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                              QVBoxLayout, QWidget)
@@ -114,8 +115,12 @@ class ControlsPage(QWidget):
         lay.addWidget(self._head("MICROPHONE & CAMERA"))
         self._seg(lay, "mute_mode", "Mute key", tuple((k, l) for k, l, _d in sc.MUTE_MODES), sc.mute_mode(self.cfg))
         self._mute_hint = self._hint(lay, "")
-        self._switch(lay, "prefer_builtin_mic", "Mac mic with AirPods",
-                     "Hear you on the MacBook's mic array instead of the AirPods' call-quality mic")
+        if sys.platform == "win32":
+            self._switch(lay, "prefer_builtin_mic", "PC mic with Bluetooth headphones",
+                         "Hear you on the PC's own mic instead of the headphones' call-quality mic")
+        else:
+            self._switch(lay, "prefer_builtin_mic", "Mac mic with AirPods",
+                         "Hear you on the MacBook's mic array instead of the AirPods' call-quality mic")
         self._switch(lay, "mic_autogain", "Boost a quiet voice", "Gentle auto-gain so soft speech is caught first time")
         self._seg(lay, "barge_in", "Talk over JARVIS to interrupt",
                   (("auto", "With headphones"), ("on", "Always"), ("off", "Never")),

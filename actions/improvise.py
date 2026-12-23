@@ -29,6 +29,7 @@ send_message tools and are not gated -- the user already said the words.
 from __future__ import annotations
 
 import re
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -81,6 +82,9 @@ def _lookup_email(name: str) -> str | None:
             end if
         end tell
     '''
+    if sys.platform == "win32":
+        from core.win import office
+        return office.address_of(name)
     ok, out = _im._run_applescript(script, timeout=10)
     out = (out or "").strip()
     return out if ok and "@" in out else None
@@ -117,6 +121,9 @@ def _normalise_channel(raw: str | None, to: str) -> str:
 # ── context for a reply ─────────────────────────────────────────────────────
 
 def _last_email_from(name: str) -> str:
+    if sys.platform == "win32":
+        from core.win import office
+        return office.last_from(name)
     err = _mail._check_macos()
     if err:
         return ""

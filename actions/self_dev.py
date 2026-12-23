@@ -48,6 +48,8 @@ JOURNAL = BASE / "config" / "self_dev" / "journal.json"
 # ── the rails ─────────────────────────────────────────────────────────────────
 PROTECTED = (
     "core/guardian.py", "core/touch_id.py", "core/confirm.py", "core/voice_gate.py",
+    "core/face_unlock.py", "core/win/hello.py", "core/win/curtain.py", "core/telegram.py", "core/mailbox.py",
+    "actions/face_id.py", "install.bat", "start.bat",
     "core/undo.py", "actions/guardian_control.py", "actions/voice_lock.py",
     "actions/self_dev.py", "tests/test_self_dev.py", "tests/test_guardian.py",
     "config/api_keys.json", "config/api_keys.example.json", "tools/build_app.sh",
@@ -489,6 +491,11 @@ def history() -> str:
 def restart(player=None) -> str:
     """Relaunch the app so new code loads. Confirmed on screen first."""
     def _do() -> str:
+        if sys.platform == "win32":
+            from core.win import relaunch
+            relaunch(BASE)
+            threading.Timer(1.0, lambda: os._exit(0)).start()
+            return "Restarting."
         app = Path.home() / "Applications" / "Jarvis.app"
         cmd = f"sleep 2; open -a '{app}'" if app.exists() else f"sleep 2; cd '{BASE}' && '{sys.executable}' main.py"
         subprocess.Popen(["/bin/bash", "-lc", cmd], start_new_session=True)

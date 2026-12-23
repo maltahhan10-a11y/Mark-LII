@@ -3,6 +3,8 @@
 # upgrade commit touched 550 lines of actions/dev_agent.py this way, of which
 # exactly three were real.
 * text=auto eol=lf
+# cmd.exe misreads labels in a batch file without CRLF.
+*.bat text eol=crlf
 
 # Binary — never touch.
 *.png binary

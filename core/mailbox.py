@@ -97,6 +97,23 @@ def search(query: str, count: int) -> list[str]:
         return _lines(box, data[0].split()[::-1][:count])
 
 
+def last_from(name: str, limit: int) -> str:
+    with _imap() as box:
+        box.select("INBOX", readonly=True)
+        who = re.sub(r'[\r\n"\\]', " ", name).strip()
+        _ok, data = box.search(None, "FROM", f'"{who}"')
+        ids = data[0].split()
+        if not ids:
+            return ""
+        _ok, data = box.fetch(ids[-1], "(BODY.PEEK[])")
+        m = email.message_from_bytes(data[0][1], policy=email.policy.default)
+        part = m.get_body(("plain", "html"))
+        text = part.get_content() if part else ""
+        if part is not None and part.get_content_type() == "text/html":
+            text = " ".join(re.sub(r"(?s)<(style|script).*?</\1>|<[^>]+>", " ", text).split())
+        return f"Subject: {m['Subject']}\nFrom: {m['From']}\nDate: {m['Date']}\n\n{text[:limit]}"
+
+
 def folders() -> list[str]:
     with _imap() as box:
         return [name for _flags, name in _folders(box)]

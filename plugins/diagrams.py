@@ -9,6 +9,7 @@ back to the model to fix, twice at most -- and saves:
     <title>.svg   for the web                   <title>.mmd   the source, editable
 in ~/Documents/JARVIS/Diagrams.
 """
+import sys
 import json
 import re
 import tempfile
@@ -128,6 +129,9 @@ h1:before{{content:"";display:block;width:56px;height:4px;border-radius:4px;marg
 
 
 def pdf_to_png(pdf: Path, png: Path, w: float, h: float, scale: float = 2.0) -> None:
+    if sys.platform != "darwin":
+        from core import pdf as pages
+        return pages.page_png(pdf, png, w * scale, h * scale)
     import Quartz
     from AppKit import NSBitmapImageRep, NSPNGFileType
     from Foundation import NSURL

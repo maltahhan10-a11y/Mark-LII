@@ -32,7 +32,7 @@ _EXT = {"word": "docx", "doc": "docx", "text": "txt", "markdown": "md",
 
 def _pretty(p: Path) -> str:
     try:
-        return "~/" + str(p.resolve().relative_to(Path.home()))
+        return "~/" + p.resolve().relative_to(Path.home().resolve()).as_posix()
     except Exception:
         return str(p)
 

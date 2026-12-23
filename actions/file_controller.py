@@ -331,7 +331,8 @@ def _open_with_system(target: Path, reveal: bool = False) -> bool:
             subprocess.run(args, check=True, capture_output=True, timeout=10)
         elif _OS == "Windows":
             if reveal:
-                subprocess.run(["explorer", "/select,", str(target)], timeout=10)
+                from core.opener import reveal as show
+                return show(target)
             else:
                 os.startfile(str(target))  # type: ignore[attr-defined]
         else:

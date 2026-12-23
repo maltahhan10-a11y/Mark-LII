@@ -23,12 +23,13 @@ _MODE_NAMES = {"d": "driving", "w": "walking", "r": "transit", "b": "cycling"}
 
 
 def _check_macos() -> str | None:
-    if platform.system() != "Darwin":
-        return "Apple Maps is only available on macOS."
     return None
 
 
 def _open_url(url: str) -> tuple[bool, str]:
+    if platform.system() != "Darwin":                # the same map, in the browser
+        from core.opener import open_path
+        return open_path(url.replace("maps://", "https://maps.apple.com/")), "the browser did not open"
     try:
         r = subprocess.run(
             ["open", url], capture_output=True, text=True, timeout=15

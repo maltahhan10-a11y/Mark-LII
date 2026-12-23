@@ -1,4 +1,5 @@
 #youtube_video.py
+import os
 import json
 import re
 import sys
@@ -66,7 +67,7 @@ def _open_url(url: str) -> None:
         elif is_linux():
             subprocess.Popen(["xdg-open", url])
         else:
-            subprocess.Popen(["cmd", "/c", "start", "", url], shell=False)
+            os.startfile(url)                       # cmd's start would cut the address at its first &
     except Exception as e:
         print(f"[YouTube] ⚠️ open_url failed: {e}")
 

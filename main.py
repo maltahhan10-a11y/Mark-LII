@@ -42,6 +42,10 @@ def _reexec_into_venv() -> None:
             py = here / env / name
             if py.exists() and str(py) != _sys.executable:
                 os.environ["MARKLII_REEXEC"] = "1"
+                if _platform.system() == "Windows":
+                    # execv there joins the arguments unquoted ("Mark LII" has
+                    # a space) and hands the console back while Jarvis runs.
+                    _sys.exit(_subprocess.call([str(py), "-X", "utf8", *_sys.argv]))
                 try:
                     os.execv(str(py), [str(py), *_sys.argv])
                 except OSError as exc:
@@ -57,6 +61,29 @@ def _reexec_into_venv() -> None:
 
 
 _reexec_into_venv()
+
+
+def _windows_start() -> None:
+    """Text files are UTF-8 here as on a Mac, and pythonw gets a log to write to.
+
+    Windows defaults to an old code page, which turns every accented letter in
+    a saved note or contact into something else. start.bat and the shortcuts
+    pass -X utf8; this covers a plain `python main.py`.
+    """
+    import os
+    if _sys.platform != "win32" or __name__ != "__main__":
+        return
+    if not _sys.flags.utf8_mode and os.environ.get("MARKLII_UTF8") != "1":
+        env = {**os.environ, "MARKLII_UTF8": "1", "PYTHONUTF8": "1"}
+        _sys.exit(_subprocess.call([_sys.executable, "-X", "utf8", *_sys.argv], env=env))
+    os.environ["PYTHONUTF8"] = "1"                   # and for the programs started from here
+    if _sys.stdout is None:
+        from core.win import log_path
+        out = open(log_path(fresh=True), "w", encoding="utf-8", buffering=1)
+        _sys.stdout = _sys.stderr = out
+
+
+_windows_start()
 
 
 # ── Nuclear: force CREATE_NO_WINDOW on EVERY subprocess call on Windows ───────
@@ -139,7 +166,7 @@ from actions.routines          import routine
 from actions.sketchlab         import sketchlab
 from actions.guardian_control  import guardian_control
 from core import guardian as _guardian
-from config import OWNER_CHECK as _OWNER_CHECK
+from config import OWNER_CHECK as _OWNER_CHECK, for_this_machine
 from actions import screen_agent as _screen_agent_mod
 from actions.public_data       import public_data
 from actions.imessage          import imessage
@@ -293,6 +320,44 @@ def _clean_transcript(text: str) -> str:
     text = _CTRL_RE.sub("", text)
     text = re.sub(r"[\x00-\x08\x0b-\x1f]", "", text)
     return text.strip()
+
+# What the tools named after Apple's apps are on a PC.
+_WINDOWS_TOOLS = {
+    "apple_notes": (
+        "The user's notes on this PC (Markdown files in Documents). List recent notes, read, search, create, list "
+        "folders. Use for ANY notes request."),
+    "apple_native": (
+        "The user's calendar and email on this PC (Outlook, a subscribed calendar, or the mail account in the config). "
+        "Calendar: list upcoming events, create events, search events. Mail: read recent emails, count unread, search, "
+        "create drafts (NEVER sends). Use for ANY calendar or email request. For to-dos and 'remind me' use "
+        "apple_reminders."),
+    "apple_reminders": (
+        "The user's to-do list and dated reminders on this PC; dated ones pop up when due. list open reminders "
+        "(optionally within N days or in one list), add one (with an optional due date and notes), mark one done, "
+        "delete one, search, list the lists. Use for ANY 'remind me to', to-do, task or shopping-list request. For a "
+        "one-off timed alert from the assistant itself use reminder instead."),
+    "imessage": (
+        "Text messages through the user's own phone. send puts the text on their paired phone as a card, ready to go: "
+        "THEY tap it to send, so say it is waiting on their phone, never that it was sent. Windows cannot read "
+        "messages from an iPhone, and says so if asked. add_contact / remove_contact / list_contacts keep the names "
+        "and numbers. For WhatsApp, Telegram and the like use send_message."),
+}
+
+
+def _tools_here(tools: list) -> list:
+    """The tool list as the model should read it on this machine."""
+    if sys.platform != "win32":
+        return tools
+
+    def reword(v):
+        if isinstance(v, dict):
+            return {k: reword(x) if k != "name" else x for k, x in v.items()}
+        if isinstance(v, list):
+            return [reword(x) for x in v]
+        return for_this_machine(v) if isinstance(v, str) else v
+    return [{**reword(t), **({"description": _WINDOWS_TOOLS[t["name"]]} if t["name"] in _WINDOWS_TOOLS else {})}
+            for t in tools]
+
 
 TOOL_DECLARATIONS = [
     {
@@ -918,6 +983,20 @@ TOOL_DECLARATIONS = [
                 "approved":    {"type": "BOOLEAN", "description": "For do: the user has said yes to an irreversible step"},
                 "max_steps":   {"type": "INTEGER", "description": "For do: step cap (default 30)"},
             },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "screen_share",
+        "description": (
+            "Keep watching the user's screen live while they work, so you can answer questions about it at any moment "
+            "without taking a new screenshot. start = when the user says 'watch my screen', 'share my screen with you', "
+            "'keep an eye on this while I work', 'follow along'. stop = 'stop watching', 'stop sharing'. Only on "
+            "request. For a single look use screen_process."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"action": {"type": "STRING", "description": "start | stop | status"}},
             "required": ["action"]
         }
     },
@@ -2133,14 +2212,15 @@ class JarvisLive:
         parts = [time_ctx, identity_ctx, delivery_ctx, surface_ctx]
         if mem_str:
             parts.append(mem_str)
-        parts.append(sys_prompt)
+        parts.append(for_this_machine(sys_prompt))
 
         cfg = dict(
             response_modalities=["AUDIO"],
             output_audio_transcription={},
             input_audio_transcription={},
             system_instruction="\n".join(parts),
-            tools=[{"function_declarations": TOOL_DECLARATIONS + self._plugin_registry.get_tool_declarations()}],
+            tools=[{"function_declarations": _tools_here(
+                TOOL_DECLARATIONS + self._plugin_registry.get_tool_declarations())}],
             # Hand back the handle captured from the last session_resumption
             # update. `handle=None` is exactly the old behaviour (ask for
             # handles, start fresh), so the first connect of a run is unchanged.
@@ -2350,6 +2430,9 @@ class JarvisLive:
                         f"telling them you are looking at their {_stall} right now. "
                         f"Do NOT describe or guess content — the actual image arrives in the NEXT message."
                     )
+
+            elif name == "screen_share":
+                result = self._share_screen(str(args.get("action") or "start").lower())
 
             elif name == "close_camera":
                 self.ui.stop_camera_stream()
@@ -2583,6 +2666,33 @@ class JarvisLive:
             id=fc.id, name=name,
             response={"result": result}
         )
+
+    def _share_screen(self, action: str) -> str:
+        """Start or stop letting the live model watch the screen."""
+        from core.screen_share import ScreenShare
+        on = self._screen_share is not None and self._screen_share.running
+        if action == "stop":
+            if on:
+                self._screen_share.stop()
+            self._screen_share = None
+            return "I've stopped watching the screen." if on else "I wasn't watching the screen."
+        if action == "status":
+            return "Watching the screen." if on else "Not watching the screen."
+        if on:
+            return "Already watching the screen."
+        loop = self._loop
+
+        def send(jpeg: bytes) -> None:
+            if self.session is not None:
+                asyncio.run_coroutine_threadsafe(live_config.send_frame(self.session, jpeg), loop).result(5)
+
+        def ended(why: str) -> None:
+            self.ui.write_log("SYS: Screen sharing ended" + (" after 20 minutes." if why == "time" else "."))
+
+        self._screen_share = ScreenShare(send, lambda: self.session is not None and not _guardian.state.held, ended).start()
+        self.ui.write_log("SYS: Jarvis can see the screen now. Say 'stop watching' to end it.")
+        return ("You now receive a picture of the user's screen whenever it changes. Do not narrate it. Use it to answer "
+                "what they ask, and speak up unasked only about something they clearly missed.")
 
     async def _send_realtime(self):
         while True:
@@ -3301,6 +3411,11 @@ class JarvisLive:
     async def run(self):
         self._loop = asyncio.get_event_loop()
         self._reconnect_event = asyncio.Event()
+        models.warm()                       # the first question should not wait for a handshake
+        if sys.platform == "win32":
+            from core.win import apps as _apps, uia as _uia
+            _apps.warm()
+            _uia.warm()
         self._start_guardian()
         if _LOCAL_ROUTER:
             # Loading 4B of weights takes seconds; do it now, in the
@@ -3359,6 +3474,13 @@ class JarvisLive:
         try:
             from dashboard.server import DashboardServer
             self._dashboard = DashboardServer()
+
+            def _card(act: dict) -> int:
+                """A text the user asked for, as a card on their phone (Windows)."""
+                return asyncio.run_coroutine_threadsafe(self._dashboard.phone_action(
+                    act["kind"], act["url"], act["label"], act["text"]), self._loop).result(10)
+            from actions.imessage import set_phone
+            set_phone(_card)
             self._dashboard.set_connect_callback(self._on_phone_connected)
             self._dashboard.set_approve_callback(self._approve_phone)
             asyncio.create_task(self._dashboard.serve())

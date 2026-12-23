@@ -22,6 +22,7 @@ evidence, so answers come from one fast model call.
 """
 from __future__ import annotations
 
+import sys
 import json
 import re
 import subprocess
@@ -63,6 +64,8 @@ def front_video() -> dict:
     out = {"app": app, "url": "", "title": "", "t": None}
     if not kind:
         return out
+    if sys.platform == "win32":
+        return _windows_video(out)
     # One osascript call for URL, title and the player clock (the last needs
     # "Allow JavaScript from Apple Events"; without it that part is just empty).
     js = "(()=>{const v=document.querySelector('video');return v?String(v.currentTime):''})()"
@@ -86,6 +89,29 @@ def front_video() -> dict:
     if out["t"] is None:                                   # ?t=90 / &t=1m30s in the URL
         q = parse_qs(urlparse(out["url"]).query).get("t", [""])[0]
         m = re.fullmatch(r"(?:(\d+)m)?(\d+)s?", q or "")
+        if m:
+            out["t"] = float(int(m.group(1) or 0) * 60 + int(m.group(2)))
+    return out
+
+
+def _windows_video(out: dict) -> dict:
+    """The same from the address bar and the media session, no browser add-on."""
+    from core.win import system, uia, windows
+    w = windows.foreground()
+    if w is None:
+        return out
+    out["url"] = uia.browser_url(w.hwnd)
+    if out["url"] and "://" not in out["url"]:
+        out["url"] = "https://" + out["url"]
+    title = re.sub(r"\s+[-\u2013\u2014]\s+(Google Chrome|Microsoft\W*Edge|Brave|Opera|Vivaldi|Chromium|"
+                   r"Mozilla Firefox|Arc)$", "", w.title)
+    out["title"] = re.sub(r"\s*-\s*YouTube$", "", title)
+    playing = system.now_playing()
+    # The session names the video; only trust its clock when it is this one.
+    if playing.get("title") and playing["title"].lower()[:30] in out["title"].lower():
+        out["t"] = playing.get("position")
+    if out["t"] is None:
+        m = re.fullmatch(r"(?:(\d+)m)?(\d+)s?", parse_qs(urlparse(out["url"]).query).get("t", [""])[0] or "")
         if m:
             out["t"] = float(int(m.group(1) or 0) * 60 + int(m.group(2)))
     return out

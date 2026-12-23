@@ -34,8 +34,10 @@ so the call reuses that rather than building a second, worse copy.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -142,6 +144,15 @@ def dial(number: str) -> tuple[bool, str]:
     number = (number or "").strip()
     if not _E164.match(number.replace(" ", "").replace("-", "")):
         return False, f"{number!r} is not a dialable number."
+    if sys.platform == "win32":
+        # Phone Link answers tel: links and dials on the paired phone.
+        try:
+            os.startfile("tel:" + re.sub(r"[^\d+]", "", number))
+        except OSError as exc:
+            return False, (f"Could not start the call: {exc}. Set up Phone Link first: open Phone Link on this PC, "
+                           "pair the phone, allow calls, and choose Phone Link for TEL links in "
+                           "Settings > Apps > Default apps.")
+        return True, ""
     try:
         subprocess.run(["open", f"tel://{number}"], check=True,
                        capture_output=True, timeout=15)
@@ -154,6 +165,9 @@ def dial(number: str) -> tuple[bool, str]:
 
 def hangup() -> str:
     """End whatever call is up. FaceTime owns the call, so ask it to quit."""
+    if sys.platform == "win32":
+        from core.win import chat
+        return "Call ended." if chat.phone_link_hang_up() else "I can't find the call. End it on the phone."
     script = 'tell application "FaceTime" to quit'
     try:
         subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10)

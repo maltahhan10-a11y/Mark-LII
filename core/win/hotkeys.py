@@ -35,7 +35,9 @@ if IS_WIN:
 
 def translate(spec) -> tuple[int, int] | None:
     """(keycode, modifiers) from core.hotkey.parse as (virtual key, MOD_ flags)."""
-    from core.hotkey import KEYCODES
+    from core.hotkey import KEYCODES, parse
+    if isinstance(spec, str):
+        spec = parse(spec)
     if spec is None:
         return None
     code, mods = spec

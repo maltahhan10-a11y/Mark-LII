@@ -69,6 +69,15 @@ def _write_config_key(key: str, value) -> None:
         pass
 
 
+def _windows_links() -> tuple:
+    """The PC's rows for ACTIVE LINKS: (label, set up?, service)."""
+    from core import mailbox
+    from core.win import office
+    outlook = office.has_outlook()
+    return (("Reminders", True, "Reminders"), ("Calendar", True, "Outlook" if outlook else "Calendar"),
+            ("Mail", outlook or mailbox.configured(), "Mail"), ("Notes", True, "Notes"))
+
+
 _DEFAULT_W, _DEFAULT_H = 980, 700
 _MIN_W,     _MIN_H     = 820, 580
 _LEFT_W  = 148
@@ -3925,11 +3934,19 @@ class MainWindow(QMainWindow):
             "rail": self._rail.toggle, "hide": lambda: self._apply_hub("hide"),
             "meeting": lambda: self.set_meeting_mode(not self._meeting),
             "graphics": self._cycle_graphics, "gestures": self._toggle_gestures,
-            "logs": lambda: subprocess.Popen(["open", str(Path.home() / "Library" / "Logs" / "Jarvis.log")]),
+            "logs": self._open_logs,
             "ask": self.ask_about_selection,
             "focus": self._toggle_focus, "agenda": self._show_agenda,
             "stop_tasks": self._stop_tasks,
         }.get(key[4:], lambda: None)()
+
+    def _open_logs(self) -> None:
+        from core.opener import open_path
+        if _OS == "Windows":
+            from core.win import log_path
+            open_path(log_path())
+        else:
+            open_path(Path.home() / "Library" / "Logs" / "Jarvis.log")
 
     def _stop_tasks(self, key: str = "*") -> None:
         """STOP from the TASKS view, the palette or the hotkey. GUI thread."""
@@ -4462,12 +4479,14 @@ class MainWindow(QMainWindow):
         second, and if the user refuses, the gesture engine still starts and
         simply reports that it has no camera.
         """
+        if _OS != "Darwin":
+            return                      # no per-program prompt; opening it here would only cost time
         try:
             import cv2
         except Exception:
             return
         try:
-            cam = int(get_camera_index()) if callable(globals().get("get_camera_index")) else 0
+            cam = int(_read_full_config().get("camera_index") or 0)
         except Exception:
             cam = 0
         cap = None
@@ -5100,7 +5119,7 @@ class MainWindow(QMainWindow):
             sh = Dispatch("WScript.Shell")
             sc = sh.CreateShortCut(lnk)
             sc.TargetPath       = target
-            sc.Arguments        = f'"{args}"'
+            sc.Arguments        = f'-X utf8 "{args}"'
             sc.WorkingDirectory = work_dir
             sc.Description      = "J.A.R.V.I.S AI Assistant"
             sc.IconLocation     = icon_loc
@@ -5115,7 +5134,7 @@ class MainWindow(QMainWindow):
             'Set ws = CreateObject("WScript.Shell")',
             f'Set sc = ws.CreateShortcut("{lnk}")',
             f'sc.TargetPath = "{target}"',
-            f'sc.Arguments = Chr(34) & "{args}" & Chr(34)',
+            f'sc.Arguments = "-X utf8 " & Chr(34) & "{args}" & Chr(34)',
             f'sc.WorkingDirectory = "{work_dir}"',
             'sc.Description = "J.A.R.V.I.S AI Assistant"',
             f'sc.IconLocation = "{icon_loc}"',
@@ -5647,11 +5666,13 @@ class MainWindow(QMainWindow):
                         _link_cfg.get("home_assistant_token"))
 
         _integrations = [
-            ("Reminders",   _OS == "Darwin",   "Apple Reminders"),
-            ("Calendar",    _OS == "Darwin",   "Apple Calendar"),
-            ("Mail",        _OS == "Darwin",   "Apple Mail"),
-            ("iMessage",    _OS == "Darwin",   "iMessage"),
-            ("Apple Notes", _OS == "Darwin",   "Apple Notes"),
+            *(_windows_links() if _OS == "Windows" else (
+                ("Reminders",   _OS == "Darwin",   "Apple Reminders"),
+                ("Calendar",    _OS == "Darwin",   "Apple Calendar"),
+                ("Mail",        _OS == "Darwin",   "Apple Mail"),
+                ("iMessage",    _OS == "Darwin",   "iMessage"),
+                ("Apple Notes", _OS == "Darwin",   "Apple Notes"),
+            )),
             ("Todoist",     _td_ok,            "Todoist"),
             ("Home Asst",   _ha_ok,            "Home Assistant"),
         ]
@@ -6157,7 +6178,7 @@ class MainWindow(QMainWindow):
                     pythonw = Path(sys.executable).parent / "pythonw.exe"
                     exe = str(pythonw if pythonw.exists() else sys.executable)
                     winreg.SetValueEx(reg, "JARVIS_AI", 0, winreg.REG_SZ,
-                                      f'"{exe}" "{script}"')
+                                      f'"{exe}" -X utf8 "{script}"')
                 winreg.CloseKey(reg)
             elif _OS == "Darwin":
                 plist_dir = Path.home() / "Library" / "LaunchAgents"
@@ -6526,7 +6547,7 @@ class MainWindow(QMainWindow):
         if not API_FILE.exists(): return False
         try:
             d = json.loads(API_FILE.read_text(encoding="utf-8"))
-            return bool(d.get("gemini_api_key")) and bool(d.get("os_system"))
+            return bool(d.get("gemini_api_key"))
         except Exception:
             return False
 
@@ -6546,7 +6567,7 @@ class MainWindow(QMainWindow):
     def _on_setup_done(self, key: str, os_name: str):
         os.makedirs(CONFIG_DIR, exist_ok=True)
         API_FILE.write_text(
-            json.dumps({"gemini_api_key": key, "os_system": os_name}, indent=4),
+            json.dumps({**_read_full_config(), "gemini_api_key": key, "os_system": os_name}, indent=4),
             encoding="utf-8",
         )
         self._ready = True

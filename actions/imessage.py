@@ -50,7 +50,7 @@ def _run_applescript(script: str, timeout: int = 15) -> tuple[bool, str]:
 def _load_contacts() -> dict[str, str]:
     try:
         if _CONTACTS_PATH.exists():
-            data = json.loads(_CONTACTS_PATH.read_text())
+            data = json.loads(_CONTACTS_PATH.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 return {k.lower(): v for k, v in data.items()}
     except Exception:
@@ -60,11 +60,13 @@ def _load_contacts() -> dict[str, str]:
 
 def _save_contacts(contacts: dict[str, str]) -> None:
     _CONTACTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    _CONTACTS_PATH.write_text(json.dumps(contacts, indent=4))
+    _CONTACTS_PATH.write_text(json.dumps(contacts, indent=4, ensure_ascii=False), encoding="utf-8")
 
 
 def _lookup_macos_contacts(name: str) -> str | None:
     """Search macOS Contacts.app for a phone number by name."""
+    if platform.system() != "Darwin":
+        return None
     safe_name = _escape(name)
     script = f'''
         tell application "Contacts"
@@ -122,7 +124,7 @@ def _resolve_contact(name_or_id: str) -> str:
         try:
             original = {}
             if _CONTACTS_PATH.exists():
-                original = json.loads(_CONTACTS_PATH.read_text())
+                original = json.loads(_CONTACTS_PATH.read_text(encoding="utf-8"))
             original[raw] = macos_result
             _save_contacts(original)
         except Exception:
@@ -141,7 +143,7 @@ def _add_contact(name: str, identifier: str) -> str:
     try:
         contacts = {}
         if _CONTACTS_PATH.exists():
-            contacts = json.loads(_CONTACTS_PATH.read_text())
+            contacts = json.loads(_CONTACTS_PATH.read_text(encoding="utf-8"))
         contacts[name.strip()] = identifier.strip()
         _save_contacts(contacts)
         return f"Contact saved: {name.strip()} → {identifier.strip()}"
@@ -156,7 +158,7 @@ def _remove_contact(name: str) -> str:
     try:
         if not _CONTACTS_PATH.exists():
             return f"Contact '{name}' not found."
-        contacts = json.loads(_CONTACTS_PATH.read_text())
+        contacts = json.loads(_CONTACTS_PATH.read_text(encoding="utf-8"))
         key_to_remove = None
         for k in contacts:
             if k.lower() == name.strip().lower():
@@ -175,7 +177,7 @@ def _list_contacts_action() -> str:
     try:
         if not _CONTACTS_PATH.exists():
             return "No saved contacts. Use add_contact to add name→phone mappings."
-        contacts = json.loads(_CONTACTS_PATH.read_text())
+        contacts = json.loads(_CONTACTS_PATH.read_text(encoding="utf-8"))
         if not contacts:
             return "No saved contacts. Use add_contact to add name→phone mappings."
         lines = ["Saved contacts:"]
@@ -189,9 +191,8 @@ def _list_contacts_action() -> str:
 # ── Send ─────────────────────────────────────────────────────────────────────
 
 def _send_imessage(to: str, message: str) -> str:
-    err = _check_macos()
-    if err:
-        return err
+    if platform.system() != "Darwin":
+        return _off_mac("send", {"to": to, "message": message})
 
     if not to or not message:
         return "Both recipient and message are required."
@@ -548,8 +549,46 @@ def _list_conversations(count: int = 15) -> str:
 
 # ── Main entry point ─────────────────────────────────────────────────────────
 
+# A PC has no Messages app. Texts leave from the user's own phone instead: main.py
+# puts the function here that shows a ready-to-send card on the paired phone.
+_phone_card = None
+
+
+def set_phone(card) -> None:
+    """Register `card(action) -> number of phones reached`."""
+    global _phone_card
+    _phone_card = card
+
+
+_PHONE_LINK = ("Texts are not stored on a PC. If Phone Link is set up with the phone, call screen_agent with "
+               "action='do' and text='Open Phone Link, go to Messages and {what}' to do it there.")
+
+
+def _off_mac(action: str, p: dict) -> str | None:
+    """The Windows (and Linux) answer for the actions that need Messages.app."""
+    if action == "send":
+        from actions import phone_link
+        card = phone_link.build({"action": "text", "who": p.get("to", ""), "message": p.get("message", "")})
+        if "error" in card or _phone_card is None:
+            return card.get("error") or phone_link.describe(card, 0)
+        reached = _phone_card(card)
+        if reached or platform.system() != "Windows":
+            return phone_link.describe(card, reached)
+        return phone_link.describe(card, 0) + " Or: " + _PHONE_LINK.format(
+            what=f"send {p.get('to')} this message: {p.get('message')}")
+    if action in ("read", "latest", "conversations", "watch"):
+        who = p.get("contact")
+        return _PHONE_LINK.format(what=f"read the latest messages{' from ' + who if who else ''}")
+    return None
+
+
 def imessage(parameters: dict, player=None) -> str:
     action = (parameters.get("action") or "").strip().lower()
+
+    if platform.system() != "Darwin":
+        answer = _off_mac(action, parameters)
+        if answer is not None:
+            return answer
 
     _ACTIONS = {
         "send":            lambda: _send_imessage(

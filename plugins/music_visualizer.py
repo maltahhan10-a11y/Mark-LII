@@ -8,6 +8,7 @@ plugins/native/scaudio helper, built with swiftc on first use; it needs the
 Screen Recording permission JARVIS already uses to see your screen).
 JARVIS's own voice is left out, so the orb doesn't dance to itself.
 """
+import sys
 import os
 import subprocess
 import threading
@@ -117,6 +118,36 @@ def _hops_from_helper(stop: threading.Event):
             pass
 
 
+def _hops_from_windows(stop: threading.Event):
+    """What the speakers play, through WASAPI loopback. No virtual cable needed."""
+    import pyaudiowpatch as pa
+    p = pa.PyAudio()
+    try:
+        dev = p.get_default_wasapi_loopback()
+        rate, ch = int(dev["defaultSampleRate"]), int(dev["maxInputChannels"])
+        size = max(1, round(HOP * rate / RATE))
+        s = p.open(format=pa.paFloat32, channels=ch, rate=rate, input=True, input_device_index=dev["index"],
+                   frames_per_buffer=size)
+        try:
+            quiet = np.zeros(HOP, np.float32)
+            while not stop.is_set():
+                # Loopback delivers nothing at all while nothing plays.
+                if s.get_read_available() < size:
+                    if stop.wait(HOP / RATE):
+                        break
+                    if s.get_read_available() < size:
+                        yield quiet
+                        continue
+                x = np.frombuffer(s.read(size, exception_on_overflow=False), np.float32).reshape(-1, ch).mean(axis=1)
+                yield x if size == HOP else np.interp(np.linspace(0, size - 1, HOP), np.arange(size), x).astype(np.float32)
+        finally:
+            s.close()
+    except (OSError, LookupError) as exc:
+        print(f"[music_visualizer] system audio unavailable: {exc}")
+    finally:
+        p.terminate()
+
+
 def _hops_from_device(dev: int, stop: threading.Event):
     import queue
     import sounddevice as sd
@@ -141,7 +172,8 @@ def _push(ctx, out: dict) -> None:
 
 def _run(ctx, stop: threading.Event) -> None:
     dev = _loopback_device()
-    hops = _hops_from_device(dev, stop) if dev is not None else _hops_from_helper(stop)
+    hops = (_hops_from_device(dev, stop) if dev is not None else _hops_from_windows(stop) if sys.platform == "win32"
+            else _hops_from_helper(stop))
     an, last_push, was = Analyzer(), 0.0, False
     for hop in hops:
         now = time.monotonic()

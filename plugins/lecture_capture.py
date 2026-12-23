@@ -16,6 +16,8 @@ import wave
 from datetime import datetime
 from pathlib import Path
 
+from core.opener import open_path
+
 PLUGIN = {
     "name": "lecture",
     "description": (
@@ -169,7 +171,7 @@ def run(parameters, player=None):
     if action == "open":
         try:
             last = json.loads((ctx.data_dir / "last.json").read_text())
-            subprocess.Popen(["open", last["notes"]])
+            open_path(last["notes"])
             return "Opened your last lecture notes."
         except (OSError, ValueError, KeyError):
             return "There are no lecture notes yet."

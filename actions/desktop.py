@@ -57,9 +57,6 @@ def _build_sandbox() -> dict:
         "os_path": os.path,  
     }
 
-    if _PYAUTOGUI:
-        sandbox["pyautogui"] = pyautogui
-
     if _OS == "Windows":
         try:
             import ctypes
@@ -158,12 +155,15 @@ def set_wallpaper(image_path: str) -> str:
             if path.suffix.lower() in {".webp", ".png"}:
                 try:
                     from PIL import Image
-                    bmp_path = Path(tempfile.mktemp(suffix=".bmp"))
+                    # Kept: Windows reads the file again at every sign-in.
+                    bmp_path = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "Jarvis" / "wallpaper.bmp"
+                    bmp_path.parent.mkdir(exist_ok=True)
                     Image.open(path).convert("RGB").save(bmp_path, "BMP")
                     path = bmp_path
                 except ImportError:
                     pass 
-            ctypes.windll.user32.SystemParametersInfoW(20, 0, str(path), 3)
+            if not ctypes.windll.user32.SystemParametersInfoW(20, 0, str(Path(path).resolve()), 3):
+                return f"Windows did not accept {path.name} as a wallpaper."
             return f"Wallpaper set: {path.name}"
 
         elif _OS == "Darwin":
@@ -235,6 +235,11 @@ def set_wallpaper_from_url(url: str) -> str:
         suffix = Path(url.split("?")[0]).suffix or ".jpg"
         tmp    = Path(tempfile.mktemp(suffix=suffix))
         urllib.request.urlretrieve(url, str(tmp))
+        if _OS == "Windows":
+            keep = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "Jarvis"
+            keep.mkdir(exist_ok=True)
+            tmp = tmp.replace(keep / f"wallpaper{suffix}")
+            return set_wallpaper(str(tmp))
         result = set_wallpaper(str(tmp))
         try:
             tmp.unlink()

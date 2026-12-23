@@ -1,4 +1,3 @@
-import json
 import subprocess
 import sys
 import time
@@ -30,13 +29,8 @@ def _base_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 def _get_os() -> str:
-    try:
-        cfg = json.loads(
-            (_base_dir() / "config" / "api_keys.json").read_text(encoding="utf-8")
-        )
-        return cfg.get("os_system", "windows").lower()
-    except Exception:
-        return "windows"
+    from config import get_os
+    return get_os()
 
 
 def _require_pyautogui():
@@ -141,6 +135,9 @@ def _search_in_app(query: str) -> None:
     time.sleep(1.0)
 
 def _desktop_send(app_name: str, receiver: str, message: str) -> str:
+    if sys.platform == "win32":
+        from core.win import chat
+        return chat.send(app_name, receiver, message)
     if not _open_app(app_name):
         return f"Could not open {app_name}."
 
@@ -156,6 +153,13 @@ def _desktop_send(app_name: str, receiver: str, message: str) -> str:
     return f"Message sent to {receiver} via {app_name}."
 
 def _send_whatsapp(receiver: str, message: str) -> str:
+    if sys.platform == "win32":
+        from actions.phone_link import _number_for
+        from core.win import chat
+        hit = _number_for(receiver)
+        # wa.me numbers carry their country code; without one it would reach a stranger.
+        if hit and hit[1].startswith("+"):
+            return chat.whatsapp_number(hit[1], hit[0], message)
     return _desktop_send("WhatsApp", receiver, message)
 
 def _send_telegram(receiver: str, message: str) -> str:

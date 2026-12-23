@@ -16,6 +16,7 @@ from actions import self_dev as sd
 
 @pytest.mark.parametrize("rel", [
     "core/guardian.py", "core/touch_id.py", "core/confirm.py", "core/voice_gate.py",
+    "core/face_unlock.py", "core/win/hello.py", "core/win/curtain.py", "actions/face_id.py",
     "actions/self_dev.py", "tests/test_self_dev.py", "config/api_keys.json",
     "tools/build_app.sh", ".git/config", "config/self_dev/journal.json",
     "brain/adapters_4b_v6/adapters.safetensors",

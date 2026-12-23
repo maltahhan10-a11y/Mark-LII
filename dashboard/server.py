@@ -39,6 +39,7 @@ try:
 except Exception:
     pass
 
+from config import MACHINE
 from dashboard.car import CarLink, mount as mount_car, timers as car_timers
 from dashboard.phone import (MANIFEST, ORB_FILES, TOKEN_TTL, TS_CERT, TS_KEY, DeviceRegistry, PairingBook,
                              RateLimiter, device_name, ensure_tailscale_cert, make_icons)
@@ -394,10 +395,10 @@ def _tailscale_ip() -> str:
     the tailnet's own authentication in front of the dashboard's. Nothing
     here installs or configures it -- it is just used when present.
     """
-    import shutil
+    from core.opener import tailscale
     import subprocess
-    exe = shutil.which("tailscale") or "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-    if not Path(exe).exists():
+    exe = tailscale()
+    if not exe:
         return ""
     try:
         out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=3)
@@ -495,7 +496,9 @@ def _ensure_certs() -> bool:
 
 
 def _read(name: str) -> str:
-    return (STATIC_DIR / name).read_text(encoding="utf-8")
+    from config import for_this_machine
+    text = (STATIC_DIR / name).read_text(encoding="utf-8")
+    return for_this_machine(text) if name.endswith(".html") else text
 
 
 # ── DashboardServer ───────────────────────────────────────────────────────────
@@ -762,7 +765,7 @@ class DashboardServer:
             self._limiter.clear(addr)
             pid = self._open_pairing(entered, req)
             if pid is None:
-                return JSONResponse({"ok": False, "error": "The Mac can't confirm pairing right now."}, status_code=503)
+                return JSONResponse({"ok": False, "error": f"The {MACHINE} can't confirm pairing right now."}, status_code=503)
             return JSONResponse({"ok": True, "pending": pid})
 
         @app.get("/api/pair-status")

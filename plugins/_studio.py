@@ -108,10 +108,8 @@ def pretty(p: Path) -> str:
 
 
 def open_file(p: Path) -> None:
-    try:
-        subprocess.Popen(["open", str(p)])
-    except Exception:
-        pass
+    from core.opener import open_path
+    open_path(p)
 
 
 def esc(s) -> str:

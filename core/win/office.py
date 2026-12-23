@@ -293,3 +293,39 @@ def mail_list_mailboxes() -> str:
             out += [f"{box.Name}: {box.Folders.Item(j).Name}" for j in range(1, box.Folders.Count + 1)]
         return "\n".join(out[:80]) or "No mailboxes found."
     return _mail(outlook, lambda mb: "\n".join(mb.folders()) or "No mailboxes found.")
+
+
+def address_of(name: str) -> str | None:
+    """An email address for a name from Outlook's address books."""
+    if not has_outlook():
+        return None
+    try:
+        who = _outlook().GetNamespace("MAPI").CreateRecipient(name)
+        if not who.Resolve():
+            return None
+        entry = who.AddressEntry
+        try:
+            address = entry.GetExchangeUser().PrimarySmtpAddress
+        except Exception:
+            address = entry.Address
+        return address if "@" in str(address) else None
+    except Exception:
+        return None
+
+
+def last_from(name: str, limit: int = 1200) -> str:
+    """The newest mail from someone, to answer it in context. '' when there is none."""
+    from core import mailbox
+    try:
+        if mailbox.configured():
+            return mailbox.last_from(name, limit)
+        if has_outlook():
+            items, n = _inbox(_outlook()), 0
+            m = items.GetFirst()
+            while m is not None and n < 1000:
+                if name.lower() in f"{getattr(m, 'SenderName', '')} {getattr(m, 'SenderEmailAddress', '')}".lower():
+                    return f"Subject: {m.Subject}\nFrom: {m.SenderName}\nDate: {m.ReceivedTime}\n\n{str(m.Body)[:limit]}"
+                m, n = items.GetNext(), n + 1
+    except Exception as exc:
+        print(f"[Mail] {exc}")
+    return ""

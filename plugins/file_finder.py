@@ -6,6 +6,7 @@ text...), so nothing is uploaded to build an index. Only your request, and a
 few hundred characters from the best dozen candidates for the final ranking,
 go to the model. Then "open the second one" / "show it in Finder".
 """
+import sys
 import json
 import re
 import subprocess
@@ -28,6 +29,8 @@ PLUGIN = {
 }
 HOME = Path.home()
 ROOTS = [HOME / "Documents", HOME / "Desktop", HOME / "Downloads", HOME / "Library" / "Mobile Documents" / "com~apple~CloudDocs"]
+if sys.platform == "win32":
+    ROOTS = ROOTS[:3] + [HOME / "OneDrive", HOME / "iCloudDrive"]
 KINDS = {"pdf": ["com.adobe.pdf"], "word": ["org.openxmlformats.wordprocessingml.document", "com.microsoft.word.doc", "com.apple.iwork.pages.sffpages"],
          "slides": ["org.openxmlformats.presentationml.presentation", "com.apple.iwork.keynote.sffkey"],
          "sheet": ["org.openxmlformats.spreadsheetml.sheet", "com.apple.iwork.numbers.sffnumbers", "public.comma-separated-values-text"],
@@ -69,6 +72,9 @@ def _q(s: str) -> str:
 
 
 def spotlight(keyword: str, kind: str = "any", since_days=None, limit: int = 120) -> list[str]:
+    if sys.platform == "win32":
+        from core.win import search
+        return search.find(keyword, [r for r in ROOTS if r.exists()], kind, since_days, limit)
     cond = f'(kMDItemTextContent == "*{_q(keyword)}*"cd || kMDItemDisplayName == "*{_q(keyword)}*"cd)'
     if kind in KINDS:
         cond += " && (" + " || ".join(f'kMDItemContentTypeTree == "{t}"' for t in KINDS[kind]) + ")"
@@ -109,10 +115,8 @@ def snippet(path: str, n: int = 420) -> str:
     ext = p.suffix.lower()
     try:
         if ext == ".pdf":
-            import Quartz
-            from Foundation import NSURL
-            d = Quartz.PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(path))
-            txt = (d.string() or "")[:4000] if d else ""
+            from core import pdf
+            txt = pdf.text(path, 4000)
         elif ext == ".docx":
             import docx
             txt = " ".join(par.text for par in docx.Document(path).paragraphs[:60])
@@ -161,7 +165,8 @@ def run(parameters, player=None):
             hit = LAST[max(1, int(p.get("pick") or 1)) - 1]
         except (IndexError, ValueError, TypeError):
             return "Find something first, then tell me which one."
-        subprocess.Popen(["open", "-R", hit["path"]] if action == "reveal" else ["open", hit["path"]])
+        from core import opener
+        opener.reveal(hit["path"]) if action == "reveal" else opener.open_path(hit["path"])
         return f"{'Showing' if action == 'reveal' else 'Opening'} {hit['name']}."
     query = str(p.get("query") or "").strip()
     if not query:

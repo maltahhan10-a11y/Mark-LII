@@ -1,7 +1,7 @@
 {
     "gemini_api_key": "",
     "gemini_api_key_fallbacks": [],
-    "os_system": "mac",
+    "os_system": "",
     "input_device": "",
     "output_device": "",
     "assistant_name": "",
@@ -35,5 +35,17 @@
     "call_bridge_output": "",
     "hf_token": "",
     "local_router": true,
-    "local_first": true
+    "local_first": true,
+    "face_unlock": "auto",
+    "face_unlock_liveness": "unlock",
+    "guardian_lock": "curtain",
+    "telegram_bot_token": "",
+    "telegram_chat_id": "",
+    "live_thinking_level": "MINIMAL",
+    "notes_folder": "",
+    "calendar_ics_urls": [],
+    "mail_address": "",
+    "mail_password": "",
+    "mail_imap_host": "",
+    "mail_smtp_host": ""
 }

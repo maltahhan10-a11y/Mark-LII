@@ -8,12 +8,15 @@ folder two levels deep, and Spotlight lists the biggest files; the result is dra
 per folder, sized by bytes, with its biggest children inside -- saved to
 ~/Pictures/JARVIS/Disk Map.png and shown on the Holo Desk.
 """
+import sys
 import os
 import shutil
 import subprocess
 import threading
 import time
 from pathlib import Path
+
+from core.opener import open_path
 
 PLUGIN = {
     "name": "disk_map",
@@ -60,8 +63,12 @@ def _du(path: Path, timeout: float) -> dict | None:
 def big_files(root: Path, limit: int = 15) -> list[tuple[int, str]]:
     """The largest files, from Spotlight's index (instant, no walking)."""
     try:
-        out = subprocess.run(["mdfind", "-onlyin", str(root), "kMDItemFSSize > 104857600"], capture_output=True, text=True,
-                             timeout=10).stdout.splitlines()
+        if sys.platform == "win32":
+            from core.win import search
+            out = search.larger_than(104857600, root)
+        else:
+            out = subprocess.run(["mdfind", "-onlyin", str(root), "kMDItemFSSize > 104857600"], capture_output=True, text=True,
+                                 timeout=10).stdout.splitlines()
     except Exception:
         return []
     sized = []
@@ -200,7 +207,7 @@ def run(parameters, player=None):
             return "No single file over 50 MB here."
         return "Biggest files: " + "; ".join(f"{Path(f).name} ({human(s)}, in {Path(f).parent.name})" for s, f in big[:8]) + "."
     png = render_png(tree, Path.home() / "Pictures" / "JARVIS" / "Disk Map.png")
-    threading.Thread(target=lambda: subprocess.run(["open", str(png)]), daemon=True).start()
+    threading.Thread(target=lambda: open_path(png), daemon=True).start()
     top = "; ".join(f"{k['name']} {human(k['size'])}" for k in tree["kids"][:5])
     u = shutil.disk_usage("/")
     return (f"{tree['name']} uses {human(tree['size'])}{'' if complete else ' (and counting -- it is big, this is a partial scan)'}. "

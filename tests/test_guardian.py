@@ -23,6 +23,7 @@ class _World:
         self.messages = []
         cfg = {"owner_name": "Mohammad Altahhan", "owner_phone": "+10000000000",
                "guardian_enabled": True, **(cfg or {})}
+        monkeypatch.setattr(g, "_WIN", False)     # the PC's own path is in test_guardian_windows.py
         monkeypatch.setattr(g, "_cfg", lambda: cfg)
         monkeypatch.setattr(g, "owner_faces", lambda: ["Muhammad"])
         monkeypatch.setattr(g, "look", lambda: (self.sees.pop(0) if self.sees else [], None))
@@ -105,6 +106,7 @@ def test_disabled_guardian_does_nothing(monkeypatch):
 
 
 def test_unlock_without_a_stored_password_explains_how(monkeypatch):
+    monkeypatch.setattr(g, "_WIN", False)
     monkeypatch.setattr(g, "keychain_password", lambda: "")
     out = g.unlock_screen()
     assert "security add-generic-password" in out
@@ -141,6 +143,8 @@ def test_lock_screen_holds_jarvis_even_when_the_screen_will_not_lock(monkeypatch
 
 def test_a_keyboard_unlock_clears_the_guardian(monkeypatch):
     import time as _t
+    monkeypatch.setattr(g, "_WIN", False)
+    monkeypatch.setattr(sys, "platform", "darwin")   # only a Mac is asked to lock here
     monkeypatch.setattr(g, "_try_lock", lambda: True)
     monkeypatch.setattr(g, "_push", lambda msg: None)
     answers = iter([True, False])

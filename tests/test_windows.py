@@ -120,7 +120,7 @@ def test_hotkeys_register_and_fire():
     from core.win.hotkeys import GlobalHotkey, translate
     assert translate("ctrl+alt+f9") is not None
     fired = threading.Event()
-    hk = GlobalHotkey(fired.set, "ctrl+alt+f9")
+    hk = GlobalHotkey("ctrl+alt+f9", fired.set)
     assert hk.start()
     time.sleep(0.3)
     winput.hotkey("ctrl", "alt", "f9")

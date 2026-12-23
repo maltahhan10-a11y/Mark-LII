@@ -11,6 +11,8 @@ and every real tool is either listed or deliberately hidden.
 """
 from __future__ import annotations
 
+import sys
+
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
@@ -48,6 +50,8 @@ CATALOGUE: tuple[tuple[str, str, str, str, str, tuple[str, ...]], ...] = (
      ("Open YouTube", "Go to my school portal")),
     ("screen_agent", "Do it on screen", "🖱", "Computer", "Understands what's on screen and clicks, types and scrolls.",
      ("Click the submit button", "Fill this form with my details")),
+    ("screen_share", "Watch my screen", "◎", "Computer", "Keeps seeing your screen while you work, until you say stop.",
+     ("Watch my screen while I do this", "Stop watching my screen")),
     ("computer_control", "Keyboard & mouse", "⌨", "Computer", "Typing, hotkeys, scrolling and clicks.",
      ("Type 'see you at 6'", "Press command shift 4")),
     ("undo", "Undo", "↺", "Computer", "Reverse the last change JARVIS made.", ("Undo that",)),
@@ -113,6 +117,21 @@ CATALOGUE: tuple[tuple[str, str, str, str, str, tuple[str, ...]], ...] = (
     ("self_dev", "Self-improvement", "⚙", "JARVIS", "Checks its own systems; proposes fixes you confirm.",
      ("Check your systems", "Improve how you handle timers")),
 )
+if sys.platform == "win32":
+    # The same tools, as they are on a PC: (name, what it does, example phrases or None to keep them).
+    _HERE = {
+        "apple_reminders": ("Reminders", "Your to-do list. Dated ones pop up on time.", None),
+        "apple_native": ("Calendar & Mail", "Read your calendar, draft mail (never sends on its own).", None),
+        "apple_notes": ("Notes", "Search, read and create notes in Documents.", None),
+        "imessage": ("Texts", "Puts a text on your phone, ready for you to send.", ("Text Mom I'm on my way",)),
+        "guardian": ("Guardian", "Face ID opens JARVIS. Anyone else finds the PC locked.",
+                     ("Lock my PC", "Who's at my computer?", "Set up Face ID")),
+        "computer_control": ("Keyboard & mouse", "Typing, hotkeys, scrolling and clicks.",
+                             ("Type 'see you at 6'", "Press Windows shift S")),
+    }
+    CATALOGUE = tuple((t, *(_HERE[t][:1]), g, c, _HERE[t][1], _HERE[t][2] or ex) if t in _HERE else (t, n, g, c, d, ex)
+                      for t, n, g, c, d, ex in CATALOGUE)
+
 # Real tools deliberately not shown as cards (internal, or covered by another card).
 HIDDEN = {"recall_memory", "close_camera", "reminder", "shutdown_jarvis"}
 CATEGORIES = ("All", "Everyday", "Computer", "Messages", "Create", "Knowledge", "Personal", "JARVIS", "Plugins")

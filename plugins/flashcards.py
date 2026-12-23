@@ -90,10 +90,8 @@ def _source_text(source: str) -> str:
     if not p.exists():
         raise ValueError(f"I can't find {s}")
     if p.suffix.lower() == ".pdf":
-        import Quartz
-        from Foundation import NSURL
-        doc = Quartz.PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(str(p)))
-        return (doc.string() or "")[:30000] if doc else ""
+        from core import pdf
+        return pdf.text(p)
     if p.suffix.lower() == ".docx":
         import docx
         return "\n".join(par.text for par in docx.Document(str(p)).paragraphs)[:30000]

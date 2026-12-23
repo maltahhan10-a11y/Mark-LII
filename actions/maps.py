@@ -11,8 +11,10 @@ hub's own map (Globe tab -> MAP), never Apple Maps unless asked for by name.
 """
 from __future__ import annotations
 
-import subprocess
 from urllib.parse import urlencode
+
+from config import MACHINE
+from core.opener import open_path
 
 from actions import maps_core as mc
 
@@ -84,14 +86,14 @@ def maps(parameters: dict | None = None, player=None) -> str:
 
     if action == "where":
         loc = mc.location()
-        how = {"device": "from your Mac's location", "home": "your saved Home (no live fix yet)",
+        how = {"device": f"from your {MACHINE}'s location", "home": "your saved Home (no live fix yet)",
                "ip": "roughly, from your internet connection"}.get(loc["source"], "")
         return f"You're at {loc['lat']:.5f}, {loc['lon']:.5f} -- {how}."
 
     if action == "apple_maps":
         dest = str(p.get("destination") or p.get("query") or "").strip()
         q = {"daddr": dest} if p.get("destination") else {"q": dest}
-        subprocess.Popen(["open", "https://maps.apple.com/?" + urlencode(q)])
+        open_path("https://maps.apple.com/?" + urlencode(q))
         return f"Opened Apple Maps for {dest}."
 
     return f"Unknown maps action '{action}'."

@@ -12,6 +12,7 @@ Results land in ~/Documents/JARVIS/Models -- the Holo Desk's 3D MODEL display
 shows the newest one -- and open in Blender / OpenSCAD / FreeCAD / Preview.
 Installing OpenSCAD or FreeCAD (Homebrew) waits for your confirmation.
 """
+import sys
 import json
 import math
 import re
@@ -33,6 +34,13 @@ except ImportError:
 APPS = {"openscad": ["/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD", "openscad"],
         "freecad": ["/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd", "/Applications/FreeCAD.app/Contents/MacOS/FreeCADCmd", "freecadcmd"],
         "blender": ["/Applications/Blender.app/Contents/MacOS/Blender", "blender"]}
+if sys.platform == "win32":
+    from core.opener import program as _program
+    APPS = {"openscad": [_program("openscad", windows=("OpenSCAD*/openscad.com", "OpenSCAD*/openscad.exe"))],
+            "freecad": [_program("freecadcmd", windows=("FreeCAD*/bin/freecadcmd.exe", "Programs/FreeCAD*/bin/freecadcmd.exe"))],
+            "blender": [_program("blender", windows=("Blender Foundation/Blender*/blender.exe",))]}
+    APPS = {k: [p for p in v if p] for k, v in APPS.items()}
+WINGET = {"openscad": "OpenSCAD.OpenSCAD", "freecad": "FreeCAD.FreeCAD"}
 CASKS = {"openscad": "openscad", "freecad": "freecad"}
 
 PLUGIN = {
@@ -56,7 +64,7 @@ LAST: dict = {}
 
 def find(app: str) -> str | None:
     for c in APPS.get(app, []):
-        if "/" in c and Path(c).exists():
+        if ("/" in c or "\\" in c) and Path(c).exists():
             return c
         if "/" not in c and shutil.which(c):
             return shutil.which(c)
@@ -238,8 +246,16 @@ def open_in(app: str, path: Path) -> str:
         if not find(app):
             return f"{app.title()} isn't installed -- say 'install {app}' and confirm, and I'll set it up."
         target = path.with_suffix(".scad") if app == "openscad" and path.with_suffix(".scad").exists() else path
-        subprocess.Popen(["open", "-a", "OpenSCAD" if app == "openscad" else "FreeCAD", str(target)])
+        if sys.platform == "win32":
+            exe = Path(find(app))
+            window = exe.with_name("openscad.exe" if app == "openscad" else "FreeCAD.exe")
+            subprocess.Popen([str(window if window.exists() else exe), str(target)])
+        else:
+            subprocess.Popen(["open", "-a", "OpenSCAD" if app == "openscad" else "FreeCAD", str(target)])
         return f"Opening {target.name} in {app.title()}."
+    if sys.platform != "darwin":
+        from core.opener import open_path
+        return f"Showing {path.name}." if open_path(path) else f"Nothing here opens {path.suffix} files. It's at {path}."
     subprocess.Popen(["qlmanage", "-p", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return f"Showing {path.name} in Quick Look (drag to rotate)."
 
@@ -258,6 +274,16 @@ def run(parameters, player=None):
         if find(eng):
             return f"{eng.title()} is already installed."
         from core import confirm
+        if sys.platform == "win32":
+            cmd = ["winget", "install", "--id", WINGET[eng], "-e", "--silent", "--accept-package-agreements",
+                   "--accept-source-agreements"]
+
+            def install():
+                subprocess.run(cmd, capture_output=True, timeout=1800)
+                pattern = {"openscad": ("OpenSCAD*/openscad.com",), "freecad": ("FreeCAD*/bin/freecadcmd.exe",)}[eng]
+                APPS[eng] = [p for p in [_program(eng, windows=pattern)] if p]
+                return f"{eng.title()} installed." if find(eng) else f"Installing {eng} didn't finish."
+            return confirm.request(f"install:{eng}", f"Install {eng.title()} (winget)", "Runs: " + " ".join(cmd), install)
         return confirm.request(f"install:{eng}", f"Install {eng.title()} (Homebrew)",
                                f"Runs: brew install --cask {CASKS[eng]}",
                                lambda: (subprocess.run(["brew", "install", "--cask", CASKS[eng]], capture_output=True, timeout=1800),

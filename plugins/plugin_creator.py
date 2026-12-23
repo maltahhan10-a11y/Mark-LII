@@ -29,6 +29,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from config import OWNER_CHECK
+
 try:
     from plugins import _studio as S
 except ImportError:
@@ -39,7 +41,7 @@ except ImportError:
 PLUGINS = Path(__file__).resolve().parent
 BASE = PLUGINS.parent
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{2,40}$")
-BANNED_IMPORTS = ("core.guardian", "core.touch_id", "core.confirm", "core.voice_gate", "core.undo", "core.plugin_loader",
+BANNED_IMPORTS = ("core.guardian", "core.touch_id", "core.face_unlock", "core.win", "core.telegram", "core.mailbox", "core.confirm", "core.voice_gate", "core.undo", "core.plugin_loader",
                   "core.plugin_host", "actions.self_dev", "actions.guardian_control", "actions.voice_lock",
                   "memory.config_manager", "plugins.plugin_creator", "keyring")
 JS_BANNED = (r"\bfetch\(", r"XMLHttpRequest", r"WebSocket", r"\beval\(", r"new\s+Function\(", r"import\(")
@@ -59,7 +61,7 @@ PLUGIN = {
 }
 _CTX = None
 
-GUIDE = """You write plugins for JARVIS, a Python 3.14 / PyQt6 desktop assistant (macOS). A plugin is ONE Python file:
+GUIDE = """You write plugins for JARVIS, a Python 3.14 / PyQt6 desktop assistant (""" + ("Windows 11" if sys.platform == "win32" else "macOS") + """). A plugin is ONE Python file:
   PLUGIN = {"name": "snake_case", "description": "when the voice model should call it (and when NOT)",
             "parameters": {"type": "OBJECT", "properties": {"arg": {"type": "STRING", "description": "..."}}}}
   def run(parameters, player=None) -> str        # optional: a voice tool; return a short sentence to speak; never raise
@@ -75,7 +77,7 @@ page ctx has THREE, scene, rig, R (the reactor; R.parts: core, heart, shield, sp
 color, energy, level, amp, mode. Clean up everything you add in disable().
 Rules: stdlib + numpy + PyQt6 + urllib only; keyless public APIs only; store data under ctx.data_dir or
 ~/Documents/JARVIS; NEVER touch JARVIS's own files, settings or keys; no subprocess/shell unless the idea truly needs it
-(e.g. osascript); no eval/exec; handle every error and return a friendly sentence; under 300 lines; clean, commented."""
+(e.g. """ + ("powershell" if sys.platform == "win32" else "osascript") + """); no eval/exec; handle every error and return a friendly sentence; under 300 lines; clean, commented."""
 
 
 def _made(ctx) -> dict:
@@ -182,7 +184,7 @@ def create(ctx, idea: str, name: str = "", previous: str = "") -> str:
         _save_made(ctx, made)
         caps = f" It needs: {', '.join(soft)}." if soft else ""
         return (f"I wrote the plugin '{n}': {d.get('summary', '')}.{caps} It's OFF until you approve it -- tell the user "
-                f"to say 'approve the {n} plugin' (they'll confirm with Touch ID).")
+                f"to say 'approve the {n} plugin' (they'll confirm with {OWNER_CHECK}).")
     return f"I couldn't write a safe, working plugin for that ({fix[:160]})."
 
 

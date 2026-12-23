@@ -442,7 +442,48 @@ Each layer can be switched off in `config/api_keys.json`:
 
 ---
 
+## 🪟 The Windows Edition
+
+The same Jarvis with a native Windows layer underneath (`core/win/`): no AppleScript stand-ins, no PowerShell in the hot path.
+
+**Install.** Windows 10 or 11. Double-click `install.bat`, then start Jarvis from the desktop shortcut or `start.bat`. It uses Python 3.12 in its own `venv` and offers to install it if missing. Paste your Gemini API key when asked.
+
+**Face ID.** Say *"set up Face ID"*. From then on every launch checks your face, and until that passes nothing listens and no tool runs.
+
+| `face_unlock` | What happens |
+|---|---|
+| `auto` (default) | Windows Hello when a face is enrolled there, otherwise the webcam |
+| `hello` | Windows Hello only. With an infrared camera it reads depth, so a photo fails. Windows also accepts your PIN or fingerprint in the same prompt, and no program can turn that off |
+| `camera` | Any webcam. Before unlocking it asks for a head turn in a random direction, which a photo cannot do. A video made for the purpose might still pass, so use Hello where it matters |
+| `off` | No face check |
+
+If it isn't you, the screen is covered and your phone is asked. To connect the phone, make a bot with @BotFather, put its token in `telegram_bot_token`, and say *"connect my Telegram"*. DENY sends the PC to the real Windows lock screen, which only a sign-in at the PC can open. Set `guardian_lock` to `windows` to use that screen from the start.
+
+**What is different from the Mac.**
+
+| On a Mac | On Windows |
+|---|---|
+| Apple Notes | Markdown files in `Documents\Jarvis Notes` (`notes_folder` moves them) |
+| Reminders | Jarvis's own list, with pop-ups from the Task Scheduler |
+| Calendar, Mail | Classic Outlook if installed; otherwise `calendar_ics_urls` and `mail_address` + `mail_password` (an app password) |
+| iMessage | Your paired phone gets the text as a card and you tap send. Windows cannot read iMessages |
+| Calls | Phone Link, after you pair your phone with it |
+| Ctrl/Cmd shortcuts | The same ones on Ctrl. Settings shows the keys |
+
+**Speed.** The screen agent reads the picture and the program's own controls at the same time, clicks controls by number, starts each action while the rest of the plan is still arriving, and does several steps per look. *"Watch my screen"* keeps a live view going, sending a frame only when something changed. Measure your own machine:
+
+```bash
+python tools/bench_screen.py
+python tools/bench_screen.py "open Notepad and type hello"
+```
+
+`live_thinking_level` (`MINIMAL`, `LOW`, `MEDIUM`, `HIGH`) trades reply speed for deeper thought.
+
+---
+
 ## ⚡ Quick Start
+
+On Windows, use `install.bat` and `start.bat` (see above). Anywhere:
 
 ```bash
 git clone https://github.com/FatihMakes/Mark-LII.git
@@ -474,6 +515,8 @@ Mark LII/
 ├── main.py                   # Core loop — Gemini Live session, audio I/O, live audio levels, tool dispatch
 ├── ui.py                     # PyQt6 HUD — reactive waveform, boot animation, log panel, plugin manager, camera feed
 ├── setup.py                  # First-run configuration wizard
+├── install.bat · start.bat   # Windows: set up once, then start
+├── core/win/                 # Windows layer: input, windows, controls, Hello, lock, notes, Outlook
 ├── plugins/
 │   └── _template.py          # Copy this to write a new plugin — one file, drop in, done
 ├── actions/
