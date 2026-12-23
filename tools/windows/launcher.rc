@@ -1,0 +1,25 @@
+#include <winver.h>
+1 ICON "..\\..\\config\\jarvis.ico"
+1 24 "launcher.manifest"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 52,0,0,0
+PRODUCTVERSION 52,0,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Jarvis"
+      VALUE "ProductName", "Jarvis"
+      VALUE "FileVersion", "52.0"
+      VALUE "ProductVersion", "52.0"
+      VALUE "OriginalFilename", "Jarvis.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

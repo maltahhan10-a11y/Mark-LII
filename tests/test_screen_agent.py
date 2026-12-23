@@ -22,7 +22,7 @@ class _Fake:
         self.replies = list(replies)
         self.prompts = []
         self.did = []
-        monkeypatch.setattr(sa, "_capture", lambda: (b"img", "image/jpeg", (1280, 800)))
+        monkeypatch.setattr(sa, "_capture", lambda sharp=False: (b"img", "image/jpeg", (1280, 800)))
         monkeypatch.setattr(sa, "_screen_size", lambda: (1440, 900))
         monkeypatch.setattr(sa, "_PYAUTOGUI", True)
         monkeypatch.setattr(sa, "STEP_SETTLE_S", 0.0)
@@ -265,3 +265,92 @@ def test_points_follow_the_watched_monitor(monkeypatch):
     monkeypatch.setattr(sa, "_view", (-1920, 200, 1920, 1080))
     assert sa.to_screen(0, 0) == (-1920, 200)
     assert sa.to_screen(500, 500) == (-960, 740)
+
+
+# ── fast paths and what must not be mistaken ────────────────────────────────
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("said,ident", [
+    ("click Save", 1), ("please click the Save button.", 1), ("press 'Save as'", 2), ("tap on Find", 3),
+    ("click the blue Save button", None), ("click Save and close it", None), ("click Open", None), ("save", None)])
+def test_a_control_named_outright_needs_no_model(said, ident):
+    snap = _snapshot("&Save", "Save as...", "Find Ctrl+F", "Open", "Open")
+    step = sa._named(said, snap)
+    assert (step["id"] if step else None) == ident
+
+
+def test_a_named_click_goes_straight_through(monkeypatch):
+    f = _Fake(monkeypatch, [])
+    f.snap = _snapshot("Cancel", "Next")
+    assert sa.do("click Next") == "Done. Clicked 'Next'."
+    assert f.prompts == [] and f.did == [("click", 220, 60, "left", 1)]
+
+
+def test_a_named_delete_still_asks(monkeypatch):
+    f = _Fake(monkeypatch, ['{"thought": "press Delete", "action": "click", "id": 1}'])
+    f.snap = _snapshot("Delete")
+    assert sa.do("click Delete").startswith("[NEEDS_USER]") and f.did == []
+
+
+def test_signing_in_is_not_signing(monkeypatch):
+    assert not sa._IRREVERSIBLE.search("press 'Sign in'") and sa._IRREVERSIBLE.search("sign the contract")
+
+
+def test_spelled_out_requests(monkeypatch):
+    monkeypatch.setattr(sa, "_WIN", True)
+    assert sa._spelled("press ctrl+s")["keys"] == "ctrl+s" and sa._spelled("press enter")["keys"] == "enter"
+    assert sa._spelled("press stop") is None and sa._spelled("press save") is None
+    assert sa._spelled("scroll down a lot") == {"action": "scroll", "direction": "down", "amount": 12}
+    assert sa._spelled('type "hello there"')["text"] == "hello there"
+
+
+def test_a_video_does_not_hold_up_the_next_step(monkeypatch):
+    import numpy as np
+    import time
+    n = [0]
+
+    def screen():
+        n[0] += 1
+        px = np.zeros((40, 40), np.uint8)
+        px[:10, :10] = n[0] * 40 % 256              # plays all the time
+        px[30, 5:35] = 255 if n[0] > 4 else 0       # what the step did
+        return px
+    monkeypatch.setattr(sa, "_thumb", screen)
+    sa._stop.clear()
+    busy = sa._busy_parts(screen(), screen())
+    assert busy[:10, :10].all() and not busy[20:].any()
+    t = time.monotonic()
+    assert sa._settle(screen(), busy) and time.monotonic() - t < 0.4
+
+
+def test_a_menu_over_the_target_drops_the_click(monkeypatch):
+    import numpy as np
+    monkeypatch.setattr(sa, "_view", (0, 0, 800, 800))
+    a, b = np.zeros((100, 100), np.uint8), np.zeros((100, 100), np.uint8)
+    b[45:55, 40:60] = 200
+    assert sa._covered(a, b, {"x": 500, "y": 500}, None)
+    assert not sa._covered(a, b, {"x": 100, "y": 100}, None)
+
+
+def test_long_pages_list_what_the_goal_names():
+    snap = _snapshot(*[f"Item {i}" for i in range(200)], "Refund policy")
+    text = snap.describe(limit=50, goal="open the refund page")
+    assert "Refund policy" in text and "151 more" in text
+
+
+def test_a_silent_model_gets_company(monkeypatch):
+    import time
+    from core import models
+    monkeypatch.setattr(models, "_routes", lambda task, api_key="": [("slow", "k", 1), ("quick", "k", 1)])
+
+    def walk(task, routes, *a):
+        if routes[0][0] == "slow":
+            time.sleep(1.0)
+        yield routes[0][0]
+        yield "!"
+    monkeypatch.setattr(models, "_walk", walk)
+    t = time.monotonic()
+    assert "".join(models.stream("operate", [], hedge=0.05)) == "quick!" and time.monotonic() - t < 0.6
+    assert "".join(models.stream("operate", [], hedge=5)) == "slow!"

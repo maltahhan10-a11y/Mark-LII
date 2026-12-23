@@ -33,6 +33,9 @@ def bench(name: str, fn, times: int = 10) -> None:
 
 def main() -> None:
     from actions import screen_agent, screen_processor
+    if sys.platform == "win32":
+        from core.win.input import make_dpi_aware
+        make_dpi_aware()
     print("On this machine (median of 10):")
     bench("screenshot to JPEG", screen_processor._capture_screen)
     bench("has the screen changed?", lambda: screen_processor.thumbnail(screen_processor.watched_area()))

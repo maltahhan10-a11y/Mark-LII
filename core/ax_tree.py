@@ -18,6 +18,7 @@ from pixels alone.
 """
 from __future__ import annotations
 
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -76,10 +77,29 @@ class Snapshot:
             return None
         return next((e for e in self.elements if e.id == i), None)
 
-    def describe(self, limit: int = 90) -> str:
+    def describe(self, limit: int = 90, goal: str = "") -> str:
+        """The first `limit` elements. On a long page the ones that share a word
+        with `goal` are listed wherever they are, in place of the last others."""
         if not self.elements:
             return "(no accessibility elements -- use x/y grid positions)"
-        return "\n".join(e.line() for e in self.elements[:limit])
+        shown = self.elements[:limit]
+        if len(self.elements) > limit:
+            want = _words(goal)
+            late = [e for e in self.elements[limit:] if want & _words(e.label)][:limit // 2]
+            shown = self.elements[:limit - len(late)] + late
+        more = len(self.elements) - len(shown)
+        return "\n".join(e.line() for e in shown) + (f"\n(and {more} more)" if more else "")
+
+    def read(self, limit: int = 1500) -> str:
+        """The visible text, for what a downscaled picture is too small to show."""
+        return self.text if len(self.text) <= limit else self.text[:limit] + " ..."
+
+
+_SMALL = {"the", "and", "for", "with", "this", "that", "from", "into", "click", "open", "press", "type", "button"}
+
+
+def _words(s: str) -> set[str]:
+    return {w for w in re.findall(r"\w{3,}", s.lower()) if w not in _SMALL}
 
 
 def _val(v, kind):

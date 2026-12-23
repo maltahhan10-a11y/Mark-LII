@@ -23,7 +23,7 @@ from PyQt6.QtCore import (
     QTimer, QUrl, pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QBrush, QColor, QConicalGradient, QDragEnterEvent, QDropEvent, QFont,
+    QIcon, QBrush, QColor, QConicalGradient, QDragEnterEvent, QDropEvent, QFont,
     QFontDatabase, QKeySequence, QLinearGradient, QPainter, QPainterPath,
     QPen, QPixmap, QRadialGradient, QShortcut,
 )
@@ -5257,8 +5257,8 @@ class MainWindow(QMainWindow):
 
             # ── Windows ───────────────────────────────────────────────────────
             if _os == "Windows":
-                pythonw  = python.parent / "pythonw.exe"
-                target   = str(pythonw if pythonw.exists() else python)
+                from core.win import program
+                target   = program()
                 lnk      = str(desktop / "J.A.R.V.I.S.lnk")
                 icon_loc = str(ico_path) if ico_path.exists() else f"{target},0"
                 self._create_lnk_windows(lnk, target, str(script),
@@ -6175,8 +6175,8 @@ class MainWindow(QMainWindow):
                 if currently_on:
                     winreg.DeleteValue(reg, "JARVIS_AI")
                 else:
-                    pythonw = Path(sys.executable).parent / "pythonw.exe"
-                    exe = str(pythonw if pythonw.exists() else sys.executable)
+                    from core.win import program
+                    exe = program()
                     winreg.SetValueEx(reg, "JARVIS_AI", 0, winreg.REG_SZ,
                                       f'"{exe}" -X utf8 "{script}"')
                 winreg.CloseKey(reg)
@@ -6608,7 +6608,14 @@ class JarvisUI:
                 QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
             except Exception:
                 pass
+        if _OS == "Windows":
+            # One taskbar button, with our icon, under the name the shortcut pins.
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MarkLII.Jarvis")
         self._app = QApplication.instance() or QApplication(sys.argv)
+        _ico = BASE_DIR / "config" / "jarvis.ico"
+        if _ico.exists() and _OS != "Darwin":
+            self._app.setWindowIcon(QIcon(str(_ico)))
         self._app.setStyle("Fusion")
         # Closing the hub must not end the process — the orb is the app.
         self._app.setQuitOnLastWindowClosed(False)

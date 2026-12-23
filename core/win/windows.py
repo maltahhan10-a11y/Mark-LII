@@ -26,6 +26,7 @@ if IS_WIN:
     _user32.GetWindowRect.argtypes = (HWND, ctypes.POINTER(wintypes.RECT))
     _user32.GetWindow.argtypes = (HWND, ctypes.c_uint)
     _user32.GetWindow.restype = HWND
+    _user32.GetWindowDisplayAffinity.argtypes = (HWND, ctypes.POINTER(wintypes.DWORD))
     _user32.PostMessageW.argtypes = (HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM)
     _user32.AttachThreadInput.argtypes = (wintypes.DWORD, wintypes.DWORD, wintypes.BOOL)
     _WNDENUM = ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM)
@@ -111,6 +112,15 @@ def foreground() -> Window | None:
     return describe(hwnd) if hwnd else None
 
 
+def working() -> Window | None:
+    """The window the user is working in: the front one, or the one behind it
+    when that is a window of ours (the hub, the orb, a card)."""
+    w = foreground()
+    if w is not None and w.pid != os.getpid():
+        return w
+    return next((x for x in top_level() if x.pid != os.getpid()), None)
+
+
 def exe_of(pid: int) -> str:
     h = _kernel32.OpenProcess(0x1000, False, pid)
     if not h:
@@ -161,7 +171,7 @@ def out_of_reach() -> bool:
     Windows drops input aimed at such a window without any error, so an agent
     has to ask first or it will click at nothing for ever.
     """
-    w = foreground()
+    w = working()
     return bool(w and not _elevated(os.getpid()) and _elevated(w.pid))
 
 
@@ -232,10 +242,27 @@ def not_captured(hwnd: int, hidden: bool = True) -> bool:
 
 def without_us(grab):
     """Run `grab()` with every window of this process left out of the picture."""
-    mine = [w.hwnd for w in top_level(titled=False) if w.pid == os.getpid()]
-    hidden = [h for h in mine if not_captured(h, True)]
+    hidden = hide_us()
     try:
         return grab()
     finally:
-        for h in hidden:
-            not_captured(h, False)
+        show_us(hidden)
+
+
+def hide_us() -> list[int]:
+    """Leave our windows out of every capture. Returns the ones this call
+    changed: the hub's screen view keeps itself out for good, and undoing that
+    would make it film itself."""
+    out = []
+    for w in top_level(titled=False):
+        if w.pid == os.getpid():
+            now = wintypes.DWORD()
+            _user32.GetWindowDisplayAffinity(HWND(w.hwnd), ctypes.byref(now))
+            if not now.value and not_captured(w.hwnd, True):
+                out.append(w.hwnd)
+    return out
+
+
+def show_us(hidden: list[int]) -> None:
+    for h in hidden:
+        not_captured(h, False)

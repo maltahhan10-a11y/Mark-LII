@@ -1,0 +1,106 @@
+name: Windows app
+
+on:
+  push:
+    branches: ["claude/**", "main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress | Select-Object -Last 3 }
+          ./tools/windows/build_app.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-Setup
+          path: dist/Jarvis-Setup.exe
+          compression-level: 0
+          retention-days: 30
+      - name: Install it
+        shell: pwsh
+        run: |
+          $t = Measure-Command { $p = Start-Process dist/Jarvis-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NOBROWSER=1 /LOG=setup.log /TASKS="desktop"' -Wait -PassThru }
+          "Installed in {0:N0} s, exit {1}" -f $t.TotalSeconds, $p.ExitCode
+          if ($p.ExitCode) { Get-Content setup.log -Tail 40; throw "Setup failed" }
+          foreach ($f in "$env:LOCALAPPDATA\Programs\Jarvis\runtime\Jarvis.exe", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Jarvis.lnk", "$([Environment]::GetFolderPath('Desktop'))\Jarvis.lnk") {
+            if (-not (Test-Path $f)) { throw "missing: $f" } }
+      - name: Start the installed app
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Jarvis"
+          '{"gemini_api_key": "not-a-key"}' | Set-Content "$app\config\api_keys.json" -Encoding utf8NoBOM
+          Start-Process "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Jarvis.lnk"
+          $log = "$env:LOCALAPPDATA\Jarvis\Jarvis.log"; $t = [Diagnostics.Stopwatch]::StartNew()
+          while ($t.Elapsed.TotalSeconds -lt 60 -and -not ((Test-Path $log) -and (Select-String $log -Pattern 'API key not valid' -Quiet))) { Start-Sleep -Milliseconds 250 }
+          "Reached the Live API after {0:N1} s" -f $t.Elapsed.TotalSeconds
+          Start-Sleep 5
+          Start-Process "$app\runtime\Jarvis.exe"; Start-Sleep 4         # a second click must not start a second Jarvis
+          Get-Content $log -Encoding utf8 | Select-Object -First 120
+          $up = @(Get-CimInstance Win32_Process -Filter "Name='Jarvis.exe'" | Where-Object { $_.CommandLine -notmatch 'curtain|-c ' })
+          "Jarvis processes: $($up.Count)"; $up | ForEach-Object { $_.CommandLine }
+          if ($up.Count -ne 1) { throw "expected exactly one Jarvis" }
+          if (-not (Select-String $log -Pattern '22 active, 0 rejected' -Quiet)) { throw "a plugin did not load" }
+          Stop-Process -Name Jarvis -Force
+      - name: Screen control, with the installed files
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Jarvis"
+          & "$app\runtime\python.exe" -X utf8 tests/screen_agent_run.py $app
+          if ($LASTEXITCODE) { throw "the agent run failed" }
+          & "$app\runtime\python.exe" -X utf8 "$app\tools\bench_screen.py"
+      - name: Update over it, then remove it
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Jarvis"
+          Start-Process dist/Jarvis-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NOBROWSER=1' -Wait
+          if ((Get-Content "$app\config\api_keys.json") -notmatch 'not-a-key') { throw "an update lost the settings" }
+          Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait; Start-Sleep 5
+          if (Test-Path "$app\runtime\Jarvis.exe") { throw "still installed" }
+          if (-not (Test-Path "$app\config\api_keys.json")) { throw "removing it silently must keep personal data" }
+          "Update kept the settings; uninstall removed the program and kept personal data."
+
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt --quiet
+      - name: Screen control, before and now
+        shell: pwsh
+        run: |
+          git worktree add ../before cbe49aa
+          foreach ($where in "../before", ".") { foreach ($i in 1, 2) { "== $where"; python -X utf8 tests/screen_agent_run.py (Resolve-Path $where).Path | Select-String RESULT } }
+          exit 0
+      - name: Photograph every page
+        if: always()
+        shell: pwsh
+        run: |
+          python -X utf8 tests/ui_tour.py shots/100 2>&1 | Select-String "CLIPPED|ERRORS|Error"
+          $env:QT_SCALE_FACTOR = "1.5"
+          python -X utf8 tests/ui_tour.py shots/150 2>&1 | Select-String "CLIPPED|ERRORS|Error"
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
+          retention-days: 7

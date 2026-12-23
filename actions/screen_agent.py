@@ -24,8 +24,13 @@ of the window in front are read from the accessibility tree while the picture
 is taken, so the model can name a button by number. It may answer with several
 steps at once, and the first one is carried out while it is still writing the
 rest. Afterwards the screen is watched, and the next look happens the moment
-it stops changing, not after a fixed wait. A step that changes nothing twice
-in a row hands the next look to the stronger model.
+it stops changing, not after a fixed wait. Whatever was moving before the step
+(a video, a spinner) is left out of that, and so are Jarvis's own windows,
+which are kept out of the pictures while it works. A step that changes nothing
+twice in a row hands the next look to the stronger model, with a sharper one.
+
+A request that names its target outright ("click Save", "press ctrl+s",
+"scroll down") needs no model at all when exactly one control has that name.
 
 Coordinates are the part that goes wrong in screen agents, so they are done
 one way everywhere: the model is shown a downscaled screenshot and asked for
@@ -42,6 +47,7 @@ from __future__ import annotations
 
 import io
 import json
+import queue
 import re
 import sys
 import threading
@@ -59,6 +65,8 @@ _WIN = sys.platform == "win32"
 MAX_STEPS = 30           # per `do` call; the model can call again to continue
 STEP_SETTLE_S = 0.6      # longest wait for the screen to come to rest after a step
 GRID = 1000              # the coordinate space the model answers in
+HEDGE_S = 3.0            # a model that has said nothing by then gets company
+SHARP = (1920, 1080)     # picture size for the closer look after two steps without effect
 
 _stop = threading.Event()
 _busy = threading.Lock()
@@ -82,12 +90,12 @@ def set_viewer(cb) -> None:
 _view: tuple[int, int, int, int] | None = None
 
 
-def _capture() -> tuple[bytes, str, tuple[int, int]]:
+def _capture(sharp: bool = False) -> tuple[bytes, str, tuple[int, int]]:
     """Downscaled screenshot as (bytes, mime, (img_w, img_h))."""
     global _view
     from actions.screen_processor import _capture_screen, watched_area
     _view = watched_area()
-    data, mime = _capture_screen()
+    data, mime = _capture_screen(SHARP, _view) if sharp else _capture_screen(area=_view)
     size = (0, 0)
     try:
         import PIL.Image
@@ -339,7 +347,7 @@ def solve(problem: str = "", type_answer: bool = False) -> str:
 # next click is not something we can take back. The loop asks first.
 _IRREVERSIBLE = re.compile(
     r"\b(send|submit|buy|purchase|order|pay|checkout|delete|remove|erase|"
-    r"unsubscribe|sign|agree|confirm|transfer|post|publish|share)\b", re.I)
+    r"unsubscribe|sign(?!\s*(?:in|up|out)\b)|agree|confirm|transfer|post|publish|share)\b", re.I)
 
 _SHORTCUTS = (
     "ctrl+a, ctrl+c, ctrl+v; ctrl+l for a browser's address bar; alt+f4 closes a window; win+d shows the desktop; "
@@ -350,7 +358,7 @@ _SHORTCUTS = (
 _SYSTEM = f"""You drive the user's {'Windows PC' if _WIN else 'computer'} for them, from screenshots, as fast as you safely can.
 
 Reply with JSON objects only, one per line, no other text. Each line is one action:
-{{"thought": "<under 12 words: what it is and why>", "action": "...", ...}}
+{{"thought": "<under 8 words: what it is and why>", "action": "...", ...}}
 
 Actions:
   click | double_click | right_click    "id": <number from CONTROLS>, or "x","y"
@@ -366,11 +374,11 @@ Actions:
   done | ask | fail    "text": what to tell the user
 
 Positions are on a 0-{GRID} grid of the image: x from the left edge, y from the top. Aim at the centre.
-CONTROLS lists what the window in front exposes. Prefer "id" over x,y whenever the target is listed.
+CONTROLS lists what the window in front exposes, TEXT what it says; trust both over small print in the picture. Prefer "id" over x,y whenever the target is listed.
 
 Rules:
 - Send every step you are already sure of in one reply, in order, up to 6 lines: click a field, type, press
-  enter; fill a whole form. Stop the reply where you need to see the result first. Nothing after done/ask/fail.
+  enter; fill a whole form. Stop the reply where you need to see the result first, always after a scroll. Nothing after done/ask/fail.
 - "done" goes in a reply of its own, only once the screenshot shows the goal is met. One-sentence summary in text.
 - Keyboard shortcuts beat clicking where reliable: {_SHORTCUTS}.
 - If STEPS SO FAR says a step changed nothing, do something different. Never repeat it.
@@ -501,7 +509,55 @@ def _open(what: str) -> str:
 def _stream(task: str, data: bytes, mime: str, prompt: str, level: str):
     """The model's reply, piece by piece."""
     return models.stream(task, [_part(data, mime), prompt],
-                         config_overrides={"system_instruction": _SYSTEM}, level=level)
+                         config_overrides={"system_instruction": _SYSTEM}, level=level, hedge=HEDGE_S)
+
+
+class _Plan:
+    """The steps of a reply, read ahead on their own thread, so that carrying
+    one out and waiting for the next to be written overlap."""
+
+    def __init__(self, pieces):
+        self._q: queue.Queue = queue.Queue()
+        self._ahead: list = []
+        self._closed = False
+        threading.Thread(target=self._read, args=(pieces,), daemon=True, name="screen-plan").start()
+
+    def _read(self, pieces) -> None:
+        try:
+            for step in steps_in(pieces):
+                if self._closed:
+                    return
+                self._q.put(step)
+            self._q.put(None)
+        except Exception as exc:
+            self._q.put(exc)
+
+    def close(self) -> None:
+        self._closed = True
+
+    def peek(self) -> dict | None:
+        """The next step if it is already here."""
+        if not self._ahead:
+            try:
+                self._ahead.append(self._q.get_nowait())
+            except queue.Empty:
+                return None
+        return self._ahead[0] if isinstance(self._ahead[0], dict) else None
+
+    def __iter__(self):
+        while not _stop.is_set():
+            if self._ahead:
+                got = self._ahead.pop()
+            else:
+                try:
+                    got = self._q.get(timeout=0.1)       # so a stop does not wait for the model
+                except queue.Empty:
+                    continue
+            if got is None:
+                return
+            if isinstance(got, Exception):
+                raise got
+            yield got
 
 
 def steps_in(pieces):
@@ -536,10 +592,10 @@ def steps_in(pieces):
 _side = ThreadPoolExecutor(2, thread_name_prefix="screen-side")
 
 
-def _look():
+def _look(sharp: bool = False):
     """(picture, mime, controls): both read at the same moment, in parallel."""
     controls = _side.submit(_controls)
-    data, mime, _size = _capture()
+    data, mime, _size = _capture(True) if sharp else _capture()
     try:
         return data, mime, controls.result(timeout=0.5)
     except Exception:
@@ -548,7 +604,7 @@ def _look():
 
 def _controls():
     from core import ax_tree
-    return ax_tree.snapshot(budget_s=0.3)
+    return ax_tree.snapshot(budget_s=0.3, max_elements=400 if _WIN else 110)
 
 
 def _thumb():
@@ -557,30 +613,81 @@ def _thumb():
     return thumbnail(_view)
 
 
-def _moved(a, b) -> float:
-    """Share of the picture that differs, 0 to 1."""
+def _diff(a, b):
+    import numpy as np
+    return np.abs(a.astype(np.int16) - b.astype(np.int16)) > 12
+
+
+def _moved(a, b, busy=None) -> float:
+    """Share of the picture that differs, 0 to 1, without the `busy` parts."""
     if a is None or b is None or a.shape != b.shape:
         return 1.0
-    import numpy as np
-    return float((np.abs(a.astype(np.int16) - b.astype(np.int16)) > 12).mean())
+    d = _diff(a, b)
+    if busy is not None and busy.shape == d.shape:
+        d &= ~busy
+    return float(d.mean())
+
+
+def _busy_parts(a, b):
+    """What moves by itself: pixels that changed while nothing was being done,
+    and their neighbours. None when that is nothing, or so much that the
+    window itself must have changed."""
+    if a is None or b is None or a.shape != b.shape:
+        return None
+    d = _diff(a, b)
+    if not 0 < d.mean() < 0.6:
+        return None
+    out = d.copy()
+    for _ in range(2):                               # a moving thing is somewhere else next time
+        near = out.copy()
+        near[1:] |= out[:-1]; near[:-1] |= out[1:]
+        near[:, 1:] |= out[:, :-1]; near[:, :-1] |= out[:, 1:]
+        out = near
+    return out
+
+
+def _covered(seen, now, step: dict, snap) -> bool:
+    """Has the spot a later step points at changed since the model saw it?
+    A menu that dropped over a button makes its old position a wrong click."""
+    if seen is None or now is None or seen.shape != now.shape:
+        return False
+    try:
+        x, y = _target(step, snap)
+    except Exception:
+        return False
+    left, top = _view[:2] if _view is not None else (0, 0)
+    w, h = _screen_size()
+    row, col = int((y - top) / h * seen.shape[0]), int((x - left) / w * seen.shape[1])
+    here = _diff(seen, now)[max(0, row - 1):row + 2, max(0, col - 3):col + 4]
+    return bool(here.size and here.mean() > 0.6)
 
 
 _CARET = 0.0004              # a blinking cursor or a ticking clock is not a change
 
 
-def _settle(before) -> bool:
-    """Wait for the screen to react and then to come to rest. Did it change?"""
+def _settle(before, busy=None, brief: bool = False, loading: bool = False) -> bool:
+    """Wait for the screen to react and then to come to rest. Did it change?
+
+    `brief` is for a step whose successor is only more typing: it needs the key
+    to have arrived, not the screen to be still. `loading` is for opening a
+    page or a program, where a blank window comes first and is not the result.
+    """
     if STEP_SETTLE_S <= 0:
         return True
+    react, limit, still = STEP_SETTLE_S / 2, STEP_SETTLE_S * 2, 2
+    if loading:
+        react, limit, still = STEP_SETTLE_S, STEP_SETTLE_S * 4, 8
     try:
         start, last, changed, calm = time.monotonic(), before, False, 0
         while not _stop.is_set():
-            time.sleep(0.03)
+            time.sleep(0.015)
             now, spent = _thumb(), time.monotonic() - start
-            changed = changed or _moved(before, now) > _CARET
-            calm = calm + 1 if _moved(last, now) <= _CARET else 0
+            changed = changed or _moved(before, now, busy) > _CARET
+            if brief and (changed or spent > 0.08):
+                return True                          # nobody looked long enough to call it a miss
+            calm = calm + 1 if _moved(last, now, busy) <= _CARET else 0
             last = now
-            if changed and calm >= 2 or spent > STEP_SETTLE_S * 2 or (not changed and spent > STEP_SETTLE_S / 2):
+            if changed and calm >= still or spent > limit or (not changed and spent > react):
                 break
         return changed
     except Exception:
@@ -600,6 +707,102 @@ def _risky(step: dict, act: str, snap) -> str:
         # The button's own words count, whatever the model says it is for.
         return thought if _IRREVERSIBLE.search(thought) else f"press '{el.label}'"
     return thought if _IRREVERSIBLE.search(thought) else ""
+
+
+# ── without the model ───────────────────────────────────────────────────────
+
+_CLICK = re.compile(r"(?i)^(?:please\s+)?(?:(double|right)[- ]?)?(?:click|press|tap|hit|select|choose)\s+(?:on\s+)?"
+                    r"(?:the\s+)?[\"'\u201c]?(.+?)[\"'\u201d]?(?:\s+(button|link|tab|checkbox|check box|menu item|menu|field|"
+                    r"option|icon))?[.!]?$")
+_ROLE = {"button": "Button", "link": "Link", "tab": "Tab", "checkbox": "CheckBox", "check box": "CheckBox",
+         "menu item": "MenuItem", "menu": "Menu", "field": "Text", "option": "", "icon": ""}
+
+
+def _plain(label: str) -> str:
+    """A label as somebody would say it: no '&', shortcut, dots or badge count."""
+    s = re.sub(r"\s*(\(?(ctrl|alt|shift)\+.*|\(\d+\))$", "", label.lower().replace("&", ""))
+    return " ".join(re.sub(r"[.\u2026:]+$", "", s).split())
+
+
+def _named(goal: str, snap) -> dict | None:
+    """The one control a request names outright, as a step. None when it names
+    nothing listed, or more than one thing: then it takes a look to tell."""
+    m = _CLICK.match(goal.strip())
+    if not m or snap is None or re.search(r"(?i)\b(and|then|after)\b|,", goal):
+        return None
+    how, name, kind = (m.group(1) or "").lower(), _plain(m.group(2)), (m.group(3) or "").lower()
+    whole = _plain(m.group(2) + " " + kind) if kind else name          # "Main menu" may be the full name
+    hits = [e for e in snap.elements if _plain(e.label) in (name, whole)]
+    if kind and _ROLE[kind]:
+        hits = [e for e in hits if _ROLE[kind] in e.role] or hits
+    spots = {e.centre for e in hits}
+    if len(spots) != 1:
+        return None
+    return {"action": f"{how}_click" if how else "click", "id": hits[0].id, "thought": f"press '{hits[0].label}'"}
+
+
+_MOVES_ONLY = {"tab", "up", "down", "left", "right", "home", "end", "backspace", "delete", "space"}
+_LONE_KEYS = _MOVES_ONLY - {"home", "end"} | {"enter", "escape", "pageup", "pagedown"} | {f"f{n}" for n in range(1, 13)}
+
+
+def _spelled(goal: str) -> dict | None:
+    """A request that is the step already: keys to press, scrolling, text in quotes."""
+    g = goal.strip().rstrip(".!")
+    m = re.match(r"(?i)^scroll\s+(up|down|left|right)(?:\s+(a bit|a little|a lot|more))?$", g)
+    if m:
+        return {"action": "scroll", "direction": m.group(1).lower(),
+                "amount": {"a bit": 2, "a little": 2, "a lot": 12}.get((m.group(2) or "").lower(), 5)}
+    m = re.match(r"(?is)^type\s+[\"\u201c](.+)[\"\u201d]$", g)
+    if m:
+        return {"action": "type", "text": m.group(1)}
+    m = re.match(r"(?i)^(?:press|hit)\s+((?:[\w]+\s*(?:\+|\s)\s*)*[\w]+)$", g)
+    if m and _WIN:
+        from core.win.input import VK
+        keys = _normalise_keys(m.group(1))
+        mods = {"ctrl", "alt", "shift", "win"}
+        if all(k in VK for k in keys) and set(keys[:-1]) <= mods and (len(keys) > 1 or keys[0] in _LONE_KEYS):
+            return {"action": "hotkey", "keys": "+".join(keys)}
+    return None
+
+
+def _at_once(goal: str, allow_irreversible: bool, run: "_Run") -> str | None:
+    """Do a request that needs no understanding, in milliseconds. None: ask the model."""
+    step, snap = _spelled(goal), None
+    if step is None and _CLICK.match(goal.strip()):
+        snap = _controls()
+        step = _named(goal, snap)
+    if step is None:
+        return None
+    if step["action"] in ("hotkey", "press"):
+        step.setdefault("thought", goal)
+    if not allow_irreversible and _risky(step, step["action"], snap):
+        return None                                  # the loop knows how to ask
+    before = _quiet_thumb()
+    record = _execute(step, snap)
+    changed = _settle(before)
+    run.steps.append(record + ("" if changed else " (nothing on screen changed)"))
+    if not changed and step["action"] != "type":
+        return None
+    label = f"clicked '{snap.by_id(step['id']).label}'" if snap is not None else record
+    return f"Done. {label[0].upper() + label[1:]}."
+
+
+def _hand_over() -> list[int]:
+    """Step aside: our own windows stay out of the pictures, and the keyboard
+    goes to the window behind the hub when the request was typed there."""
+    if not _WIN:
+        return []
+    from core.win import windows
+    front, work = windows.foreground(), windows.working()
+    if work is not None and (front is None or front.hwnd != work.hwnd):
+        windows.focus(work.hwnd)
+    return windows.hide_us()
+
+
+def _take_back(hidden: list[int]) -> None:
+    if hidden:
+        from core.win import windows
+        windows.show_us(hidden)
 
 
 def stop() -> str:
@@ -628,31 +831,47 @@ def do(goal: str, max_steps: int = MAX_STEPS, player=None, allow_irreversible: b
     run = _Run(goal)
     _last_run = run
     _stop.clear()
+    hidden: list[int] = []
+    plan = None
     try:
         pyautogui.FAILSAFE = True
         log(f"taking over: {goal}")
         cap = max(1, min(int(max_steps), 60))
         done, idle, last = 0, 0, ""
+        why = _unreachable()
+        if why:
+            return f"[NEEDS_USER] {why}"
+        try:
+            hidden = _hand_over()
+            quick = _at_once(goal, allow_irreversible, run)
+        except Exception as exc:
+            if "fail-safe" in str(exc).lower():
+                return "You moved the mouse into the corner, so I've stopped. " + _recap(run)
+            quick = None
+        if quick:
+            log(f"{quick} ({(time.monotonic() - run.started) * 1000:.0f} ms, no model)")
+            return quick
         while done < cap:
             if _stop.is_set():
                 return f"Stopped after {done} step(s). " + _recap(run)
             why = _unreachable()
             if why:
                 return f"[NEEDS_USER] {why}"
-            data, mime, snap = _look()
+            hard = idle >= 2
+            data, mime, snap = _look(True) if hard else _look()
             seen = _quiet_thumb()
             history = "\n".join(f"{n}. {s}" for n, s in enumerate(run.steps[-12:], max(1, len(run.steps) - 11))) or "(none yet)"
             prompt = (f"GOAL: {goal}\n"
                       + ("The user has already approved irreversible actions for this goal.\n"
                          if allow_irreversible else "")
-                      + (f"IN FRONT: {snap.app} - {snap.window}\nCONTROLS:\n{snap.describe()}\n" if snap else "")
+                      + (f"IN FRONT: {snap.app} - {snap.window}\nCONTROLS:\n{snap.describe(goal=goal)}\n" if snap else "")
+                      + (f"TEXT:\n{snap.read()}\n" if snap and snap.text else "")
                       + f"STEPS SO FAR:\n{history}\n\n{cap - done} steps left. What next?")
-            hard = idle >= 2
             run.looks += 1
-            acted = False
+            acted, busy, scrolled = False, None, False
+            plan = _Plan(_stream("operate_hard" if hard else "operate", data, mime, prompt, "LOW" if hard else "MINIMAL"))
             try:
-                for n, step in enumerate(steps_in(_stream("operate_hard" if hard else "operate", data, mime, prompt,
-                                                          "LOW" if hard else "MINIMAL"))):
+                for n, step in enumerate(plan):
                     if _stop.is_set() or done >= cap:
                         break
                     act = str(step["action"]).strip().lower()
@@ -682,11 +901,13 @@ def do(goal: str, max_steps: int = MAX_STEPS, player=None, allow_irreversible: b
                     # Later steps were aimed at the picture the model saw. If the
                     # window has changed under them, a position means nothing.
                     pointed = step.get("id") is not None or step.get("x") is not None
-                    if n and pointed and seen is not None and _moved(seen, _quiet_thumb()) > 0.2:
+                    before = _quiet_thumb()
+                    if n == 0:
+                        busy = _busy_parts(seen, before)     # nobody touched anything in between
+                    if n and pointed and (scrolled or seen is not None and (
+                            _moved(seen, before, busy) > 0.2 or _covered(seen, before, step, snap))):
                         run.steps.append("(the screen changed, so the rest of that plan was dropped)")
                         break
-
-                    before = _quiet_thumb()
                     try:
                         record = _execute(step, snap)
                     except Exception as exc:
@@ -695,7 +916,14 @@ def do(goal: str, max_steps: int = MAX_STEPS, player=None, allow_irreversible: b
                         record = f"{act} failed: {exc}"
                     acted = True
                     done += 1
-                    changed = _settle(before)
+                    scrolled = scrolled or act == "scroll"
+                    after = plan.peek()
+                    more_keys = after is not None and after.get("id") is None and after.get("x") is None and \
+                        str(after["action"]).strip().lower() in ("type", "press", "hotkey")
+                    quiet = act in ("type", "click") and not step.get("enter") or \
+                        act == "press" and str(step.get("key")).lower() in _MOVES_ONLY
+                    changed = _settle(before, busy, brief=more_keys and quiet,
+                                      loading=act == "open" or act == "type" and bool(step.get("enter")))
                     same = record == last and act != "scroll"
                     idle = 0 if changed and not same else idle + 1
                     last = record
@@ -708,6 +936,7 @@ def do(goal: str, max_steps: int = MAX_STEPS, player=None, allow_irreversible: b
                 if not acted:
                     return f"I lost sight of the screen ({exc}). " + _recap(run)
                 log(f"the plan was cut short: {exc}")
+            plan.close()
             if not acted and not _stop.is_set():
                 run.steps.append("no decision")
                 idle += 1
@@ -718,7 +947,12 @@ def do(goal: str, max_steps: int = MAX_STEPS, player=None, allow_irreversible: b
         return (f"I've done {done} steps and it isn't finished yet. " + _recap(run)
                 + " Say continue to keep going.")
     finally:
-        _busy.release()
+        if plan is not None:
+            plan.close()
+        try:
+            _take_back(hidden)
+        finally:
+            _busy.release()
 
 
 def _quiet_thumb():

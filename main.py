@@ -3688,6 +3688,9 @@ def main():
     # Absolute, like every other path here — so the launcher behaves the same
     # whatever directory it was started from.
     ui = JarvisUI(str(BASE_DIR / "face.png"))
+    if sys.platform == "win32":
+        from core.win import when_opened_again
+        when_opened_again(ui.show_hub)
 
     def runner():
         ui.wait_for_api_key()

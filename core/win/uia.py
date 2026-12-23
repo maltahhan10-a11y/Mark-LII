@@ -189,7 +189,9 @@ def build(app: str, window: str, rows: list[tuple], area: tuple[int, int, int, i
             continue
         places.add((l, t, r, b, label))
         if len(snap.elements) < max_elements:
-            snap.elements.append(Element(len(snap.elements) + 1, role, label, l, t, w, h, focused))
+            # Half scrolled out of view: the middle to click is that of the part that shows.
+            x0, y0, x1, y1 = max(l, left), max(t, top), min(r, right), min(b, bottom)
+            snap.elements.append(Element(len(snap.elements) + 1, role, label, x0, y0, x1 - x0, y1 - y0, focused))
     texts.sort(key=lambda row: (round(row[0] / 8), row[1]))
     snap.text = "\n".join(t for _y, _x, t in texts)[:6000]
     return snap
@@ -198,7 +200,7 @@ def build(app: str, window: str, rows: list[tuple], area: tuple[int, int, int, i
 def snapshot(budget_s: float, max_elements: int, snap):
     """Controls and visible text of the front window and any menu over it."""
     t0 = time.perf_counter()
-    front = windows.foreground()
+    front = windows.working()
     if front is None or not available():
         return snap
     targets = windows.popups_over(front) + [front]        # a menu on top is what matters first

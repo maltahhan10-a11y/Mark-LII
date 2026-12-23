@@ -104,6 +104,22 @@ def test_controls_are_read(window):
     assert "Jarvis Test" in snap.window or "Pressed" in snap.window
 
 
+def test_the_screen_agent_drives_a_real_form():
+    """Unicode typing, tabbing, a click by number, an animated window of ours on
+    top and a bar that never stops moving underneath."""
+    import json
+    env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
+    r = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "tests" / "screen_agent_run.py")], env=env,
+                       capture_output=True, text=True, encoding="utf-8", timeout=100)
+    print(r.stdout[-1500:], r.stderr[-1500:])
+    got = json.loads(r.stdout.rsplit("RESULT ", 1)[1])
+    assert "error" not in got, got
+    assert got["title"] == "Saved Zoë Ω/Dubai" and got["said"].startswith("Done.") and got["looks"] == 2
+    assert got["cleared"] and got["click_model_calls"] == 0        # named outright: no model needed
+    assert got["text_seen"]
+    assert got["form_ms"] < 4000 and got["click_ms"] < 1500
+
+
 def test_pyautogui_is_ours():
     from core import lazy_import
     assert lazy_import.available("pyautogui")

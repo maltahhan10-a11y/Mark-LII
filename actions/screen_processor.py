@@ -117,12 +117,8 @@ def watched_area() -> tuple[int, int, int, int] | None:
     """The monitor the user is working on, on Windows. None: the primary screen."""
     if sys.platform != "win32":
         return None
-    import os
-
     from core.win import capture, windows
-    w = windows.foreground()
-    if w is None or w.pid == os.getpid():            # our own window says nothing about where they work
-        w = next((x for x in windows.top_level() if x.pid != os.getpid()), None)
+    w = windows.working()
     return capture.monitor_of(w.hwnd if w else None)
 
 
@@ -130,7 +126,7 @@ def _raw_screen(area=None) -> tuple[tuple[int, int], object]:
     """((width, height), BGRA pixels) of `area` or the primary screen."""
     if sys.platform == "win32":
         from core.win import capture
-        f = capture.grab(area)
+        f = capture.grab(area, keep=False)
         return f.size, f.pixels
     if not _MSS:
         raise RuntimeError("mss is not installed. Run: pip install mss")
@@ -148,21 +144,44 @@ def _raw_screen(area=None) -> tuple[tuple[int, int], object]:
 
 def thumbnail(area=None) -> "np.ndarray":
     """Every eighth pixel, for spotting change. Costs the capture and nothing else."""
+    if sys.platform == "win32":
+        from core.win import capture
+        return capture.small(area)
     _size, px = _raw_screen(area)
     return px[4::8, 4::8, 1].copy()
 
 
-def _capture_screen() -> tuple[bytes, str]:
-    size, px = _raw_screen(watched_area())
+def _encode(px, limit: tuple[int, int]) -> bytes:
+    """BGRA pixels as a JPEG that fits `limit`. OpenCV does this 3 to 7 times faster
+    than Pillow (4K: 50 ms down to 7 ms)."""
+    h, w = px.shape[:2]
+    scale = min(1.0, limit[0] / w, limit[1] / h)
+    if scale < 1.0:
+        px = cv2.resize(px, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
+    ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(px, cv2.COLOR_BGRA2BGR), [cv2.IMWRITE_JPEG_QUALITY, _JPEG_Q])
+    if not ok:
+        raise RuntimeError("the picture could not be encoded")
+    return jpg.tobytes()
+
+
+def _capture_screen(limit: tuple[int, int] = (_IMG_MAX_W, _IMG_MAX_H), area=None) -> tuple[bytes, str]:
+    size, px = _raw_screen(area or watched_area())
+
+    # Elsewhere OpenCV is only worth its memory when something has loaded it already.
+    if _CV2 and (sys.platform == "win32" or "cv2" in sys.modules):
+        try:
+            return _encode(px, limit), "image/jpeg"
+        except Exception as e:
+            print(f"[Vision] fast encode failed ({e}); using Pillow")
 
     if _PIL:
         # Raw pixels straight to the downscaled JPEG: the old path encoded a
         # full Retina PNG only to decode it again (52 ms -> 27 ms per shot).
         try:
             img = PIL.Image.frombuffer("RGB", tuple(size), px.tobytes(), "raw", "BGRX", 0, 1)
-            if img.width >= 2 * _IMG_MAX_W:
+            if img.width >= 2 * limit[0]:
                 img = img.reduce(2)
-            img.thumbnail((_IMG_MAX_W, _IMG_MAX_H), PIL.Image.BILINEAR)
+            img.thumbnail(limit, PIL.Image.BILINEAR)
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=_JPEG_Q)
             return buf.getvalue(), "image/jpeg"

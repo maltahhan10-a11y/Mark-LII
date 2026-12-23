@@ -207,6 +207,17 @@ def api_keys() -> list[str]:
     return out
 
 
+def _http_options() -> dict | None:
+    """Keep connections open between questions. httpx drops an idle one after
+    five seconds, which put a new handshake in front of almost every request."""
+    try:
+        import httpx
+        limits = httpx.Limits(max_connections=20, max_keepalive_connections=10, keepalive_expiry=240)
+        return {"client_args": {"limits": limits}}
+    except Exception:
+        return None
+
+
 def client(api_key: str = ""):
     """A cached genai.Client for `api_key` (falls back to the configured key)."""
     from google import genai
@@ -219,7 +230,7 @@ def client(api_key: str = ""):
         with _client_lock:
             got = _clients.get(key)
             if got is None:
-                got = genai.Client(api_key=key)
+                got = genai.Client(api_key=key, http_options=_http_options())
                 _clients[key] = got
     return got
 
@@ -331,16 +342,71 @@ def call(task: str, contents, config_overrides: dict | None = None,
 
 
 def stream(task: str, contents, config_overrides: dict | None = None,
-           level: str | None = None):
+           level: str | None = None, hedge: float | None = None):
     """Like call(), but yields text as it is written.
 
     The screen agent acts on the first complete step of a reply while the
     model is still writing the rest. A failure before the first piece of text
     moves on to the next model; after that it is raised, because the caller may
     already have acted on what it was given.
+
+    `hedge` is how many seconds to give the first model before the next one is
+    asked as well; whichever starts to answer first is used. It costs nothing
+    when the first is on time, and saves the wait when it is having a bad day.
     """
+    routes = _routes(task)
+    others = [r for r in routes if r[0] != routes[0][0] and not _resting(r[0], r[1])]
+    if hedge is None or not others:
+        yield from _walk(task, routes, contents, config_overrides, level)
+        return
+    import queue
+    inbox: queue.Queue = queue.Queue()
+    dropped: set[int] = set()
+
+    def run(who: int, those) -> None:
+        try:
+            for piece in _walk(task, those, contents, config_overrides, level):
+                if who in dropped:
+                    return
+                inbox.put((who, piece, None))
+            inbox.put((who, None, None))
+        except Exception as exc:
+            inbox.put((who, None, exc))
+
+    def start(who: int, those) -> None:
+        threading.Thread(target=run, args=(who, those), daemon=True, name=f"model-{who}").start()
+    start(0, routes)
+    running, winner, wait = 1, None, hedge
+    try:
+        while True:
+            try:
+                who, piece, error = inbox.get(timeout=wait)
+            except queue.Empty:
+                start(1, others)
+                running, wait = running + 1, None
+                continue
+            if winner is None and piece is not None:
+                winner, wait = who, None
+                dropped.add(1 - who)
+            if winner is not None and who != winner:
+                continue
+            if piece is not None:
+                yield piece
+                continue
+            running -= 1
+            if winner is not None or not running:
+                if error is not None:
+                    raise error
+                return
+            wait = None                              # one of two gave up: wait for the other
+    finally:
+        dropped.update((0, 1))
+
+
+def _walk(task: str, routes, contents, config_overrides: dict | None, level: str | None):
+    """Stream from the first of `routes` that answers."""
     failures: list[str] = []
-    for model, key, number in _routes(task):
+    for model, key, number in routes:
         cfg = _shape(model, config_overrides, level)
         while True:
             started = False
