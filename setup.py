@@ -17,7 +17,7 @@ if platform.system() == "Windows":
     except ImportError:
         postinstall = Path(sys.executable).parent / "Scripts" / "pywin32_postinstall.py"
         print(
-            "\n⚠️  pywin32 did not install correctly — desktop shortcut creation "
+            "\npywin32 did not install correctly — desktop shortcut creation "
             "will fall back to a slower method that may not work on this machine.\n"
             "    Try fixing it manually with:\n"
             f'    "{sys.executable}" -m pip install --force-reinstall pywin32\n'
@@ -40,5 +40,5 @@ if platform.system() == "Windows":
         except Exception as exc:
             print(f"No desktop shortcut ({exc}); start.bat does the same.")
 
-print("\n✅ Setup complete! " + ("Run start.bat" if platform.system() == "Windows" else "Run 'python main.py'") + " to start MARK LII.")
+print("\nSetup complete! " + ("Run start.bat" if platform.system() == "Windows" else "Run 'python main.py'") + " to start MARK LII.")
 

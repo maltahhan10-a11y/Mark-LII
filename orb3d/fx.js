@@ -81,7 +81,7 @@ const FX = (() => {
     // ca:   lens fringing toward the frame edge (opaque views only).
     // grain: a breath of film grain (opaque views only).
     const comp = M(`uniform sampler2D scene, bloom, streakTex; uniform float strength, exposure, alphaMode, time, streak;
-      uniform float rays, ca, grain; uniform vec2 rayCenter;
+      uniform float rays, ca, grain, edge; uniform vec2 rayCenter;
       uniform vec2 streakTexel; varying vec2 vUv;
       vec3 aces(vec3 x){ return clamp((x*(2.51*x + .03)) / (x*(2.43*x + .59) + .14), 0., 1.); }
       vec3 srgb(vec3 c){ return mix(c*12.92, 1.055*pow(c, vec3(1./2.4)) - .055, step(.0031308, c)); }
@@ -115,14 +115,14 @@ const FX = (() => {
         if (alphaMode > .5) {
           a = clamp(max(s.a, max(col.r, max(col.g, col.b)) * 1.15), 0., 1.);
           // a transparent window has hard square edges; light must fade before them
-          float e = smoothstep(1.0, .80, length(vUv*2. - 1.));
+          float e = mix(1., smoothstep(1.0, .80, length(vUv*2. - 1.)), edge);
           col *= e; a *= e;
         }
         gl_FragColor = vec4(col, a);
       }`, {scene: {value: null}, bloom: {value: null}, strength: {value: opts.strength ?? 0.9}, exposure: {value: opts.exposure ?? 1.0},
            alphaMode: {value: alpha ? 1 : 0}, time: {value: 0}, streak: {value: opts.streak || 0},
            rays: {value: opts.rays || 0}, ca: {value: opts.ca || 0}, grain: {value: opts.grain || 0},
-           rayCenter: {value: new THREE.Vector2(.5, .5)},
+           rayCenter: {value: new THREE.Vector2(.5, .5)}, edge: {value: opts.edge ?? 1},
            streakTex: {value: null}, streakTexel: {value: new THREE.Vector2()}});
 
     let W = 2, H = 2;

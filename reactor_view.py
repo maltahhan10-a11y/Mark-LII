@@ -1,0 +1,58 @@
+"""The 3D arc reactor (orb3d/) in a Qt widget, for the orb and the overview.
+
+    view = reactor_view.make(parent, "orb", ready=..., lost=...)
+
+`ready` runs once the reactor is really on screen, `lost` if this computer
+cannot draw it: no WebGL, no web engine, or the graphics process died. The
+caller paints presence.py's reactor before the first and after the second, at
+the same place and size, so there is always a reactor to see.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PyQt6.QtCore import Qt, QTimer, QUrl
+from PyQt6.QtGui import QColor
+
+_DIR = Path(__file__).resolve().parent / "orb3d"
+RADIUS = 0.394                     # the housing's radius as a share of the view's side
+
+
+def wanted() -> bool:
+    """3D unless the user chose the light version in Settings."""
+    from core import models
+    return str(models.config().get("orb_style") or "reactor").lower() != "minimal"
+
+
+def make(parent, page: str, ready, lost):
+    try:
+        from PyQt6.QtWebEngineWidgets import QWebEngineView
+        v = QWebEngineView(parent)
+    except Exception as exc:
+        print(f"[Reactor] 3D is not available here ({exc})")
+        QTimer.singleShot(0, lost)
+        return None
+    v.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    v.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    v.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+    v.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    v.setStyleSheet("background: transparent")
+    v.page().setBackgroundColor(QColor(0, 0, 0, 0))
+    state = {"done": False}
+
+    def settle(ok) -> None:
+        if state["done"] and ok:
+            return
+        state["done"] = True
+        (ready if ok else lost)()
+
+    def loaded(ok: bool) -> None:
+        if ok:
+            v.page().runJavaScript(f"!!window.{page}", settle)      # false when WebGL refused to start
+        else:
+            settle(False)
+
+    v.loadFinished.connect(loaded)
+    v.renderProcessTerminated.connect(lambda *_: settle(False))
+    v.setUrl(QUrl.fromLocalFile(str(_DIR / f"{page}.html")))
+    return v

@@ -19,7 +19,7 @@
   const ASKS = ["Dinner with the whole family", "A quiet café to study", "Something fun to do tonight", "Breakfast spot nearby"];
   const PLACE_ICON = {home: "home", work: "work", office: "work", school: "cap", uni: "cap", university: "cap", gym: "gym"};
   const pref = (k, v) => { try { if (v === undefined) return localStorage.getItem("map." + k); localStorage.setItem("map." + k, v); } catch (e) { return null; } };
-  const st = {map: null, base: null, theme: pref("theme") || "night", pitch: pref("3d") === "0" ? 0 : 50, mode: "car", from: null, to: null,
+  const st = {map: null, base: null, theme: pref("theme") || (document.documentElement.dataset.theme === "light" ? "day" : "night"), pitch: pref("3d") === "0" ? 0 : 50, mode: "car", from: null, to: null,
     me: null, route: null, routeGeo: null, places: {}, mk: {}, res: [], n: 0, id: 0, wait: {}, ready: false};
 
   // ── talking to Python ────────────────────────────────────────────────
@@ -228,7 +228,7 @@
       <section class="v-list"><div id="res"></div></section>
       <section class="v-home"><h5>Saved places</h5><div class="chips" id="mPlaces"></div>
         <div id="saveForm"><div class="fld"><span class="si">${ic("star", 15)}</span><input id="sName" placeholder="Name -- Home, Work, School…"></div>
-          <div class="fld"><span class="si">${ic("pin", 15)}</span><input id="sWhere" placeholder="Address or place (or “here”)"><button id="sOk">SAVE</button></div></div>
+          <div class="fld"><span class="si">${ic("pin", 15)}</span><input id="sWhere" placeholder="Address or place (or “here”)"><button id="sOk">Save</button></div></div>
         <h5>Try</h5><div class="hint">Right-click the map for directions or to save a spot · click any place label for details</div></section>
       <div id="mstat"></div>`;
     document.body.appendChild(nav);

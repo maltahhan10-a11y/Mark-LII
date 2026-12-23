@@ -105,7 +105,7 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
             _pending = None
         return f"Could not ask for confirmation: {e}. Nothing was done."
 
-    _log(f"SYS: Awaiting confirmation — {title}")
+    _log(f"SYS: Awaiting confirmation, {title}")
     _ask_owner(key, title)
     return (
         f"[CONFIRMATION_PENDING] I have put a confirmation on screen for: {title}. "
@@ -165,19 +165,19 @@ def resolve(accepted: bool) -> None:
         return
 
     if time.monotonic() - p.at > TIMEOUT_SECONDS:
-        _log(f"SYS: Confirmation expired — {p.title}")
+        _log(f"SYS: Confirmation expired, {p.title}")
         return
 
     if not accepted:
-        _log(f"SYS: Cancelled — {p.title}")
+        _log(f"SYS: Cancelled, {p.title}")
         return
 
     def _worker():
         try:
             result = p.run() or "Done."
-            _log(f"SYS: Confirmed — {p.title}. {result}")
+            _log(f"SYS: Confirmed, {p.title}. {result}")
         except Exception as e:
-            _log(f"ERR: {p.title} failed — {e}")
+            _log(f"ERR: {p.title} failed, {e}")
 
     threading.Thread(target=_worker, daemon=True,
                      name=f"confirm-{p.key}").start()

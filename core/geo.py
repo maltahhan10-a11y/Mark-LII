@@ -12,10 +12,11 @@ Fixes flow into actions.maps_core.set_fix(), which everything else reads.
 from __future__ import annotations
 
 import json
+import sys
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 LAST_FIX = BASE_DIR / "config" / "last_fix.json"
@@ -38,6 +39,39 @@ def save_last_fix(lat: float, lon: float, acc: float) -> None:
         pass
 
 
+class _Source(QObject):
+    """The position source on its own thread; plain numbers come back."""
+    found = pyqtSignal(float, float, float)
+    state = pyqtSignal(str)
+    again = pyqtSignal()
+
+    def begin(self) -> None:
+        try:
+            from PyQt6.QtPositioning import QGeoPositionInfoSource
+            self._src = QGeoPositionInfoSource.createDefaultSource(self)
+        except Exception as exc:
+            print(f"[Geo] no position source: {exc}")
+            self._src = None
+        if self._src is None:
+            self.state.emit("unavailable")
+            return
+        self.again.connect(lambda: self._src.requestUpdate(10_000))
+        self._src.positionUpdated.connect(self._pass_on)
+        self._src.setUpdateInterval(REFRESH_MS)
+        self._src.startUpdates()
+        self.state.emit("granted")
+        self._src.requestUpdate(10_000)
+
+    def _pass_on(self, info) -> None:
+        c = info.coordinate()
+        if c.isValid():
+            try:
+                acc = float(info.attribute(info.Attribute.HorizontalAccuracy) or 0.0)
+            except Exception:
+                acc = 0.0
+            self.found.emit(c.latitude(), c.longitude(), acc)
+
+
 class GeoLocator(QObject):
     fix = pyqtSignal(dict)            # {"lat", "lon", "acc"}
     status_changed = pyqtSignal(str)  # "granted" | "denied" | "unavailable" | "asking"
@@ -46,6 +80,7 @@ class GeoLocator(QObject):
         super().__init__(parent)
         self.status = "unknown"
         self._src = None
+        self._thread = self._worker = None
 
     def start(self) -> None:
         """Ask for permission if needed, then start updates. Safe to call again."""
@@ -79,6 +114,9 @@ class GeoLocator(QObject):
             self._set("denied")
 
     def _begin(self) -> None:
+        if sys.platform == "win32":
+            self._begin_on_its_own()
+            return
         if self._src is None:
             try:
                 from PyQt6.QtPositioning import QGeoPositionInfoSource
@@ -95,8 +133,24 @@ class GeoLocator(QObject):
         self._set("granted")
         self._src.requestUpdate(10_000)
 
+    def _begin_on_its_own(self) -> None:
+        """Windows answers "may I know the location?" synchronously, and can take
+        minutes over it. The source therefore lives on a thread of its own."""
+        if self._thread is None:
+            self._thread = QThread()
+            self._worker = _Source()
+            self._worker.moveToThread(self._thread)
+            self._worker.found.connect(self._store)
+            self._worker.state.connect(self._set)
+            self._thread.started.connect(self._worker.begin)
+            self._thread.start()
+        else:
+            self._worker.again.emit()
+
     def refresh(self) -> None:
-        if self._src is not None:
+        if self._thread is not None:
+            self._worker.again.emit()
+        elif self._src is not None:
             self._src.requestUpdate(10_000)
         else:
             self.start()
@@ -109,7 +163,9 @@ class GeoLocator(QObject):
             acc = float(info.attribute(info.Attribute.HorizontalAccuracy) or 0.0)
         except Exception:
             acc = 0.0
-        lat, lon = c.latitude(), c.longitude()
+        self._store(c.latitude(), c.longitude(), acc)
+
+    def _store(self, lat: float, lon: float, acc: float) -> None:
         from actions import maps_core
         maps_core.set_fix(lat, lon, acc)
         save_last_fix(lat, lon, acc)

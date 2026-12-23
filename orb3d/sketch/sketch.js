@@ -122,8 +122,8 @@ function mountAll() { itemsEl.innerHTML = ''; selected = null; page.items.forEac
 async function refreshTree() { const r = await call('tree'); if (r.ok) tree = r.data; drawTree(); }
 function pagesOf(f) { const x = tree.folders.find(d => d.name === f); return x ? x.pages : []; }
 function drawTree() {
-  $('tree').innerHTML = tree.folders.map(f => `<div class="fold${f.archive ? ' closed' : ''}" data-f="${esc(f.name)}"><div class="fh">${f.archive ? '🗄' : '▾'} ${esc(f.name.toUpperCase())} <span style="opacity:.5">${f.pages.length}</span></div>` +
-    f.pages.map(p => `<div class="pg${page && p.id === page.id ? ' on' : ''}" data-f="${esc(f.name)}" data-p="${p.id}"><span>${esc(p.title)}</span><i data-move="1" title="Move to folder">⇄</i>${f.archive ? '' : '<i data-arch="1" title="Archive">🗄</i>'}</div>`).join('') + '</div>').join('');
+  $('tree').innerHTML = tree.folders.map(f => `<div class="fold${f.archive ? ' closed' : ''}" data-f="${esc(f.name)}"><div class="fh">${esc(f.name)} <span style="opacity:.5">${f.pages.length}</span></div>` +
+    f.pages.map(p => `<div class="pg${page && p.id === page.id ? ' on' : ''}" data-f="${esc(f.name)}" data-p="${p.id}"><span>${esc(p.title)}</span><i data-move="1" title="Move to folder">Move</i>${f.archive ? '' : '<i data-arch="1" title="Archive">Archive</i>'}</div>`).join('') + '</div>').join('');
   const ps = pagesOf(folder), i = page ? ps.findIndex(p => p.id === page.id) : -1;
   $('pnum').textContent = ps.length ? `${i + 1} / ${ps.length}` : '–';
 }
@@ -165,10 +165,10 @@ $('sizes').addEventListener('click', e => { const s = e.target.closest('.sz'); i
 $('bUndo').onclick = doUndo; $('bRedo').onclick = doRedo;
 $('bCopy').onclick = async () => { await save(); J.copyView(r => status('Copied the page as an image', false, 1800)); };
 $('bPaste').onclick = async () => { const r = await call('clipboard'); if (r.ok) pasteThing(r.data); };
-$('bImport').onclick = () => { status('Grabbing your screen…', true); J.importScreen(); };
+$('bImport').onclick = () => { status('Reading your screen', true); J.importScreen(); };
 $('bAsk').onclick = () => {
   const onPage = pageHasContent();
-  const q = prompt(onPage ? 'What should I do with this page? (solve, graph it, check my work, draw a blueprint…) — leave empty to solve it'
+  const q = prompt(onPage ? 'What should I do with this page? (solve, graph it, check my work, draw a blueprint…). Leave empty to solve it'
                           : 'What should I explain or draw? (leave empty for the problem on your screen)', '');
   if (q === null) return;
   J.ask(q, onPage ? 'page' : (q.trim() ? 'auto' : 'screen'), () => {});
@@ -298,9 +298,9 @@ function pageHasContent() { return !!page && (page.strokes.length > 0 || page.it
 
 async function explain(cmd) {
   if (!page) await newPage('Explained');
-  status('Writing it out…', true); snapshot();
+  status('Writing it out', true); snapshot();
   let y = contentBottom() + 60;
-  const tag = {type: 'text', x: 80, y, text: '✦ JARVIS · ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}), author: 'jarvis', color: jarvisColor, size: 20};
+  const tag = {type: 'text', x: 80, y, text: 'Jarvis, ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}), author: 'jarvis', color: jarvisColor, size: 20};
   page.items.push(tag); mountItem(tag).classList.add('tag'); y += 40;
   if (cmd.image) { const im = await addImage(cmd.image, 80, y, 1000); y += im.h + 26; follow(y); }
   if (cmd.question) y = await jarvisBlock(y, cmd.question, '', null);

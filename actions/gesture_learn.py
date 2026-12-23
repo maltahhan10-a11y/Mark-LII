@@ -52,7 +52,7 @@ def gesture_learn(parameters: dict, player=None, engine=None) -> str:
         print(f"[GestureLearn] {msg}")
         if player is not None:
             try:
-                player.write_log(f"SYS: gestures — {msg}")
+                player.write_log(f"SYS: gestures, {msg}")
             except Exception:
                 pass
 

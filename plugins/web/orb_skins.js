@@ -27,7 +27,7 @@ JP.register("orb_skin", (() => {
     return {g, update(t, dt, s) {
       P.core.scale.multiplyScalar(4.4); P.heart.scale.multiplyScalar(3.2);
       P.coronaMat.uniforms.uScale.value *= 1.9; P.coronaMat.uniforms.uGain.value *= 1.5;
-      P.shieldU.uShield.value = Math.max(P.shieldU.uShield.value, .35);
+      P.shieldU.uShield.value = Math.max(P.shieldU.uShield.value, .35); R.shield.visible = true;
       for (const r of rings) { r.o.rotation.z += r.w * (.4 + 1.2 * s.amp) * dt; r.m.color.copy(s.color).multiplyScalar(2.2 + 2 * s.amp); }
       sparks.mat.uniforms.uTime.value = t; sparks.mat.uniforms.uOpacity.value = .5 + .8 * s.amp;
       if (sparks.mat.uniforms.uColor) sparks.mat.uniforms.uColor.value.copy(s.color);

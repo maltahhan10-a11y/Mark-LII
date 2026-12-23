@@ -67,7 +67,7 @@ def paint_news(p, r, col, now):
     item = news[i]
     shown = item["title"][: int(len(item["title"]) * min(1, k * 4))]  # typed in over the first ~2 s
     p.setFont(_f(6.5, mono=True)); p.setPen(_a(col, 200))
-    p.drawText(QPointF(r.left(), r.top() + 9), f"● LIVE · BBC WORLD · {i + 1:02d}/{len(news):02d}")
+    p.drawText(QPointF(r.left(), r.top() + 9), f"LIVE · BBC WORLD · {i + 1:02d}/{len(news):02d}")
     p.setFont(_f(11.5)); p.setPen(QColor("#ffffff"))
     p.drawText(QRectF(r.left(), r.top() + 16, r.width(), 46), Qt.TextFlag.TextWordWrap, shown + ("▍" if k < .25 and int(now * 4) % 2 else ""))
     if k > .25:

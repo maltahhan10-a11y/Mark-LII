@@ -40,7 +40,7 @@ def load_api_keys() -> dict:
     try:
         return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
     except Exception as e:
-        print(f"❌ Failed to load api_keys.json: {e}")
+        print(f"Failed to load api_keys.json: {e}")
         return {}
 
 def get_gemini_key() -> str | None:
@@ -202,7 +202,9 @@ def save_plugin_enabled(plugin_name: str, enabled: bool) -> None:
 # The reactor's parts, each its own colour. The glow follows the UI accent;
 # these are the metal and the acrylic. Missing keys mean the defaults.
 REACTOR_PARTS = ("copper", "brass", "steel", "drum")
-REACTOR_DEFAULTS = {"copper": "#c46a30", "brass": "#4a3614", "steel": "#1c2229", "drum": "#3a4a55"}
+REACTOR_DEFAULTS = {"copper": "#e08a4e", "brass": "#b08a4a", "steel": "#8d98a6", "drum": "#2a313b"}
+# what the reactor before this one was made of: a saved copy of those was never a choice
+_REACTOR_BEFORE = {"copper": "#c46a30", "brass": "#4a3614", "steel": "#1c2229", "drum": "#3a4a55"}
 
 
 def get_reactor_colors() -> dict:
@@ -210,7 +212,7 @@ def get_reactor_colors() -> dict:
     out = dict(REACTOR_DEFAULTS)
     for k in REACTOR_PARTS:
         v = str(raw.get(k, "") or "").strip().lower()
-        if len(v) == 7 and v[0] == "#":
+        if len(v) == 7 and v[0] == "#" and v != _REACTOR_BEFORE[k]:
             out[k] = v
     return out
 

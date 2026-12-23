@@ -43,10 +43,8 @@ def _palette():
         from ui import C
         return C
     except Exception:                       # tests, headless
-        class C:  # noqa: N801
-            BG = "#00060a"; PANEL = "#010d14"; PRI = "#00d4ff"; PRI_DIM = "#007a99"
-            TEXT = "#d8f4ff"; TEXT_DIM = "#5a8a9a"; ACC = "#ff6b00"; GREEN = "#00ff88"
-            MUTED_C = "#ff3366"; BORDER = "#0a2a3a"
+        import theme
+        C = type("C", (), theme.tokens("dark"))
         return C
 
 
@@ -61,21 +59,30 @@ def _fit(img_w: int, img_h: int, W: int, H: int, pad: int = 10) -> QRectF:
 
 
 def _frame(p: QPainter, W: int, H: int, C, title: str, sub: str = "") -> None:
-    """Corner brackets and a title, so every view reads as one instrument."""
-    p.setPen(QPen(_c(C.PRI, 200), 1.6))
-    arm, off = 26, 8
-    for sx, sy, ax, ay in ((off, off, 1, 1), (W - off, off, -1, 1),
-                           (off, H - off, 1, -1), (W - off, H - off, -1, -1)):
-        p.drawLine(sx, sy, sx + arm * ax, sy)
-        p.drawLine(sx, sy, sx, sy + arm * ay)
-    p.setFont(_F(8, QFont.Weight.Bold))
-    p.setPen(_c(C.PRI, 230))
-    p.drawText(QRectF(off + 34, off - 2, W - 2 * off - 68, 16),
-               Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title)
+    """The heading every page has: its name, and a detail on the right."""
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setFont(_F(14, QFont.Weight.Bold)); p.setPen(_c(C.WHITE))
+    p.drawText(QRectF(22, 16, W - 44, 26), Qt.AlignmentFlag.AlignVCenter, title)
     if sub:
-        p.setPen(_c(C.PRI, 150))
-        p.drawText(QRectF(off + 34, off - 2, W - 2 * off - 68, 16),
-                   Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, sub)
+        p.setFont(_F(8.5)); p.setPen(_c(C.TEXT_DIM))
+        p.drawText(QRectF(22, 16, W - 44, 26), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, sub)
+
+
+def _empty(p: QPainter, W: int, H: int, C, icon: str, title: str, text: str) -> None:
+    """What stands where there is nothing yet."""
+    import theme
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    theme.paint_icon(p, QRectF(W / 2 - 14, H / 2 - 52, 28, 28), icon, C.TEXT_DIM, 1.5)
+    p.setFont(_F(11, QFont.Weight.Bold)); p.setPen(_c(C.TEXT))
+    p.drawText(QRectF(20, H / 2 - 12, W - 40, 24), Qt.AlignmentFlag.AlignCenter, title)
+    p.setFont(_F(9.5)); p.setPen(_c(C.TEXT_DIM))
+    p.drawText(QRectF(20, H / 2 + 14, W - 40, 40), Qt.AlignmentFlag.AlignHCenter | Qt.TextFlag.TextWordWrap, text)
+
+
+def _fit_below(img_w: int, img_h: int, W: int, H: int) -> QRectF:
+    """The picture's place under the heading."""
+    r = _fit(img_w, img_h, W - 24, H - 66, pad=10)
+    return r.translated(12, 54)
 
 
 class ScreenView(QWidget):
@@ -188,14 +195,12 @@ class ScreenView(QWidget):
         seen_live = self._seen is not None and (time.monotonic() - self._seen_at) < HOLD_SEEN_S
         img = self._seen if seen_live else self._live
         if img is None:
-            p.setPen(_c(C.PRI_DIM))
-            p.setFont(_F(10))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "no screen capture yet")
-            _frame(p, W, H, C, "◈  SCREEN")
+            _frame(p, W, H, C, "Screen")
+            _empty(p, W, H, C, "monitor", "No picture yet", "The screen could not be read.")
             return
-        r = _fit(img.width(), img.height(), W, H, pad=18)
+        r = _fit_below(img.width(), img.height(), W, H)
         p.drawImage(r, img)
-        p.setPen(QPen(_c(C.PRI, 120), 1))
+        p.setPen(QPen(_c(C.BORDER_B), 1))
         p.drawRect(r)
         if self._marks:
             from core.screen_marker import draw_marks
@@ -205,11 +210,11 @@ class ScreenView(QWidget):
             p.restore()
         if seen_live:
             stamp = time.strftime("%H:%M:%S", time.localtime(time.time() - (time.monotonic() - self._seen_at)))
-            _frame(p, W, H, C, "◈  SCREEN — WHAT I ANALYSED", f"SEEN {stamp}")
-            p.setPen(QPen(_c(C.ACC, 220), 2))
+            _frame(p, W, H, C, "Screen", f"What Jarvis looked at, {stamp}")
+            p.setPen(QPen(_c(C.PRI), 2))
             p.drawRect(r.adjusted(-2, -2, 2, 2))
         else:
-            _frame(p, W, H, C, "◈  SCREEN — LIVE", f"{self._grab_ms:.0f} ms")
+            _frame(p, W, H, C, "Screen", "Live")
 
 
 class CameraView(QWidget):
@@ -264,13 +269,10 @@ class CameraView(QWidget):
         W, H = self.width(), self.height()
         p.fillRect(self.rect(), _c(C.BG))
         if self._px is None:
-            p.setPen(_c(C.PRI_DIM))
-            p.setFont(_F(10))
-            msg = "camera is off" if self._engine is None else "waiting for the camera…"
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, msg)
-            _frame(p, W, H, C, "◈  CAMERA")
+            _frame(p, W, H, C, "Camera")
+            _empty(p, W, H, C, "camera", "Camera is off" if self._engine is None else "Starting the camera", "")
             return
-        r = _fit(self._px.width(), self._px.height(), W, H, pad=18)
+        r = _fit_below(self._px.width(), self._px.height(), W, H)
         p.drawPixmap(r.toRect(), self._px)
         # hand skeletons: MediaPipe's 21 points, joined the usual way
         bones = ((0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (5, 9), (9, 10),
@@ -292,8 +294,8 @@ class CameraView(QWidget):
         fps = 0.0
         if len(self._fps_t) > 2:
             fps = (len(self._fps_t) - 1) / max(1e-3, self._fps_t[-1] - self._fps_t[0])
-        _frame(p, W, H, C, "◈  CAMERA — GESTURE ENGINE",
-               f"{len(self._lm)} HAND{'S' if len(self._lm) != 1 else ''} · {fps:.0f} FPS")
+        _frame(p, W, H, C, "Camera",
+               f"{len(self._lm)} hand{'s' if len(self._lm) != 1 else ''}, {fps:.0f} frames a second")
 
 
 class TasksView(QWidget):
@@ -374,16 +376,15 @@ class TasksView(QWidget):
 
     def _pill(self, p: QPainter, r: QRectF, text: str, key: str, C) -> None:
         hot = self._hover == key
-        red = "#ff5a5f"
-        p.setPen(QPen(_c(red, 255 if hot else 170), 1.2))
-        p.setBrush(_c(red, 80 if hot else 26))
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        p.setPen(_c("#ffffff" if hot else red))
-        p.setFont(_F(7.5, QFont.Weight.Bold))
+        p.setPen(QPen(_c(C.RED if hot else C.BORDER_B), 1))
+        p.setBrush(_c(C.RED, 30) if hot else _c(C.PANEL))
+        p.drawRoundedRect(r, 7, 7)
+        p.setPen(_c(C.RED)); p.setFont(_F(8.5, QFont.Weight.Medium))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
         self._hits.append((r, key))
 
     def paintEvent(self, _):
+        import theme
         C = _palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -391,53 +392,44 @@ class TasksView(QWidget):
         p.fillRect(self.rect(), _c(C.BG))
         self._hits = []
         running = sum(1 for r in self._rows if r["t1"] is None)
-        _frame(p, W, H, C, "◈  TASKS — WHAT I AM DOING",
-               f"{running} RUNNING · {len(self._rows)} RECENT")
+        many = sum(1 for r in self._rows if r["t1"] is None and r["id"] and not r["stopping"]) >= 2
+        _frame(p, W, H, C, "Tasks", "" if many or not self._rows else f"{running} running" if running else "Nothing running")
         if not self._rows:
-            p.setPen(_c(C.PRI_DIM))
-            p.setFont(_F(10))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "nothing running — ask me for something")
+            _empty(p, W, H, C, "list-checks", "Nothing running", "What Jarvis does for you shows up here while it happens.")
             return
-        y, x, rw = 34, 22, W - 44
-        if sum(1 for r in self._rows if r["t1"] is None and r["id"] and not r["stopping"]) >= 2:
-            self._pill(p, QRectF(x + rw - 88, 28, 88, 20), "■  STOP ALL", "*", C)
-            y = 56
+        if many:
+            self._pill(p, QRectF(W - 22 - 84, 14, 84, 30), "Stop all", "*", C)
+        x, rw, y = 22.0, W - 44.0, 58.0
         now = time.monotonic()
         for row in self._rows:
-            if y > H - 30:
+            line = row["args"] if row["t1"] is None or not row["result"] else row["result"]
+            h = 58.0 if line else 42.0
+            if y + h > H - 12:
                 break
-            live = row["t1"] is None
-            stopped = row.get("stopped")
-            col = (C.ACC if not row["stopping"] else "#ff8a3d") if live else (
-                "#ff8a3d" if stopped else (C.GREEN if row["ok"] else C.MUTED_C))
+            live, stopped = row["t1"] is None, row.get("stopped")
+            icon, col = (("activity", C.PRI) if live else ("circle-stop", C.ACC) if stopped
+                         else ("circle-check", C.GREEN) if row["ok"] else ("circle-x", C.RED))
             secs = (now if live else row["t1"]) - row["t0"]
-            # status lamp
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(_c(col, 255 if (not live or int(now * 2) % 2 == 0) else 90))
-            p.drawEllipse(QRectF(x, y + 5, 8, 8))
-            stop_w = 64 if live and row["id"] else 0
-            p.setFont(_F(10, QFont.Weight.Bold))
-            p.setPen(_c(col))
-            p.drawText(QRectF(x + 16, y, rw - 90 - stop_w, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                       row["name"].replace("_", " ").upper())
-            p.setPen(_c(C.TEXT_DIM))
-            p.setFont(_F(8))
-            state = ("stopping… " if row["stopping"] else "running ") if live else ("stopped · " if stopped else "")
-            p.drawText(QRectF(x + rw - 90, y, 90, 18), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                       state + f"{secs:.1f}s")
-            if stop_w and not row["stopping"]:
-                self._pill(p, QRectF(x + rw - 90 - stop_w, y, stop_w - 8, 18), "■  STOP", row["id"], C)
-            y += 18
-            line = row["args"] if live or not row["result"] else row["result"]
+            p.setPen(QPen(_c(C.PRI_DIM if live else C.BORDER), 1)); p.setBrush(_c(C.PANEL))
+            p.drawRoundedRect(QRectF(x + 0.5, y + 0.5, rw - 1, h - 1), 9, 9)
+            theme.paint_icon(p, QRectF(x + 14, y + 12, 17, 17), icon, col)
+            stop = live and row["id"] and not row["stopping"]
+            right = 150 if stop else 84
+            p.setFont(_F(9.5, QFont.Weight.Medium)); p.setPen(_c(C.WHITE))
+            p.drawText(QRectF(x + 42, y + 10, rw - 42 - right, 20), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText(row["name"].replace("_", " ").capitalize(), Qt.TextElideMode.ElideRight,
+                                                  int(rw - 42 - right)))
+            p.setPen(_c(C.TEXT_DIM)); p.setFont(_F(8.5))
+            state = "Stopping" if row["stopping"] and live else "Stopped" if stopped else f"{secs:.1f} s"
+            p.drawText(QRectF(x + rw - right, y + 10, right - (70 if stop else 14), 20),
+                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, state)
+            if stop:
+                self._pill(p, QRectF(x + rw - 62, y + 8, 50, 24), "Stop", row["id"], C)
             if line:
-                p.setPen(_c(C.TEXT, 190))
-                p.setFont(_F(8))
-                p.drawText(QRectF(x + 16, y, rw - 16, 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                           p.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, int(rw - 16)))
-                y += 15
-            p.setPen(QPen(_c(C.BORDER, 160), 1))
-            p.drawLine(x, y + 4, x + rw, y + 4)
-            y += 10
+                p.setPen(_c(C.TEXT_MED)); p.setFont(_F(8.5))
+                p.drawText(QRectF(x + 42, y + 32, rw - 56, 18), Qt.AlignmentFlag.AlignVCenter,
+                           p.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, int(rw - 56)))
+            y += h + 8
 
 
 def _args_line(args) -> str:

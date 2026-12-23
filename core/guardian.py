@@ -813,7 +813,7 @@ def _ask(player, who: str, image: bytes | None) -> str:
     """The machine is locked: tell the owner and act on the answer."""
     if player is not None:
         try:
-            player.write_log(f"SYS: Guardian locked the {MACHINE} — saw {who}.")
+            player.write_log(f"SYS: Guardian locked the {MACHINE}, saw {who}.")
         except Exception:
             pass
     asked = notify_owner(

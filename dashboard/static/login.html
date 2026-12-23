@@ -7,19 +7,15 @@
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
-      --bg:     #07090f;
-      --card:   rgba(255,255,255,0.04);
-      --border: rgba(255,255,255,0.08);
-      --accent: #6366f1;
-      --adim:   rgba(99,102,241,0.15);
-      --text:   #dde3ed;
-      --muted:  #5e6a7e;
+      color-scheme: light dark; --bg:#f6f7f9;--glass:#ffffff;--line:#dde1e8;--line2:#c4cad5;--txt:#111318;--dim:#5b6472;--pri:#2563eb;--fill:#2f6fe4;--onfill:#fff;--soft:#e8effd;--ok:#15803d;--bad:#c0263a;--shadow:0 8px 28px rgba(16,24,40,.12);
+      --card: var(--glass); --border: var(--line); --accent: var(--fill); --adim: var(--soft); --text: var(--txt); --muted: var(--dim);
     }
+    @media (prefers-color-scheme: dark) { :root { --bg:#0f1115;--glass:#171a21;--line:#262b35;--line2:#3a414f;--txt:#f2f4f8;--dim:#98a1b0;--pri:#6ea0ff;--fill:#3b72e0;--onfill:#fff;--soft:#1a2540;--ok:#4ade80;--bad:#ff8090;--shadow:0 12px 36px rgba(0,0,0,.45) } }
     html, body {
       height: 100%;
       background: var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-family: Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -35,19 +31,18 @@
     .logo {
       font-size: 28px;
       font-weight: 700;
-      letter-spacing: 10px;
+      letter-spacing: -.02em;
       margin-bottom: 6px;
     }
     .logo em { color: var(--accent); font-style: normal; }
     .sub {
-      font-size: 11px;
+      font-size: 13px;
       color: var(--muted);
-      letter-spacing: 3px;
-      text-transform: uppercase;
+      
       margin-bottom: 10px;
     }
     .hint {
-      font-size: 12px;
+      font-size: 14px;
       color: var(--muted);
       line-height: 1.55;
       margin-bottom: 28px;
@@ -59,7 +54,7 @@
     .key-input {
       width: 100%;
       padding: 18px 14px;
-      background: rgba(255,255,255,0.05);
+      background: var(--bg);
       border: 1.5px solid var(--border);
       border-radius: 14px;
       color: var(--text);
@@ -74,18 +69,18 @@
       caret-color: var(--accent);
     }
     .key-input::placeholder {
-      color: rgba(94,106,126,0.5);
+      color: var(--dim);
       letter-spacing: 6px;
       font-size: 20px;
     }
     .key-input:focus {
       border-color: var(--accent);
       background: var(--adim);
-      box-shadow: 0 0 0 3px rgba(99,102,241,0.12);
+      box-shadow: 0 0 0 3px var(--soft);
     }
     .err {
-      font-size: 12px;
-      color: #f87171;
+      font-size: 14px;
+      color: var(--bad);
       min-height: 18px;
       margin-bottom: 14px;
     }
@@ -94,9 +89,9 @@
       padding: 14px;
       background: var(--accent);
       color: #fff;
-      font-size: 12px;
+      font-size: 14px;
       font-weight: 700;
-      letter-spacing: 3px;
+      
       border: none;
       border-radius: 12px;
       cursor: pointer;
@@ -118,7 +113,7 @@
       text-align: left;
     }
     .voice-note code {
-      background: rgba(255,255,255,0.07);
+      background: var(--bg);
       padding: 1px 4px;
       border-radius: 3px;
       font-family: 'Courier New', monospace;
@@ -127,7 +122,7 @@
     #reconnecting {
       display: none;
       color: var(--muted);
-      font-size: 12px;
+      font-size: 14px;
       margin-bottom: 16px;
     }
   </style>
@@ -141,12 +136,12 @@
     <div class="key-wrap">
       <input class="key-input" id="key" type="text" maxlength="6"
              autocomplete="off" autocorrect="off" spellcheck="false"
-             placeholder="· · · · · ·">
+             placeholder="ABC123">
     </div>
     <div class="err" id="err"></div>
-    <button class="btn" onclick="doLogin()">CONNECT</button>
+    <button class="btn" onclick="doLogin()">Connect</button>
     <p class="voice-note">
-      🎤 <strong style="color:var(--text)">Voice commands:</strong> open
+      <strong style="color:var(--text)">Voice commands:</strong> open
       <code>chrome://flags</code> on your phone, search
       <code>Insecure origins treated as secure</code>, add your JARVIS URL, tap Relaunch.
     </p>

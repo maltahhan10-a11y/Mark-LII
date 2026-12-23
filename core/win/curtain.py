@@ -139,13 +139,15 @@ class _KeyHook:
 
 def _palette() -> dict:
     """The interface's own colours, following the accent chosen in Settings."""
-    from ui import C, apply_ui_accent
+    import theme
     try:
         from core import models
-        apply_ui_accent(models.config().get("ui_color") or "")
+        conf = models.config()
+        theme.configure(str(conf.get("theme") or "dark"), conf.get("ui_color") or "")
     except Exception:
         pass
-    return {k: getattr(C, k) for k in ("BG", "PANEL", "BORDER_B", "PRI", "PRI_DIM", "TEXT", "TEXT_MED", "WHITE")}
+    tokens = theme.tokens()
+    return {k: tokens[k] for k in ("BG", "PANEL", "BORDER_B", "PRI", "PRI_DIM", "TEXT", "TEXT_MED", "WHITE")}
 
 
 def build_window(colours: dict, name: str, on_face, on_windows):

@@ -17,104 +17,105 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from core.shortcuts import DEFAULTS, pretty
-from hub_cards import FlowLayout, GlassCard, button, label, line_edit, qc, rgba, scroll_qss
+import theme
+from hub_cards import FlowLayout, GlassCard, button, label, line_edit, scroll_qss
 from hub_fonts import F
 
-# (tool, name, glyph, category, what it does, example phrases)
+# (tool, name, icon, category, what it does, example phrases)
 CATALOGUE: tuple[tuple[str, str, str, str, str, tuple[str, ...]], ...] = (
-    ("timer", "Timers & alarms", "⏱", "Everyday", "Countdowns, alarms, a stopwatch and focus sessions.",
+    ("timer", "Timers & alarms", "timer", "Everyday", "Countdowns, alarms, a stopwatch and focus sessions.",
      ("Set a pasta timer for 8 minutes", "Wake me at 7 on weekdays", "Focus mode for an hour")),
-    ("routine", "Routines", "▶", "Everyday", "Name a list of steps, run it with one phrase or on a schedule.",
+    ("routine", "Routines", "repeat", "Everyday", "Name a list of steps, run it with one phrase or on a schedule.",
      ("Make a routine called study mode: open Notes; volume 20; focus mode", "What routines do I have?")),
-    ("weather_report", "Weather", "☁", "Everyday", "Forecast for where you are, or anywhere.",
+    ("weather_report", "Weather", "cloud-sun", "Everyday", "Forecast for where you are, or anywhere.",
      ("What's the weather today?", "Will it rain tomorrow in London?")),
-    ("apple_reminders", "Reminders", "☑", "Everyday", "Your Reminders list, synced to your iPhone.",
+    ("apple_reminders", "Reminders", "square-check", "Everyday", "Your Reminders list, synced to your iPhone.",
      ("Remind me to submit the essay tomorrow at 5pm", "What's on my to-do list?")),
-    ("apple_native", "Calendar & Mail", "📅", "Everyday", "Read your calendar, draft mail (never sends on its own).",
+    ("apple_native", "Calendar & Mail", "calendar", "Everyday", "Read your calendar, draft mail (never sends on its own).",
      ("What's on my calendar today?", "Draft an email to my teacher asking for an extension")),
-    ("apple_notes", "Notes", "🗒", "Everyday", "Search, read and create Apple Notes.",
+    ("apple_notes", "Notes", "sticky-note", "Everyday", "Search, read and create Apple Notes.",
      ("Make a note: chemistry test on Friday", "Find my note about the trip")),
-    ("todoist_control", "Todoist", "✓", "Everyday", "Tasks with due dates and priorities in Todoist.",
+    ("todoist_control", "Todoist", "list-checks", "Everyday", "Tasks with due dates and priorities in Todoist.",
      ("Add 'buy milk' to Todoist for tonight",)),
-    ("highlight", "Ask about a selection", "✎", "Everyday", "Highlight text anywhere, then ask. Or press " + pretty(DEFAULTS["ask"]) + ".",
+    ("highlight", "Ask about a selection", "text-select", "Everyday", "Highlight text anywhere, then ask. Or press " + pretty(DEFAULTS["ask"]) + ".",
      ("Explain what I highlighted", "Summarise the selected text")),
 
-    ("open_app", "Open apps", "⧉", "Computer", "Launch any app by name.", ("Open Spotify", "Open Visual Studio Code")),
-    ("computer_settings", "Volume, brightness, windows", "🔆", "Computer", "System controls and window management.",
+    ("open_app", "Open apps", "app-window", "Computer", "Launch any app by name.", ("Open Spotify", "Open Visual Studio Code")),
+    ("computer_settings", "Volume, brightness, windows", "volume-2", "Computer", "System controls and window management.",
      ("Set volume to 30", "Turn brightness down", "Put this window on the left half")),
-    ("file_controller", "Files & folders", "📁", "Computer", "Find, open, move, rename and tidy files.",
+    ("file_controller", "Files & folders", "folder", "Computer", "Find, open, move, rename and tidy files.",
      ("Find my physics worksheet", "Open my Downloads folder")),
-    ("desktop_control", "Desktop", "🖥", "Computer", "Wallpaper, clean-up and stats for the desktop.",
+    ("desktop_control", "Desktop", "monitor", "Computer", "Wallpaper, clean-up and stats for the desktop.",
      ("Clean up my desktop", "Change my wallpaper")),
-    ("browser_control", "Browser", "🌐", "Computer", "Open sites and drive the browser.",
+    ("browser_control", "Browser", "globe", "Computer", "Open sites and drive the browser.",
      ("Open YouTube", "Go to my school portal")),
-    ("screen_agent", "Do it on screen", "🖱", "Computer", "Understands what's on screen and clicks, types and scrolls.",
+    ("screen_agent", "Do it on screen", "mouse-pointer-click", "Computer", "Understands what's on screen and clicks, types and scrolls.",
      ("Click the submit button", "Fill this form with my details")),
-    ("screen_share", "Watch my screen", "◎", "Computer", "Keeps seeing your screen while you work, until you say stop.",
+    ("screen_share", "Watch my screen", "eye", "Computer", "Keeps seeing your screen while you work, until you say stop.",
      ("Watch my screen while I do this", "Stop watching my screen")),
-    ("computer_control", "Keyboard & mouse", "⌨", "Computer", "Typing, hotkeys, scrolling and clicks.",
+    ("computer_control", "Keyboard & mouse", "keyboard", "Computer", "Typing, hotkeys, scrolling and clicks.",
      ("Type 'see you at 6'", "Press command shift 4")),
-    ("undo", "Undo", "↺", "Computer", "Reverse the last change JARVIS made.", ("Undo that",)),
-    ("game_updater", "Steam & Epic", "🎮", "Computer", "Install, update and launch games.",
+    ("undo", "Undo", "undo-2", "Computer", "Reverse the last change JARVIS made.", ("Undo that",)),
+    ("game_updater", "Steam & Epic", "gamepad-2", "Computer", "Install, update and launch games.",
      ("Update my Steam games",)),
-    ("home_assistant", "Smart home", "💡", "Computer", "Lights and devices through Home Assistant.",
+    ("home_assistant", "Smart home", "lightbulb", "Computer", "Lights and devices through Home Assistant.",
      ("Turn off the bedroom lights",)),
 
-    ("phone", "On your iPhone", "📱", "Messages", "Directions in Apple Maps, calls, texts and Shortcuts — one tap in the JARVIS phone app.",
+    ("phone", "On your iPhone", "smartphone", "Messages", "Directions in Apple Maps, calls, texts and Shortcuts — one tap in the JARVIS phone app.",
      ("Directions to the mall", "Call Mom from my phone", "Run my Good Morning shortcut")),
-    ("imessage", "iMessage", "💬", "Messages", "Read and send iMessages.",
+    ("imessage", "iMessage", "message-circle", "Messages", "Read and send iMessages.",
      ("Read my last messages", "Text Mom I'm on my way")),
-    ("send_message", "WhatsApp & others", "✉", "Messages", "Message people on WhatsApp, Telegram and more.",
+    ("send_message", "WhatsApp & others", "mail", "Messages", "Message people on WhatsApp, Telegram and more.",
      ("Send a WhatsApp to Ali: running late",)),
-    ("improvise", "Write it for me", "✍", "Messages", "Drafts a message or email from a rough idea; reads it back first.",
+    ("improvise", "Write it for me", "pen-line", "Messages", "Drafts a message or email from a rough idea; reads it back first.",
      ("Write my teacher a polite email saying I was sick",)),
 
-    ("create_document", "Documents & images", "📄", "Create", "Real documents, slides and images, saved where you can find them.",
+    ("create_document", "Documents & images", "file-text", "Create", "Real documents, slides and images, saved where you can find them.",
      ("Make a one-page study sheet on photosynthesis", "Make a poster for the science fair")),
-    ("code_helper", "Write code", "⌘", "Create", "Programs and scripts, built and tested.",
+    ("code_helper", "Write code", "code", "Create", "Programs and scripts, built and tested.",
      ("Code me a calculator in Python",)),
-    ("dev_agent", "Build a project", "🏗", "Create", "Whole multi-file projects: plans, writes, runs and fixes.",
+    ("dev_agent", "Build a project", "layers", "Create", "Whole multi-file projects: plans, writes, runs and fixes.",
      ("Build me a to-do web app",)),
-    ("sketchlab", "Sketchlab", "✎", "Create", "A shared whiteboard: solves, graphs and draws with you.",
+    ("sketchlab", "Sketchlab", "pen-tool", "Create", "A shared whiteboard: solves, graphs and draws with you.",
      ("Explain this problem on Sketchlab", "Graph y = x squared")),
 
-    ("web_search", "Search the web", "⌕", "Knowledge", "Current facts, news, prices and answers.",
+    ("web_search", "Search the web", "search", "Knowledge", "Current facts, news, prices and answers.",
      ("Who won the game last night?", "What's the price of an iPhone 17?")),
-    ("youtube_video", "YouTube", "▶", "Knowledge", "Play, find and summarise videos.",
+    ("youtube_video", "YouTube", "play", "Knowledge", "Play, find and summarise videos.",
      ("Summarise this YouTube video", "Play lofi beats")),
-    ("public_data", "Public data", "📊", "Knowledge", "Facts from free public sources: countries, words, numbers.",
+    ("public_data", "Public data", "chart-column", "Knowledge", "Facts from free public sources: countries, words, numbers.",
      ("What's the population of Japan?",)),
-    ("maps", "Maps & directions", "🗺", "Everyday", "Routes with travel time by car, bike, foot or plane, places near you, saved destinations, and Ask JARVIS picks — on JARVIS's own map.",
+    ("maps", "Maps & directions", "map", "Everyday", "Routes with travel time by car, bike, foot or plane, places near you, saved destinations, and Ask JARVIS picks — on JARVIS's own map.",
      ("How long to school by bike?", "Somewhere for dinner with the family", "Save 1 Main Street as work")),
-    ("world", "Globe & flights", "◍", "Knowledge", "Planes overhead, flight tracking, earthquakes, the ISS.",
+    ("world", "Globe & flights", "globe", "Knowledge", "Planes overhead, flight tracking, earthquakes, the ISS.",
      ("What planes are above me?", "Where's the ISS?", "Show me the flight radar")),
-    ("watch", "Watch a video with me", "🎬", "Knowledge", "Reads the video on your screen — transcript, where you are, the frames — and explains it or gives the steps.",
+    ("watch", "Watch a video with me", "clapperboard", "Knowledge", "Reads the video on your screen — transcript, where you are, the frames — and explains it or gives the steps.",
      ("What's this video about?", "How do I set this up?", "What did he just say?")),
-    ("screen_process", "Look at my screen", "◉", "Knowledge", "Sees your screen or camera and answers about it.",
+    ("screen_process", "Look at my screen", "monitor", "Knowledge", "Sees your screen or camera and answers about it.",
      ("What's on my screen?", "Read this error for me")),
-    ("file_processor", "Read a file", "⇪", "Knowledge", "Summarises or answers questions about a dropped file.",
+    ("file_processor", "Read a file", "file-up", "Knowledge", "Summarises or answers questions about a dropped file.",
      ("Summarise the file I dropped",)),
-    ("manage_monitor", "Watch a topic", "📡", "Knowledge", "Keeps an eye on news about something for you.",
+    ("manage_monitor", "Watch a topic", "radio", "Knowledge", "Keeps an eye on news about something for you.",
      ("Monitor news about SpaceX",)),
 
-    ("save_memory", "Memory", "◆", "Personal", "Remembers things about you and recalls them later.",
+    ("save_memory", "Memory", "brain", "Personal", "Remembers things about you and recalls them later.",
      ("Remember that my locker code is 1234", "What do you know about me?")),
-    ("journal", "Journal", "📖", "Personal", "Remembers what you did each day; recalls it only when you ask.",
+    ("journal", "Journal", "book-open", "Personal", "Remembers what you did each day; recalls it only when you ask.",
      ("What did we do yesterday?", "What did we work on on October 5th?", "When did we work on the essay?")),
-    ("face_id", "Face ID", "☺", "Personal", "Recognises you (and people you enrol) at the camera.",
+    ("face_id", "Face ID", "scan-face", "Personal", "Recognises you (and people you enrol) at the camera.",
      ("Who am I?", "Scan nearby faces")),
-    ("guardian", "Guardian", "🛡", "Personal", "Locks the computer when someone else sits down.",
+    ("guardian", "Guardian", "shield", "Personal", "Locks the computer when someone else sits down.",
      ("Lock my Mac", "Who's at my computer?")),
-    ("voice_lock", "Voice lock", "🎙", "Personal", "Only your voice gets through to JARVIS.",
+    ("voice_lock", "Voice lock", "audio-lines", "Personal", "Only your voice gets through to JARVIS.",
      ("Learn my voice", "Turn off voice lock")),
-    ("gesture_learn", "Teach gestures", "✋", "Personal", "Learns your hand gestures on the camera.",
+    ("gesture_learn", "Teach gestures", "hand", "Personal", "Learns your hand gestures on the camera.",
      ("Learn my gestures", "Learn my pinch again")),
 
-    ("hub_control", "Hub", "◳", "JARVIS", "Open the hub on any tab.", ("Open the planner", "Show me the globe")),
-    ("orb_control", "Orb", "◉", "JARVIS", "Show, hide, expand the floating orb.", ("Hide the orb", "Expand the orb")),
-    ("system_status", "System status", "◈", "JARVIS", "CPU, memory, temperature, battery.",
+    ("hub_control", "Hub", "layout-dashboard", "Jarvis", "Open the hub on any tab.", ("Open the planner", "Show me the globe")),
+    ("orb_control", "Orb", "focus", "Jarvis", "Show, hide, expand the floating orb.", ("Hide the orb", "Expand the orb")),
+    ("system_status", "System status", "activity", "Jarvis", "CPU, memory, temperature, battery.",
      ("How's my computer doing?",)),
-    ("self_dev", "Self-improvement", "⚙", "JARVIS", "Checks its own systems; proposes fixes you confirm.",
+    ("self_dev", "Self-improvement", "settings", "Jarvis", "Checks its own systems; proposes fixes you confirm.",
      ("Check your systems", "Improve how you handle timers")),
 )
 if sys.platform == "win32":
@@ -134,9 +135,7 @@ if sys.platform == "win32":
 
 # Real tools deliberately not shown as cards (internal, or covered by another card).
 HIDDEN = {"recall_memory", "close_camera", "reminder", "shutdown_jarvis"}
-CATEGORIES = ("All", "Everyday", "Computer", "Messages", "Create", "Knowledge", "Personal", "JARVIS", "Plugins")
-CAT_COLOURS = {"Everyday": "#3ddc97", "Computer": None, "Messages": "#5ab0ff", "Create": "#ff9f43",
-               "Knowledge": "#9d7bff", "Personal": "#ff6b9a", "JARVIS": None, "Plugins": "#ffd166"}
+CATEGORIES = ("All", "Everyday", "Computer", "Messages", "Create", "Knowledge", "Personal", "Jarvis", "Plugins")
 
 
 def matches(entry, query: str, cat: str) -> bool:
@@ -152,18 +151,18 @@ class _Phrase(QLabel):
     put = pyqtSignal(str)
     run = pyqtSignal(str)
 
-    def __init__(self, text: str, accent: str):
-        super().__init__(f"“{text}”")
+    def __init__(self, text: str):
+        super().__init__(text)
         self.text_ = text
         self.setFont(F(8.5))
         self.setWordWrap(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Click: put it in the command bar · Double-click: run it now")
+        self.setToolTip("Click to put it in the message box. Double-click to run it.")
         from hub_cards import C
         c = C()
-        self.setStyleSheet(f"QLabel {{ color: {c.TEXT_MED}; background: rgba(255,255,255,0.03); border: 1px solid transparent;"
-                           f" border-radius: 7px; padding: 3px 7px; }} QLabel:hover {{ color: #ffffff; border-color: {accent};"
-                           f" background: {rgba(accent, 34)}; }}")
+        self.setStyleSheet(f"QLabel {{ color: {c.TEXT_MED}; background: {c.PANEL2}; border: 1px solid {c.BORDER};"
+                           f" border-radius: 6px; padding: 4px 8px; }} QLabel:hover {{ color: {c.WHITE}; border-color: {c.BORDER_B};"
+                           f" background: {c.HOVER}; }}")
         self._click = QTimer(self, singleShot=True, interval=220, timeout=lambda: self.put.emit(self.text_))
 
     def mouseReleaseEvent(self, e):
@@ -179,19 +178,18 @@ class SkillCard(GlassCard):
     def __init__(self, entry, on_put, on_run, parent=None):
         from hub_cards import C
         tool, name, glyph, cat, blurb, examples = entry
-        accent = CAT_COLOURS.get(cat) or C().PRI
-        super().__init__(parent, accent=accent)
+        super().__init__(parent)
         self.entry = entry
-        lay = QVBoxLayout(self); lay.setContentsMargins(16, 13, 14, 12); lay.setSpacing(5)
-        head = QHBoxLayout(); head.setSpacing(9)
-        g = label(glyph, 13); g.setFixedWidth(22); g.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay = QVBoxLayout(self); lay.setContentsMargins(16, 14, 16, 14); lay.setSpacing(6)
+        head = QHBoxLayout(); head.setSpacing(10)
+        g = label(""); g.setFixedWidth(18); theme.set_icon(g, glyph, "PRI", 17)
         head.addWidget(g)
-        head.addWidget(label(name, 10, display=True, color=qc(accent).lighter(135).name()), 1)
-        head.addWidget(label(cat.upper(), 6.5, mono=True, color=C().TEXT_DIM))
+        head.addWidget(label(name, 10, display=True, color=C().WHITE), 1)
+        head.addWidget(label(cat, 8, color=C().TEXT_DIM))
         lay.addLayout(head)
-        lay.addWidget(label(blurb, 8.5, color=C().TEXT_MED, wrap=True))
+        lay.addWidget(label(blurb, 9, color=C().TEXT_MED, wrap=True))
         for ex in examples[:3]:
-            ph = _Phrase(ex, accent)
+            ph = _Phrase(ex)
             ph.put.connect(on_put); ph.run.connect(on_run)
             lay.addWidget(ph)
         lay.addStretch()
@@ -208,12 +206,12 @@ class SkillsView(QWidget):
         from hub_cards import C
         c = C()
         self.setStyleSheet(f"background: {c.BG};")
-        root = QVBoxLayout(self); root.setContentsMargins(18, 14, 18, 10); root.setSpacing(10)
+        root = QVBoxLayout(self); root.setContentsMargins(22, 14, 18, 10); root.setSpacing(10)
         top = QHBoxLayout(); top.setSpacing(12)
-        top.addWidget(label("✦  SKILLS", 13, display=True, color=c.PRI))
-        self._count = label("", 8, mono=True, color=c.TEXT_DIM)
+        top.addWidget(label("Skills", 14, display=True, color=c.WHITE))
+        self._count = label("", 8.5, color=c.TEXT_DIM)
         top.addWidget(self._count)
-        self._search = line_edit("Search skills — “email”, “timer”, “screen”…")
+        self._search = line_edit("Search skills")
         self._search.setMinimumWidth(120); self._search.setMaximumWidth(300)
         self._search.textChanged.connect(lambda _t: self._debounce.start())
         top.addWidget(self._search, 1)
@@ -224,14 +222,14 @@ class SkillsView(QWidget):
         chips = FlowLayout(chip_box, spacing=6)          # wraps rather than clipping a label
         self._chips = {}
         for cat in CATEGORIES:
-            b = button(cat, h=24, accent=CAT_COLOURS.get(cat))
-            b.setFixedWidth(b.fontMetrics().horizontalAdvance(cat) + 30)
+            b = button(cat, h=30)
+            b.setFixedWidth(b.fontMetrics().horizontalAdvance(cat) + 32)
             b.setCheckable(True)
             b.clicked.connect(lambda _=False, k=cat: self._pick(k))
             chips.addWidget(b); self._chips[cat] = b
         root.addWidget(chip_box)
-        root.addWidget(label("Click a phrase to put it in the command bar · double-click to run it now", 7.5,
-                             color=c.TEXT_DIM))
+        root.addWidget(label("Click a phrase to put it in the message box, double-click to run it.", 8.5,
+                             color=c.TEXT_DIM, wrap=True))
 
         self._scroll = QScrollArea(); self._scroll.setWidgetResizable(True)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -258,7 +256,7 @@ class SkillsView(QWidget):
         try:
             for pl in self.plugins() or []:
                 name = str(pl.get("name") or pl.get("id") or "plugin")
-                out.append((name, name.replace("_", " ").title(), "⬡", "Plugins",
+                out.append((name, name.replace("_", " ").title(), "puzzle", "Plugins",
                             str(pl.get("description") or "An installed plugin.")[:120], ()))
         except Exception:
             pass
@@ -275,7 +273,6 @@ class SkillsView(QWidget):
     def _paint_chips(self) -> None:
         for k, b in self._chips.items():
             b.setChecked(k == self.cat)
-            f = b.font(); f.setBold(k == self.cat); b.setFont(f)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)

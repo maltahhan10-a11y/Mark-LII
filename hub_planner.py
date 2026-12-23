@@ -10,16 +10,16 @@ counting; lists are rebuilt only when the schedule actually changes.
 """
 from __future__ import annotations
 
-import math
 import re
 import time
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
-from PyQt6.QtGui import QColor, QConicalGradient, QPainter, QPen, QRadialGradient
-from PyQt6.QtWidgets import (QGridLayout, QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QRectF, Qt, QTimer
+from PyQt6.QtGui import QColor, QPainter, QPen
+from PyQt6.QtWidgets import (QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget)
 
 from core import scheduler as sch
-from hub_cards import C, GlassCard, button, label, line_edit, qc, scroll_qss
+import theme
+from hub_cards import C, FlowLayout, GlassCard, button, icon_button, label, line_edit, scroll_qss
 from hub_fonts import F
 
 _DUR = re.compile(r"(?:(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?)?\s*(?:(\d+(?:\.\d+)?)\s*m(?:in(?:ute)?s?)?)?\s*"
@@ -65,15 +65,15 @@ def parse_quick(text: str) -> dict | None:
 
 
 class Dial(GlassCard):
-    """One running countdown: a lit arc of the time left, a comet head, big digits."""
+    """One running countdown: a ring of the time left around the figures."""
 
     def __init__(self, item_id: str, view, parent=None):
-        super().__init__(parent, radius=16)
+        super().__init__(parent)
         self.item_id, self.view = item_id, view
         self.setFixedSize(176, 214)
         lay = QVBoxLayout(self); lay.setContentsMargins(10, 158, 10, 10)
         row = QHBoxLayout(); row.setSpacing(4)
-        self.b_pause = button("❚❚", h=24); self.b_more = button("+1m", h=24); self.b_x = button("✕", h=24)
+        self.b_pause = icon_button("pause", "Pause", 28); self.b_more = button("+1 min", "quiet", h=28); self.b_x = icon_button("x", "Cancel", 28)
         for b in (self.b_pause, self.b_more, self.b_x):
             row.addWidget(b)
         lay.addLayout(row)
@@ -103,67 +103,41 @@ class Dial(GlassCard):
         frac_left = max(0.0, min(1.0, rem / max(it.duration, 1)))
         paused = it.paused_left is not None
         urgent = rem < 10.5 and not paused
-        col = QColor("#ff8a3d") if urgent else QColor(c.PRI if it.kind == "timer" else "#9d7bff")
+        col = QColor(c.ACC if urgent else c.PRI)
         p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
         cx, cy, R = self.width() / 2, 84, 62
         box = QRectF(cx - R, cy - R, 2 * R, 2 * R)
-        # tick ring
-        p.save(); p.translate(cx, cy)
-        for k in range(60):
-            major = k % 5 == 0
-            p.setPen(QPen(qc(col.name(), 120 if major else 45), 1.6 if major else 1))
-            p.drawLine(QPointF(0, -R - 7), QPointF(0, -R - (12 if major else 9)))
-            p.rotate(6)
-        p.restore()
-        p.setPen(QPen(QColor(255, 255, 255, 18), 6)); p.drawEllipse(box)
-        # the time left, as a lit arc (clockwise from 12) with a comet head
-        span = -frac_left * 360
-        cg = QConicalGradient(QPointF(cx, cy), 90)
-        cg.setColorAt(0.0, col.lighter(160)); cg.setColorAt(max(0.001, frac_left), qc(col.name(), 70))
-        cg.setColorAt(min(1.0, frac_left + 0.001), qc(col.name(), 0)); cg.setColorAt(1.0, col.lighter(160))
-        pulse = 0.65 + 0.35 * math.sin(time.monotonic() * (10 if urgent else 3)) if (urgent or paused) else 1.0
-        p.setOpacity(pulse)
-        for w, a in ((14, 0.18), (6, 1.0)):
-            pen = QPen(col, w); pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            if a == 1.0:
-                pen = QPen(cg, w); pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            p.setOpacity(pulse * a)
-            p.setPen(pen); p.drawArc(box, 90 * 16, int(span * 16))
-        p.setOpacity(1.0)
-        if frac_left > 0.002:
-            ang = math.radians(90 - frac_left * 360)
-            hx, hy = cx + R * math.cos(ang), cy - R * math.sin(ang)
-            g = QRadialGradient(QPointF(hx, hy), 12)
-            g.setColorAt(0, QColor(255, 255, 255, 230)); g.setColorAt(0.35, qc(col.name(), 200)); g.setColorAt(1, qc(col.name(), 0))
-            p.setPen(Qt.PenStyle.NoPen); p.setBrush(g); p.drawEllipse(QPointF(hx, hy), 12, 12)
-        # digits + label
-        p.setPen(QColor(c.WHITE)); p.setFont(F(19, display=True))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(c.BAR_BG), 5)); p.drawEllipse(box)
+        p.setPen(QPen(col if not paused else QColor(c.TEXT_DIM), 5, cap=Qt.PenCapStyle.RoundCap))
+        p.drawArc(box, 90 * 16, int(-frac_left * 360 * 16))
+        p.setPen(QColor(c.WHITE)); p.setFont(F(17, display=True))
         p.drawText(QRectF(0, cy - 18, self.width(), 30), Qt.AlignmentFlag.AlignCenter, sch.clock_text(rem))
-        name = ("FOCUS · " + it.data.get("phase", "work").replace("_", " ").upper()) if it.kind == "focus" else it.label.upper()
-        p.setPen(qc(col.name(), 230)); p.setFont(F(7.5, mono=True))
+        name = ("Focus, " + it.data.get("phase", "work").replace("_", " ")) if it.kind == "focus" else it.label
+        p.setPen(QColor(c.TEXT_MED)); p.setFont(F(8.5))
         p.drawText(QRectF(8, cy + 14, self.width() - 16, 18), Qt.AlignmentFlag.AlignCenter,
-                   p.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, self.width() - 40))
-        if paused:
-            p.setPen(QColor(c.TEXT_DIM)); p.drawText(QRectF(0, cy + 30, self.width(), 14), Qt.AlignmentFlag.AlignCenter, "PAUSED")
+                   p.fontMetrics().elidedText("Paused" if paused else name, Qt.TextElideMode.ElideRight, 96))
         p.end()
-        self.b_pause.setText("▶" if paused else "❚❚")
+        if paused != getattr(self, "_shown_paused", None):
+            self._shown_paused = paused
+            theme.set_icon(self.b_pause, "play" if paused else "pause", "TEXT_MED", 16)
 
 
 class Row(GlassCard):
-    """A list row: glyph, title, detail, and buttons on the right."""
+    """A list row: icon, title, detail, and buttons on the right."""
 
-    def __init__(self, glyph: str, title: str, detail: str, buttons, accent: str | None = None):
-        super().__init__(accent=accent, radius=10)
-        self.setFixedHeight(48)
+    def __init__(self, icon: str, title: str, detail: str, buttons):
+        super().__init__()
+        self.setFixedHeight(54)
         lay = QHBoxLayout(self); lay.setContentsMargins(14, 6, 10, 6); lay.setSpacing(10)
-        g = label(glyph, 12); g.setFixedWidth(20)
+        g = label(""); g.setFixedWidth(18); theme.set_icon(g, icon, "TEXT_MED", 16)
         lay.addWidget(g)
         col = QVBoxLayout(); col.setSpacing(0)
         col.addWidget(label(title, 9.5, color=C().WHITE))
-        col.addWidget(label(detail, 7.5, mono=True, color=C().TEXT_DIM))
+        col.addWidget(label(detail, 8.5, color=C().TEXT_DIM))
         lay.addLayout(col, 1)
         for text, cb, kind in buttons:
-            b = button(text, kind=kind, h=24, accent=accent)
+            b = icon_button(text, "Delete", 28) if kind == "icon" else button(text, kind=kind, h=28)
             b.clicked.connect(cb)
             lay.addWidget(b)
 
@@ -184,33 +158,32 @@ class PlannerView(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         outer.addWidget(scroll)
         body = QWidget(); scroll.setWidget(body)
-        root = QVBoxLayout(body); root.setContentsMargins(18, 14, 18, 14); root.setSpacing(12)
+        root = QVBoxLayout(body); root.setContentsMargins(22, 14, 22, 18); root.setSpacing(12)
 
         top = QHBoxLayout()
-        top.addWidget(label("⏱  PLANNER", 13, display=True, color=c.PRI))
+        top.addWidget(label("Planner", 14, display=True, color=c.WHITE))
         top.addStretch()
-        self._clock = label("", 11, display=True, color=c.WHITE)
+        self._clock = label("", 9, color=c.TEXT_DIM)
         top.addWidget(self._clock)
         root.addLayout(top)
 
         # quick add
         qa = QHBoxLayout(); qa.setSpacing(6)
-        self._quick = line_edit("Add anything — “10m pasta”, “7:30 weekdays wake up”, “focus 50/10”")
+        self._quick = line_edit("Add anything: 10m pasta, 7:30 weekdays wake up, focus 50/10")
         self._quick.returnPressed.connect(self._add_quick)
         qa.addWidget(self._quick, 1)
-        add = button("Add", kind="solid", h=32); add.clicked.connect(self._add_quick); qa.addWidget(add)
+        add = button("Add", kind="solid", h=34); add.clicked.connect(self._add_quick); qa.addWidget(add)
         root.addLayout(qa)
-        chips = QHBoxLayout(); chips.setSpacing(6)
+        chip_box = QWidget(); chips = FlowLayout(chip_box, spacing=6)
         for text, secs in (("1 min", 60), ("5 min", 300), ("10 min", 600), ("25 min", 1500), ("1 hour", 3600)):
-            b = button(text, h=24); b.clicked.connect(lambda _=False, s=secs: self._timer(s, "")); chips.addWidget(b)
-        f = button("◎ Focus 25/5", h=24, accent="#9d7bff"); f.clicked.connect(lambda: self._focus(25, 5)); chips.addWidget(f)
-        chips.addStretch()
-        self._hint = label("", 8, color=c.TEXT_MED)
-        chips.addWidget(self._hint)
-        root.addLayout(chips)
+            b = button(text, h=30); b.clicked.connect(lambda _=False, s=secs: self._timer(s, "")); chips.addWidget(b)
+        f = button("Focus 25/5", h=30, icon="target"); f.clicked.connect(lambda: self._focus(25, 5)); chips.addWidget(f)
+        self._hint = label("", 8.5, color=c.TEXT_MED, wrap=True); self._hint.hide()
+        root.addWidget(chip_box)
+        root.addWidget(self._hint)
 
         # now: dials
-        root.addWidget(self._section("NOW"))
+        root.addWidget(self._section("Now"))
         self._dial_row = QHBoxLayout(); self._dial_row.setSpacing(10)
         self._empty = label("Nothing counting down. Pick a chip above, or say “set a timer for 10 minutes”.", 8.5,
                             color=c.TEXT_DIM, wrap=True)
@@ -218,12 +191,12 @@ class PlannerView(QWidget):
         root.addLayout(self._dial_row)
 
         # stopwatch
-        sw = GlassCard(radius=12); sw.setFixedHeight(58)
+        sw = GlassCard(); sw.setFixedHeight(58)
         swl = QHBoxLayout(sw); swl.setContentsMargins(16, 6, 12, 6); swl.setSpacing(8)
-        swl.addWidget(label("STOPWATCH", 8, mono=True, color=c.TEXT_DIM))
-        self._sw = label("00:00.0", 17, display=True, color=c.WHITE)
+        swl.addWidget(label("Stopwatch", 9.5, color=c.TEXT))
+        self._sw = label("00:00.0", 14, display=True, color=c.WHITE)
         swl.addWidget(self._sw, 1)
-        self._sw_go = button("Start", kind="solid", h=26); self._sw_lap = button("Lap", h=26); self._sw_reset = button("Reset", h=26)
+        self._sw_go = button("Start", h=30); self._sw_lap = button("Lap", "quiet", h=30); self._sw_reset = button("Reset", "quiet", h=30)
         for b in (self._sw_go, self._sw_lap, self._sw_reset):
             swl.addWidget(b)
         self._sw_go.clicked.connect(self._sw_toggle)
@@ -235,8 +208,8 @@ class PlannerView(QWidget):
 
         # alarms + routines side by side
         cols = QGridLayout(); cols.setHorizontalSpacing(14); cols.setVerticalSpacing(8)
-        cols.addWidget(self._section("ALARMS & SCHEDULE"), 0, 0)
-        cols.addWidget(self._section("ROUTINES"), 0, 1)
+        cols.addWidget(self._section("Alarms and schedule"), 0, 0)
+        cols.addWidget(self._section("Routines"), 0, 1)
         self._alarms = QVBoxLayout(); self._alarms.setSpacing(6)
         self._routines = QVBoxLayout(); self._routines.setSpacing(6)
         aw, rw = QWidget(), QWidget()
@@ -247,16 +220,16 @@ class PlannerView(QWidget):
         root.addLayout(cols)
 
         # new routine
-        nr = GlassCard(radius=12, accent="#3ddc97")
+        nr = GlassCard()
         nl = QVBoxLayout(nr); nl.setContentsMargins(14, 10, 14, 12); nl.setSpacing(6)
-        nl.addWidget(label("NEW ROUTINE", 8, mono=True, color="#3ddc97"))
+        nl.addWidget(label("New routine", 10, display=True, color=c.WHITE))
         row = QHBoxLayout(); row.setSpacing(6)
-        self._r_name = line_edit("Name — “study mode”")
-        self._r_time = line_edit("Runs at (optional) — 07:30"); self._r_time.setMaximumWidth(190)
-        save = button("Save", kind="solid", h=32, accent="#3ddc97"); save.clicked.connect(self._save_routine)
+        self._r_name = line_edit("Name, such as study mode")
+        self._r_time = line_edit("Time (optional)"); self._r_time.setMaximumWidth(190)
+        save = button("Save", kind="solid", h=34); save.clicked.connect(self._save_routine)
         row.addWidget(self._r_name, 1); row.addWidget(self._r_time); row.addWidget(save)
         nl.addLayout(row)
-        self._r_steps = line_edit("Steps, separated by ;  — open Notes; set volume to 20; focus mode")
+        self._r_steps = line_edit("Steps, separated by ;  such as open Notes; volume 20")
         self._r_steps.returnPressed.connect(self._save_routine)
         nl.addWidget(self._r_steps)
         root.addWidget(nr)
@@ -266,8 +239,8 @@ class PlannerView(QWidget):
 
     @staticmethod
     def _section(text: str):
-        w = label(text, 8, mono=True, color=C().PRI)
-        w.setStyleSheet(w.styleSheet() + "padding-top: 4px; letter-spacing: 2px;")
+        w = label(text, 10, display=True, color=C().WHITE)
+        w.setContentsMargins(0, 8, 0, 0)
         return w
 
     # ── visibility: nothing runs unless the tab is on screen ────────────────
@@ -281,7 +254,7 @@ class PlannerView(QWidget):
         self._tick.stop()
 
     def _step(self) -> None:
-        self._clock.setText(time.strftime("%H:%M:%S"))
+        self._clock.setText(time.strftime("%A, %H:%M"))
         s = sch.get()
         e = s.stopwatch_elapsed()
         m, sec = divmod(e, 60)
@@ -320,11 +293,9 @@ class PlannerView(QWidget):
         sched = [i for i in items if i.kind in ("alarm", "routine")]
         for i in sched:
             when = time.strftime("%a %H:%M", time.localtime(i.due))
-            rep = f" · {i.repeat}" if i.repeat else ""
-            glyph = "⏰" if i.kind == "alarm" else "▶"
-            self._alarms.addWidget(Row(glyph, i.label if i.kind == "alarm" else f"Routine · {i.label}", f"{when}{rep}",
-                                       [("✕", lambda _=False, k=i.id: (s.cancel(k), self.refresh(force=True)), "ghost")],
-                                       accent="#ffb347" if i.kind == "alarm" else "#3ddc97"))
+            rep = f", {i.repeat}" if i.repeat else ""
+            self._alarms.addWidget(Row("alarm-clock" if i.kind == "alarm" else "repeat", i.label, f"{when}{rep}",
+                                       [("trash-2", lambda _=False, k=i.id: (s.cancel(k), self.refresh(force=True)), "icon")]))
         if not sched:
             self._alarms.addWidget(label("No alarms. Try “7:30 weekdays wake up” above.", 8.5, color=C().TEXT_DIM, wrap=True))
 
@@ -333,12 +304,12 @@ class PlannerView(QWidget):
         data = rt._load()
         for key, r in sorted(data.items()):
             title = r.get("title") or key
-            self._routines.addWidget(Row("▶", title, f"{len(r.get('steps', []))} steps · run {r.get('runs', 0)}×",
-                                         [("Run", lambda _=False, n=key: self._run_routine(n), "solid"),
-                                          ("✕", lambda _=False, n=key: self._delete_routine(n), "ghost")],
-                                         accent="#3ddc97"))
+            n = len(r.get("steps", []))
+            self._routines.addWidget(Row("repeat", title, f"{n} step{'s' * (n != 1)}",
+                                         [("Run", lambda _=False, n=key: self._run_routine(n), "ghost"),
+                                          ("trash-2", lambda _=False, n=key: self._delete_routine(n), "icon")]))
         if not data:
-            self._routines.addWidget(label("No routines yet — make one below, or say “make a routine called…”.", 8.5,
+            self._routines.addWidget(label("No routines yet. Make one below, or say “make a routine called study mode”.", 8.5,
                                            color=C().TEXT_DIM, wrap=True))
 
     @staticmethod
@@ -359,16 +330,17 @@ class PlannerView(QWidget):
     # ── actions ─────────────────────────────────────────────────────────────
     def _say(self, text: str) -> None:
         self._hint.setText(text)
-        QTimer.singleShot(4000, lambda: self._hint.text() == text and self._hint.setText(""))
+        self._hint.show()
+        QTimer.singleShot(4000, lambda: self._hint.text() == text and self._hint.hide())
 
     def _timer(self, secs: float, label_: str) -> None:
         it = sch.get().add_timer(secs, label_)
-        self._say(f"✓ {it.label} — {sch.fmt_duration(secs)}")
+        self._say(f"{it.label}: {sch.fmt_duration(secs)}")
         self.refresh(force=True)
 
     def _focus(self, work: int, brk: int) -> None:
         sch.get().start_focus(work, brk)
-        self._say(f"✓ Focus {work}/{brk} started")
+        self._say(f"Focus {work}/{brk} started")
         self.refresh(force=True)
 
     def _add_quick(self) -> None:
@@ -382,8 +354,8 @@ class PlannerView(QWidget):
             self._focus(q["work"], q["break"])
         else:
             it = sch.get().add_alarm(*q["hm"], q["label"], q["repeat"])
-            self._say(f"✓ {it.label} — {time.strftime('%a %H:%M', time.localtime(it.due))}"
-                      + (f" · {it.repeat}" if it.repeat else ""))
+            self._say(f"{it.label}: {time.strftime('%a %H:%M', time.localtime(it.due))}"
+                      + (f", {it.repeat}" if it.repeat else ""))
             self.refresh(force=True)
         self._quick.clear()
 
@@ -396,7 +368,7 @@ class PlannerView(QWidget):
         text = routine({"action": "run", "name": name})
         if text.startswith("[ROUTINE"):
             self.run_text(text)
-            self._say(f"▶ Running {name}…")
+            self._say(f"Running {name}")
         else:
             self._say(text)
         self.refresh(force=True)

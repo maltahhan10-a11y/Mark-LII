@@ -322,7 +322,7 @@ def paint_stocks(p, r, col, now):
         p.drawText(QRectF(r.right() - 120, y, 64, h), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, price)
         p.setPen(tint)
         p.drawText(QRectF(r.right() - 54, y, 54, h), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                   f"{'▲' if up else '▼'}{abs(s['chg']):.1f}%")
+                   f"{'+' if up else '-'}{abs(s['chg']):.1f}%")
         sp = s["spark"]
         if len(sp) > 2:                                                 # the day, as a line
             lo, hi = min(sp), max(sp)

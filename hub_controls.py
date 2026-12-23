@@ -12,12 +12,14 @@ instead of firing its old action.
 from __future__ import annotations
 
 import sys
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                              QVBoxLayout, QWidget)
 
 from core import shortcuts as sc
 from core.hotkey import KEYCODES
+from hub_cards import button, icon_button, scroll_qss
 from hub_fonts import F
 
 _BY_CODE = {}
@@ -75,6 +77,27 @@ def _C():
     return C
 
 
+class Switch(QPushButton):
+    """An on/off switch: colour and position both say which."""
+
+    def __init__(self):
+        super().__init__()
+        self.setCheckable(True)
+        self.setFixedSize(40, 24)
+
+    def paintEvent(self, _):
+        C = _C()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        on = self.isChecked()
+        r = QRectF(1.5, 2.5, 37, 19)
+        p.setPen(QPen(QColor(C.PRI if self.hasFocus() else C.FILL if on else C.TEXT_DIM), 1.2))
+        p.setBrush(QColor(C.FILL if on else C.PANEL2)); p.drawRoundedRect(r, 9.5, 9.5)
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(C.ON_FILL if on else C.TEXT_DIM))
+        p.drawEllipse(QRectF(r.right() - 16.5 if on else r.left() + 3, r.top() + 2.75, 13.5, 13.5))
+        p.end()
+
+
 class ControlsPage(QWidget):
     def __init__(self, cfg: dict, on_change, on_record=None, parent=None):
         super().__init__(parent)
@@ -89,30 +112,26 @@ class ControlsPage(QWidget):
         C = _C()
 
         outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(6)
-        self._msg = QLabel("Changes apply instantly.")
-        self._msg.setFont(F(7.5)); self._msg.setWordWrap(True)
+        self._msg = QLabel("Changes apply at once.")
+        self._msg.setFont(F(8.5)); self._msg.setWordWrap(True)
         self._msg.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         outer.addWidget(self._msg)
 
         scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setStyleSheet(
-            "QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }"
-            f"QScrollBar:vertical {{ background: transparent; width: 5px; margin: 0; }}"
-            f"QScrollBar::handle:vertical {{ background: {C.BORDER_B}; border-radius: 2px; min-height: 30px; }}"
-            "QScrollBar::add-line, QScrollBar::sub-line { height: 0; } QScrollBar::add-page, QScrollBar::sub-page { background: none; }")
-        body = QWidget(); lay = QVBoxLayout(body); lay.setContentsMargins(0, 0, 6, 0); lay.setSpacing(6)
+        scroll.setStyleSheet(scroll_qss())
+        body = QWidget(); lay = QVBoxLayout(body); lay.setContentsMargins(0, 0, 10, 0); lay.setSpacing(10)
         scroll.setWidget(body); outer.addWidget(scroll, 1)
 
         # ── switches ──────────────────────────────────────────────────────
-        lay.addWidget(self._head("ON SCREEN"))
-        self._switch(lay, "orb_enabled", "Floating orb", "The reactor on your desktop")
-        self._switch(lay, "glow_enabled", "Border glow", "The aurora around the screen edge while JARVIS is engaged")
+        lay.addWidget(self._head("On screen"))
+        self._switch(lay, "orb_enabled", "Floating orb", "Jarvis on your desktop, always within reach")
+        self._switch(lay, "glow_enabled", "Edge light", "A soft light around the screen while Jarvis is listening or speaking")
         self._switch(lay, "welcome_back", "Welcome-back card", "A greeting and what's coming up when you unlock after a break")
-        self._switch(lay, "clipboard_panel", "Ask panel when you copy", "Copying text offers Explain · Answer · Write · Grade from the orb")
+        self._switch(lay, "clipboard_panel", "Ask panel when you copy", "Copying text offers to explain, answer, write or grade it")
         self._seg(lay, "graphics_mode", "Graphics", (("auto", "Auto"), ("eco", "Eco"), ("full", "Full")),
                   self.cfg.get("graphics_mode") or "auto")
-        lay.addWidget(self._head("MICROPHONE & CAMERA"))
+        lay.addWidget(self._head("Microphone and camera"))
         self._seg(lay, "mute_mode", "Mute key", tuple((k, l) for k, l, _d in sc.MUTE_MODES), sc.mute_mode(self.cfg))
         self._mute_hint = self._hint(lay, "")
         if sys.platform == "win32":
@@ -122,40 +141,40 @@ class ControlsPage(QWidget):
             self._switch(lay, "prefer_builtin_mic", "Mac mic with AirPods",
                          "Hear you on the MacBook's mic array instead of the AirPods' call-quality mic")
         self._switch(lay, "mic_autogain", "Boost a quiet voice", "Gentle auto-gain so soft speech is caught first time")
-        self._seg(lay, "barge_in", "Talk over JARVIS to interrupt",
+        self._seg(lay, "barge_in", "Talk over Jarvis to interrupt",
                   (("auto", "With headphones"), ("on", "Always"), ("off", "Never")),
                   str(self.cfg.get("barge_in") or "auto"))
         self._switch(lay, "start_muted", "Start muted", "Launch with the microphone off")
-        self._switch(lay, "gestures_enabled", "Camera + hand gestures", "Off releases the camera entirely")
+        self._switch(lay, "gestures_enabled", "Camera and hand gestures", "Off releases the camera entirely")
 
         # ── hotkeys ───────────────────────────────────────────────────────
         hk = QHBoxLayout()
-        hk.addWidget(self._head("GLOBAL HOTKEYS"), 1)
-        reset = self._small("RESET ALL")
+        hk.addWidget(self._head("Keyboard shortcuts"), 1)
+        reset = self._small("Reset all")
         reset.clicked.connect(self._reset_all)
         hk.addWidget(reset)
         lay.addLayout(hk)
-        self._switch(lay, "hotkeys_enabled", "Hotkeys work everywhere", "Off disables every key below at once")
-        self._hint(lay, "Click a key to record a new one · ⌫ clears it · ↺ restores the default.")
+        self._switch(lay, "hotkeys_enabled", "Shortcuts work everywhere", "Off turns off every shortcut below")
+        self._hint(lay, "Click a shortcut to record a new one.")
         group = None
         grid = None
         for aid, label, _default, grp in sc.ACTIONS:
             if grp != group:
                 group = grp
-                g = QLabel(grp.upper()); g.setFont(F(7, mono=True))
+                g = QLabel(grp.capitalize() if grp.isupper() else grp); g.setFont(F(8.5, QFont.Weight.Medium))
                 g.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; padding-top: 4px;")
                 lay.addWidget(g)
                 grid = QGridLayout(); grid.setHorizontalSpacing(6); grid.setVerticalSpacing(4)
                 grid.setColumnStretch(0, 1)
                 lay.addLayout(grid)
             r = grid.rowCount()
-            name = QLabel(label); name.setFont(F(8.5)); name.setWordWrap(True); name.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
-            cap = QPushButton(); cap.setFixedSize(92, 24); cap.setFont(F(9, mono=True))
+            name = QLabel(label); name.setFont(F(9)); name.setWordWrap(True); name.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+            cap = QPushButton(); cap.setFixedSize(116, 28); cap.setFont(F(8.5, QFont.Weight.Medium))
             cap.setCursor(Qt.CursorShape.PointingHandCursor)
             cap.clicked.connect(lambda _=False, a=aid: self._start_record(a))
-            clr = self._small("⌫"); clr.setFixedWidth(26); clr.setToolTip("Disable this hotkey")
+            clr = icon_button("x", "Turn this shortcut off", 28)
             clr.clicked.connect(lambda _=False, a=aid: self._set(a, ""))
-            dft = self._small("↺"); dft.setFixedWidth(26); dft.setToolTip(f"Default: {sc.pretty(sc.DEFAULTS[aid]) or 'none'}")
+            dft = icon_button("rotate-ccw", f"Back to {sc.pretty(sc.DEFAULTS[aid]) or 'none'}", 28)
             dft.clicked.connect(lambda _=False, a=aid: self._set(a, sc.DEFAULTS[a]))
             grid.addWidget(name, r, 0); grid.addWidget(cap, r, 1); grid.addWidget(clr, r, 2); grid.addWidget(dft, r, 3)
             self._caps[aid] = cap
@@ -165,31 +184,28 @@ class ControlsPage(QWidget):
     # ── building blocks ───────────────────────────────────────────────────
     def _head(self, text: str) -> QLabel:
         C = _C()
-        w = QLabel(text); w.setFont(F(8, display=True))
-        w.setStyleSheet(f"color: {C.PRI}; background: transparent; padding-top: 6px; letter-spacing: 1px;")
+        w = QLabel(text); w.setFont(F(10, display=True))
+        w.setStyleSheet(f"color: {C.WHITE}; background: transparent; padding-top: 10px;")
         return w
 
     def _hint(self, lay, text: str) -> QLabel:
         C = _C()
-        w = QLabel(text); w.setFont(F(7.5)); w.setWordWrap(True)
+        w = QLabel(text); w.setFont(F(8.5)); w.setWordWrap(True)
         w.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         lay.addWidget(w)
         return w
 
     def _small(self, text: str) -> QPushButton:
         C = _C()
-        b = QPushButton(text); b.setFixedHeight(24); b.setFont(F(7.5))
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
-        b.setStyleSheet(f"QPushButton {{ background: transparent; color: {C.TEXT_DIM}; border: 1px solid {C.BORDER};"
-                        f" border-radius: 3px; padding: 0 6px; }} QPushButton:hover {{ color: {C.PRI}; border-color: {C.PRI_DIM}; }}")
+        b = button(text, "quiet", h=28)
         return b
 
     def _switch(self, lay, key: str, label: str, hint: str) -> None:
         C = _C()
         row = QHBoxLayout(); row.setSpacing(8)
-        txt = QLabel(f"{label}<br><span style='color:{C.TEXT_DIM}; font-size:8pt'>{hint}</span>")
-        txt.setFont(F(9)); txt.setWordWrap(True); txt.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
-        b = QPushButton(); b.setCheckable(True); b.setFixedSize(52, 22); b.setFont(F(7.5, mono=True))
+        txt = QLabel(f"{label}<br><span style='color:{C.TEXT_DIM}; font-size:8.5pt'>{hint}</span>")
+        txt.setFont(F(9.5)); txt.setWordWrap(True); txt.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        b = Switch(); b.setAccessibleName(label)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.setChecked(sc.switch(self.cfg, key))
         b.toggled.connect(lambda on, k=key: self._flip(k, on))
@@ -199,13 +215,12 @@ class ControlsPage(QWidget):
 
     def _seg(self, lay, key: str, label: str, options, current: str) -> None:
         C = _C()
-        t = QLabel(label); t.setFont(F(9)); t.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        t = QLabel(label); t.setFont(F(9.5)); t.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
         lay.addWidget(t)
-        row = QHBoxLayout(); row.setSpacing(0)                # its own line: the full width, nothing clipped
+        row = QHBoxLayout(); row.setSpacing(6)                # its own line: the full width, nothing clipped
         self._segs[key] = {}
         for val, text in options:
-            b = QPushButton(text); b.setFixedHeight(24); b.setFont(F(7.5))
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b = button(text, h=30); b.setCheckable(True)
             b.clicked.connect(lambda _=False, k=key, v=val: self._pick(k, v))
             row.addWidget(b, 1); self._segs[key][val] = b
         self.cfg[key] = current
@@ -252,7 +267,7 @@ class ControlsPage(QWidget):
     def _say(self, text: str, bad: bool = False) -> None:
         C = _C()
         self._msg.setText(text)
-        self._msg.setStyleSheet(f"color: {'#ff6b5a' if bad else C.TEXT_MED}; background: transparent;")
+        self._msg.setStyleSheet(f"color: {C.RED if bad else C.TEXT_MED}; background: transparent;")
 
     # ── recording ─────────────────────────────────────────────────────────
     def _start_record(self, aid: str) -> None:
@@ -260,7 +275,7 @@ class ControlsPage(QWidget):
         self._recording = aid
         if self.on_record:
             self.on_record(True)
-        self._say(f"Press the new keys for “{sc.LABELS[aid]}” · Esc cancels")
+        self._say(f"Press the new keys for “{sc.LABELS[aid]}”. Esc cancels.")
         self.setFocus()
         self.grabKeyboard()
         self._paint()
@@ -298,28 +313,17 @@ class ControlsPage(QWidget):
         live = sc.switch(self.cfg, "hotkeys_enabled")
         for aid, cap in self._caps.items():
             if aid == self._recording:
-                cap.setText("press keys…")
+                cap.setText("Press keys")
                 style = f"color: {C.WHITE}; background: {C.PRI_GHO}; border: 1px solid {C.PRI};"
             else:
-                cap.setText(sc.pretty(self.binds.get(aid, "")) or "—")
+                cap.setText(sc.pretty(self.binds.get(aid, "")) or "None")
                 on = bool(self.binds.get(aid)) and live
-                style = (f"color: {C.PRI if on else C.TEXT_DIM}; background: rgba(255,255,255,{0.05 if on else 0.02});"
-                         f" border: 1px solid {C.BORDER_B if on else C.BORDER};")
-            cap.setStyleSheet(f"QPushButton {{ {style} border-radius: 5px; }} QPushButton:hover {{ border-color: {C.PRI}; }}")
-        for key, b in self._switches.items():
-            on = b.isChecked()
-            b.setText("ON" if on else "OFF")
-            b.setStyleSheet(f"QPushButton {{ color: {C.WHITE if on else C.TEXT_DIM}; background: {C.PRI_GHO if on else 'transparent'};"
-                            f" border: 1px solid {C.PRI if on else C.BORDER}; border-radius: 11px; }}")
+                style = (f"color: {C.TEXT if on else C.TEXT_DIM}; background: {C.PANEL2};"
+                         f" border: 1px solid {C.BORDER_A if on else C.BORDER};")
+            cap.setStyleSheet(f"QPushButton {{ {style} border-radius: 7px; padding: 0 6px; }} QPushButton:hover {{ border-color: {C.PRI}; }}")
         for key, btns in self._segs.items():
-            cur = self.cfg.get(key)
-            keys = list(btns)
-            for i, (val, b) in enumerate(btns.items()):
-                on = val == cur
-                rad = ("border-top-left-radius: 4px; border-bottom-left-radius: 4px;" if i == 0 else "") + \
-                      ("border-top-right-radius: 4px; border-bottom-right-radius: 4px;" if i == len(keys) - 1 else "")
-                b.setStyleSheet(f"QPushButton {{ color: {C.WHITE if on else C.TEXT_MED}; background: {C.PRI_GHO if on else 'transparent'};"
-                                f" border: 1px solid {C.PRI if on else C.BORDER}; {rad} padding: 0 8px; }}")
+            for val, b in btns.items():
+                b.setChecked(val == self.cfg.get(key))
         mode = sc.mute_mode(self.cfg)
         self._mute_hint.setText(next(d for k, _l, d in sc.MUTE_MODES if k == mode) +
-                                f"  ·  key: {sc.pretty(self.binds.get('mute', '')) or 'none set'}")
+                                f" Key: {sc.pretty(self.binds.get('mute', '')) or 'none set'}")

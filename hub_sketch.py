@@ -192,7 +192,8 @@ class SketchView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         global _bus
-        self.setStyleSheet("background: #03080d;")
+        from ui import C
+        self.setStyleSheet(f"background: {C.BG};")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self._ready = False
@@ -215,15 +216,22 @@ class SketchView(QWidget):
         if not ok:
             print("[Sketch] page failed to load")
 
+    def apply_theme(self) -> None:
+        import theme
+        t = theme.tokens()
+        self.setStyleSheet(f"background: {t['BG']};")
+        if self._web:
+            self._web.page().runJavaScript(theme.web_vars())
+            self.bridge.command.emit(json.dumps({"op": "accent", "hex": t["PRI"]}))
+
     def _on_hello(self) -> None:
         """Only now is the page listening: loadFinished fires before the
         QWebChannel handshake, and a command sent in between is lost."""
         self._ready = True
         try:
-            from ui import C
-            self.bridge.command.emit(json.dumps({"op": "accent", "hex": C.PRI}))
-        except Exception:
-            pass
+            self.apply_theme()
+        except Exception as exc:
+            print(f"[Sketch] theme: {exc}")
         for m in self._queue:
             self.bridge.command.emit(m)
         self._queue.clear()

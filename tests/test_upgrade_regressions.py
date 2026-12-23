@@ -55,7 +55,7 @@ class DashboardBackpressureTests(unittest.TestCase):
                 .replace("__IP__", "127.0.0.1")
                 .replace("__PORT__", "8000")
                 .replace("__ASSISTANT_NAME__", server._assistant_name))
-        self.assertIn("COMMAND CENTER", html)
+        self.assertIn("Command center", html)
         self.assertNotIn("__ASSISTANT_NAME__", html)
         self.assertGreater(COMMAND_QUEUE_SIZE, 1)
 

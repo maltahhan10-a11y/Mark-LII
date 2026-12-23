@@ -171,7 +171,7 @@ class Cinematic(QWidget):
             shown = line[: int((t - start) * 70)]
             ok = t > start + .35 and "...." in line
             p.setPen(self._c(.85 * fade) if not ok else QColor(120, 255, 190, int(230 * fade)))
-            p.drawText(QPointF(x0, y0 + i * 22), shown + ("  ✓" if ok else ""))
+            p.drawText(QPointF(x0, y0 + i * 22), shown + ("  OK" if ok else ""))
         p.setFont(_font(9, mono=True)); p.setPen(self._c(.6 * fade))
         p.drawText(QPointF(x0, y0 - 34), "J.A.R.V.I.S  ·  MARK LII  ·  BOOT SEQUENCE")
         # ALL SYSTEMS ONLINE + the shockwave

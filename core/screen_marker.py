@@ -169,7 +169,8 @@ def draw_marks(p: QPainter, marks: list, W: float, H: float, ox: float = 0.0, oy
 
 def _draw_text(p: QPainter, m: Mark, W: float, H: float, pt) -> None:
     """A label beside the mark, in a pill so it reads on any background."""
-    font = QFont("Helvetica Neue", max(13, int(W / 90)), QFont.Weight.Bold)
+    from hub_fonts import F
+    font = F(max(13, int(W / 90)), QFont.Weight.DemiBold)
     p.setFont(font)
     fm = p.fontMetrics()
     w, h = fm.horizontalAdvance(m.text) + 18, fm.height() + 8

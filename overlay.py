@@ -7,42 +7,39 @@ hub only when asked. Everything else (voice, tools, integrations, the remote
 dashboard) runs whether or not the hub window exists, because the backend only
 ever talks to the `JarvisUI` facade.
 
-`ScreenGlow` is the second half: a click-through, full-screen border that
-breathes colour around the edges of the display while the assistant is
-listening, in the manner of the Apple Intelligence indicator.
+`ScreenGlow` is the second half: a click-through light around the edges of the
+display while the assistant is listening, in the manner of the Apple
+Intelligence indicator.
 
-ENHANCEMENTS (Mark LII Rev-2):
- - FloatingOrb: holographic hex-grid background panel, plasma core with
-   chromatic aberration highlight, neural-web particle connections, multi-layer
-   depth rings with parallax offset, spectral waveform bars, refraction lens flare
- - ScreenGlow: multi-band spectral aurora (5 independent depth layers), each
-   layer sweeps at a different rate so the edge reads as volumetric light, not
-   a flat stripe
+The orb is the 3D reactor (reactor_view), or presence.paint() until that has
+loaded, with a status line and four buttons under it.
+"3D reactor" in Settings puts the WebGL reactor in its place.
 """
 from __future__ import annotations
 
 import json
 
 import math
-from pathlib import Path
+import presence
+from reactor_view import RADIUS
+import theme
 from hub_fonts import F as _F
-import random
 import time
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor, QConicalGradient, QCursor, QFont, QImage, QLinearGradient,
-    QPainter, QPainterPath, QPen, QRadialGradient,
+    QPainter, QPen,
 )
 from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
 ORB_SIZE = 168          # the orb box; the orb itself is inset for glow room
-ORB_FOOT = 46           # status line / action strip below the orb
-PANEL_W = 246           # the expanded side panel
+ORB_FOOT = 50           # status line / action strip below the orb
+PANEL_W = 270           # the expanded side panel
 AGENTS_W = 300          # the agent launcher
-AGENT_ROW = 58          # one agent sub-panel
+AGENT_ROW = 64          # one agent sub-panel
 AGENT_PAD = 12
-GLOW_BAND = 110.0       # thickness of the screen-edge aurora, in px (widened for depth)
+GLOW_BAND = 64.0        # thickness of the light at the screen edge, in px
 GLOW_LAYERS = 5         # independent depth bands — each sweeps at a different rate
 
 # The orb is painted at ORB_SIZE and then scaled, so every dimension in this
@@ -52,7 +49,7 @@ ORB_SCALE_MIN = 0.55
 ORB_SCALE_MAX = 2.60
 
 # Fallback accent for the glow when the configured colour is not valid.
-_AURORA_BASE = "#00d4ff"
+_AURORA_BASE = "#3b7cf5"
 
 
 _parts_live: dict = {}
@@ -349,7 +346,7 @@ class ScreenGlow(QWidget):
         lw, lh = max(int(W * scale), 8), max(int(H * scale), 8)
 
         amp = self._amp_disp
-        base_strength = self._level * (0.52 + 0.48 * amp)
+        base_strength = self._level * (0.30 + 0.45 * amp)
 
         pri = _col(_C().PRI)
         stops = aurora_ribbon(pri.name())
@@ -509,7 +506,7 @@ class FloatingOrb(QWidget):
         self.graphics_mode = "auto"
         self.gestures_paused = False
         self.gesture_hint = ""          # transient gesture readout
-        self.timer_text = ""            # the running countdown, e.g. "⏱ PASTA 04:59"
+        self.timer_text = ""            # the running countdown, e.g. "Pasta 04:59"
         self._gesture_until = 0.0
 
         self.expanded = False
@@ -530,43 +527,11 @@ class FloatingOrb(QWidget):
         self._pose_tint = 0.0
 
         self._tick = 0
-        self._spin = 0.0
-        self._spin2 = 140.0
-        self._spin3 = 70.0              # third arc layer (new depth ring)
-        self._aurora = 0.0
         self._flare = 0.0
         self._hover = 0.0
-        self._core = 1.0
         self._amp = 0.0
         self._amp_disp = 0.0
-        self._pulses: list[float] = []
-        self._sparks: list[list[float]] = []
-        self._energy: list[list[float]] = []
-        self._rings: list[list[float]] = []
-        self._bars = [0.0] * 44
-
-        # Neural-web node graph: [x, y, vx, vy, life] nodes that drift around
-        # the orb body and connect to nearby neighbours with faint lines,
-        # giving the glass sphere a "live neural network" texture.
-        self._web_nodes: list[list[float]] = []
-
-        # Hex-grid cells for the expanded panel background — [col, row, phase]
-        # Each cell pulses at a slightly different rate for a data-scan effect.
-        self._hex_cells: list[list[float]] = []
-        self._hex_built = False         # built lazily on first panel open
-
-        # Chromatic lens flare: [angle, radius, life, size] points that orbit
-        # just inside the rim and leave short colour trails, creating the
-        # impression of light refracting through a glass sphere.
-        self._lens_flares: list[list[float]] = []
-
-        # Depth ring offsets: three arcs at slightly different radii and
-        # speeds create a parallax illusion of a hollow sphere.
-        self._depth_rings = [
-            [0.0, 0.88, 1.5, 1.0],     # [phase, radius_frac, speed, alpha]
-            [120.0, 0.82, -1.1, 0.7],
-            [240.0, 0.76, 0.7, 0.5],
-        ]
+        self._t0 = time.monotonic()
 
         self._drag_from = None
         self._moved = False
@@ -578,42 +543,36 @@ class FloatingOrb(QWidget):
 
     # -- API -----------------------------------------------------------------
 
-    # ── the 3D sphere ──────────────────────────────────────────────────────
-    # The sphere itself is rendered by Three.js in a transparent, click-
-    # through web view sitting over the orb rect; everything around it --
-    # hit zones, panels, agents, the log -- stays QPainter, so drag, hover
-    # and every existing interaction are untouched. WebGL is GPU-rendered
-    # and runs its own frame loop, so this costs the Qt thread nothing per
-    # frame; Python only sends state changes and the audio level. With no
-    # WebEngine the 2D paint below carries on exactly as before.
+    # ── the 3D reactor ──────────────────────────────────────────
+    # Rendered by Three.js in a transparent, click-through web view over the
+    # orb rect; everything around it stays QPainter, so drag, hover and every
+    # interaction are the same with either look.
 
         self._init_3d()
 
     def _init_3d(self) -> None:
-        self._orb3d = None
-        try:
-            from PyQt6.QtCore import QUrl
-            from PyQt6.QtGui import QColor as _QC
-            from PyQt6.QtWebEngineWidgets import QWebEngineView
-            html = Path(__file__).resolve().parent / "orb3d" / "orb.html"
-            if not html.exists():
-                return
-            v = QWebEngineView(self)
-            v.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-            v.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            v.setStyleSheet("background: transparent")
-            v.page().setBackgroundColor(_QC(0, 0, 0, 0))
-            v.loadFinished.connect(lambda ok: ok and (self._js(
-                f"window.orb && (window.orb.setState({self.state.lower()!r}),"
-                f" window.orb.setMuted({str(bool(self.muted)).lower()}))"),
-                setattr(self, "_accent_sent", None), self._sync_accent(), self._plugins_ready()))
-            v.setUrl(QUrl.fromLocalFile(str(html)))
-            v.lower()                                  # panels paint over it
-            self._orb3d = v
-            self._place_3d()
-        except Exception as exc:
-            print(f"[Orb] 3D layer unavailable ({exc}); using 2D")
-            self._orb3d = None
+        self._orb3d, self._live3d = None, False
+        import reactor_view
+        if reactor_view.wanted():
+            self._orb3d = reactor_view.make(self, "orb", self._ready_3d, self._lost_3d)
+            if self._orb3d is not None:
+                self._orb3d.lower()                    # panels paint over it
+                self._place_3d()
+
+    def _ready_3d(self) -> None:
+        self._live3d = True
+        self._accent_sent = self._parts_sent = None
+        self._js(f"window.orb.setState({self.state.lower()!r}); window.orb.setMuted({str(bool(self.muted)).lower()})")
+        self._sync_accent()
+        self._plugins_ready()
+        self.update()
+
+    def _lost_3d(self) -> None:
+        view, self._orb3d, self._live3d = self._orb3d, None, False
+        if view is not None:
+            view.hide()
+            view.deleteLater()
+        self.update()
 
     def _plugins_ready(self) -> None:
         from core import plugin_host
@@ -623,7 +582,7 @@ class FloatingOrb(QWidget):
         if self._orb3d is None:
             return
         r = self._orb_rect()
-        pad = 26                                       # room for the halo and outer ring
+        pad = r.x()                                    # the whole box: its glow must not meet an edge
         s = self._scale
         self._orb3d.setGeometry(int((r.x() - pad) * s), int((r.y() - pad) * s),
                                 int((r.width() + 2 * pad) * s), int((r.height() + 2 * pad) * s))
@@ -639,7 +598,7 @@ class FloatingOrb(QWidget):
         """Push the hub's accent, and the reactor's part colours, to the 3D
         orb whenever either changes."""
         try:
-            pri = _C().PRI
+            pri = presence.light(theme.accent())
         except Exception:
             return
         if pri != getattr(self, "_accent_sent", None):
@@ -674,7 +633,7 @@ class FloatingOrb(QWidget):
             self.update()
 
     def flash_gesture(self, text: str) -> None:
-        self.gesture_hint = text.upper()
+        self.gesture_hint = text
         self._gesture_until = time.time() + 2.0
         self._flare = 1.0
         if self._tmr.interval() != 33:
@@ -790,12 +749,6 @@ class FloatingOrb(QWidget):
         if self._tick % 10 == 0:                     # 3 Hz is plenty for a theme change
             self._sync_accent()
 
-        speaking = self.state == "SPEAKING"
-        boost = 1.0 + amp * 1.6
-        self._spin  = (self._spin  + (1.6 if speaking else 0.55) * boost) % 360
-        self._spin2 = (self._spin2 - (1.1 if speaking else 0.38) * boost) % 360
-        self._spin3 = (self._spin3 + (0.6 if speaking else 0.20) * boost) % 360
-        self._aurora = (self._aurora + (0.010 if self._listening else 0.004)) % 1.0
         self._flare *= 0.90
 
         tgt_hover = 1.0 if self.underMouse() else 0.0
@@ -803,83 +756,6 @@ class FloatingOrb(QWidget):
 
         self._tint     += ((1.0 if self.hands_seen else 0.0) - self._tint)     * 0.10
         self._pose_tint += ((1.0 if self.hand_pose else 0.0) - self._pose_tint) * 0.14
-
-        tgt_core = 1.0 + amp * (0.16 if speaking else 0.08)
-        if self.muted:
-            tgt_core = 0.90
-        self._core += (tgt_core - self._core) * 0.24
-
-        # The 2D sphere's particles, rings and bars: only when it is the 2D sphere
-        # being drawn. With the 3D orb they were simulated 30 times a second and
-        # never painted.
-        if getattr(self, "_orb3d", None) is None:
-            rad = ORB_SIZE * 0.5
-
-            # ── Sonar pulses (max 2, cheap) ──────────────────────────────────
-            lim = ORB_SIZE * 0.52
-            spd = 1.4 if (speaking or amp > 0.05) else 0.65
-            self._pulses = [r + spd for r in self._pulses if r + spd < lim]
-            if len(self._pulses) < 2 and random.random() < (0.06 if speaking else 0.018):
-                self._pulses.append(ORB_SIZE * 0.15)
-
-            # ── Orbiting sparks (hard cap 6/4) ───────────────────────────────
-            cap = 6 if speaking else 4
-            if len(self._sparks) < cap and random.random() < 0.18:
-                self._sparks.append([
-                    random.uniform(0, 360),
-                    random.uniform(ORB_SIZE * 0.24, ORB_SIZE * 0.42),
-                    random.uniform(0.5, 2.0) * (1 if random.random() < 0.7 else -1),
-                    1.0,
-                ])
-            self._sparks = [
-                [s[0] + s[2] * boost, s[1], s[2], s[3] - 0.010]
-                for s in self._sparks if s[3] > 0
-            ]
-
-            # ── Energy particles (hard cap 8/4) ──────────────────────────────
-            want = 8 if speaking else 4
-            # Advance existing
-            self._energy = [
-                e for e in (
-                    [e[0] + e[2], e[1] + e[3], e[2], e[3], e[4] - 0.010, e[5]]
-                    for e in self._energy
-                ) if e[4] > 0 and abs(e[0]) < rad * 1.1 and abs(e[1]) < rad * 1.1
-            ]
-            # Spawn only one per step to avoid burst allocation
-            if len(self._energy) < want:
-                ang = random.uniform(0, 360)
-                rr = rad * random.uniform(0.82, 0.94)
-                self._energy.append([
-                    rr * math.cos(math.radians(ang)),
-                    rr * math.sin(math.radians(ang)),
-                    -math.cos(math.radians(ang)) * random.uniform(0.06, 0.14),
-                    -math.sin(math.radians(ang)) * random.uniform(0.06, 0.14),
-                    random.uniform(0.7, 1.0),
-                    random.uniform(1.2, 2.2),
-                ])
-
-            # ── Micro-rings (max 2, no dash pattern in step) ─────────────────
-            if len(self._rings) < 2 and random.random() < (0.08 if speaking else 0.03):
-                self._rings.append([
-                    rad * random.uniform(0.72, 0.82),
-                    random.uniform(0, 360),
-                    random.uniform(0.4, 1.0) * (1 if random.random() < 0.7 else -1),
-                    1.0,
-                ])
-            self._rings = [
-                [r[0] + r[2] * 0.4, r[1] + r[2] * 2.5, r[2], r[3] - 0.010]
-                for r in self._rings if r[3] > 0 and r[0] < rad * 1.5
-            ]
-
-            # ── Depth rings ───────────────────────────────────────────────────
-            for dr in self._depth_rings:
-                dr[0] = (dr[0] + dr[2] * boost * 0.35) % 360
-
-            # ── Waveform bars (every other tick to halve update cost) ─────────
-            if self._tick % 2 == 0:
-                for i in range(len(self._bars)):
-                    target = amp * random.uniform(0.4, 1.0) if not self.muted else 0.01
-                    self._bars[i] += (target - self._bars[i]) * 0.25
 
         if self.gesture_hint and time.time() > self._gesture_until:
             self.gesture_hint = ""
@@ -899,27 +775,16 @@ class FloatingOrb(QWidget):
                 self._agents_w = target_a
             self._apply_size()
 
-        if getattr(self, "_orb3d", None) is not None:
-            # The sphere animates itself on the GPU. The QPainter chrome only
-            # changes when something visible moves: a hover fading, a panel
-            # sliding, a gesture hint showing, the state text. Repainting it
-            # thirty times a second at rest was most of the orb's CPU cost
-            # while JARVIS was busy with the camera and the microphone.
-            moving = (abs(self._hover - tgt_hover) > 0.01
-                      or abs(self._panel_w - target_w) > 0.5
-                      or abs(self._agents_w - target_a) > 0.5
-                      or bool(self.gesture_hint))
-            if moving or self._tick % 15 == 0:          # slow heartbeat for the status text
-                self.update()
-            # Nothing on the chrome moving and no sound: tick at 10 Hz, not 30.
-            # A hover, a panel or a gesture hint brings it straight back.
-            idle = not moving and tgt_hover == 0.0 and self._amp_disp < 0.01 and self._flare < 0.02
-            want = 100 if idle else 33
-            if self._tmr.interval() != want:
-                self._tmr.setInterval(want)
-            return
-
-        self.update()
+        # Paint only when the next frame would differ. Asleep, muted or simply
+        # quiet, the orb costs a repaint a second and no more.
+        chrome = (abs(self._hover - tgt_hover) > 0.01 or abs(self._panel_w - target_w) > 0.5
+                  or abs(self._agents_w - target_a) > 0.5 or bool(self.gesture_hint) or self._flare > 0.02)
+        alive = not self._live3d and presence.moving(self.state, self.muted, amp)
+        if chrome or alive or self._tick % 10 == 0:
+            self.update()
+        want = 33 if chrome or alive or tgt_hover else 100
+        if self._tmr.interval() != want:
+            self._tmr.setInterval(want)
 
     # -- size ----------------------------------------------------------------
 
@@ -1001,16 +866,16 @@ class FloatingOrb(QWidget):
         y = AGENT_PAD + 24
         out = []
         for key, _name, _desc in self._agents:
-            out.append((key, QRectF(x0 + w - 60, y + 14, 44, 22)))
+            out.append((key, QRectF(x0 + w - 70, y + 16, 48, 28)))
             y += AGENT_ROW
         return out
 
     def _zones(self) -> list[tuple[str, QRectF]]:
-        y = ORB_SIZE + 6
-        w = (ORB_SIZE - 14) / 4
+        y = ORB_SIZE + 9
+        w = (ORB_SIZE - 26) / 4
         names = ("HUB", "MIC", "STOP", "LESS" if self.expanded else "MORE")
         return [
-            (n, QRectF(7 + i * w, y, w - 3, 20)) for i, n in enumerate(names)
+            (n, QRectF(13 + i * w, y, w - 2, 28)) for i, n in enumerate(names)
         ]
 
     # -- paint ---------------------------------------------------------------
@@ -1023,448 +888,126 @@ class FloatingOrb(QWidget):
         if self._scale != 1.0:
             p.scale(self._scale, self._scale)
         C = _C()
-
         r = self._orb_rect()
-        cx, cy = r.center().x(), r.center().y()
-        rad = r.width() / 2
-        amp = self._amp_disp
-        speaking = self.state == "SPEAKING"
-        accent = _col(C.ACC if speaking else (C.MUTED_C if self.muted else C.PRI))
-
-        if getattr(self, "_orb3d", None) is not None:
-            # The sphere is the web view's job; jump to the chrome around it.
-            self._paint_chrome(p, C, accent, cx, cy, rad)
-            return
-
-        # ── 1. Outer halo (single radial gradient) ────────────────────────
-        lift = 28 * self._tint
-        halo = QRadialGradient(QPointF(cx, cy), rad * 2.0)
-        halo.setColorAt(0.0, _col(accent.name(), int(65 + 85 * amp + lift)))
-        halo.setColorAt(0.50, _col(accent.name(), int(22 + 35 * amp)))
-        halo.setColorAt(1.0,  _col(accent.name(), 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(halo)
-        p.drawEllipse(QPointF(cx, cy), rad * 2.0, rad * 2.0)
-
-        # ── 2. Aurora rim ring ────────────────────────────────────────────
-        self._paint_aurora_ring(p, cx, cy, rad, accent)
-
-        # ── 2b. Readiness collar ──────────────────────────────────────────
-        if self._tint > 0.01:
-            self._paint_ready_collar(p, cx, cy, rad, accent)
-
-        # ── 3. Depth rings (2 plain dashed circles, no per-ring gradient) ─
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        for dr in self._depth_rings[:2]:          # only first two — skip third
-            phase, r_frac, _spd, base_alpha = dr
-            rr = rad * r_frac
-            a = int(base_alpha * (38 + 45 * amp))
-            if a < 3:
-                continue
-            pen = QPen(_col(accent.name(), min(255, a)), 0.7)
-            pen.setStyle(Qt.PenStyle.DashLine)
-            p.setPen(pen)
-            p.drawEllipse(QPointF(cx, cy), rr, rr)
-
-        # ── 4. Glass body ─────────────────────────────────────────────────
-        body = QRadialGradient(QPointF(cx - rad * 0.28, cy - rad * 0.32), rad * 1.7)
-        body.setColorAt(0.0, _col("#0b2c3a", 234))
-        body.setColorAt(0.55, _col(C.PANEL, 226))
-        body.setColorAt(1.0, _col("#00060a", 240))
-        p.setBrush(body)
-        p.setPen(QPen(_col(accent.name(), 155), 1.2))
-        p.drawEllipse(QPointF(cx, cy), rad * 0.87, rad * 0.87)
-
-        # ── 5. Instrument ticks (36 instead of 72) ────────────────────────
-        p.save()
-        p.translate(cx, cy)
-        p.rotate(self._spin)
-        for i in range(36):
-            major = i % 3 == 0
-            a = int((145 if major else 55) * (0.5 + 0.5 * self._core))
-            p.setPen(QPen(_col(accent.name(), a), 1.4 if major else 0.8))
-            r0 = rad * (0.90 if major else 0.94)
-            p.drawLine(QPointF(r0, 0), QPointF(rad, 0))
-            p.rotate(10)          # 10° steps → 36 ticks
-        p.restore()
-
-        # ── 6. Single counter-rotating arc bracket ────────────────────────
-        p.save()
-        p.translate(cx, cy)
-        p.rotate(self._spin2)
-        p.setPen(QPen(_col(accent.name(), 175), 1.8))
-        arc_r = rad * 0.78
-        arc = QRectF(-arc_r, -arc_r, arc_r * 2, arc_r * 2)
-        for start in (0, 120, 240):
-            p.drawArc(arc, int((start + 8) * 16), int(55 * 16))
-        p.restore()
-
-        # ── 7. Sonar pulses ───────────────────────────────────────────────
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        for pr in self._pulses:
-            frac = 1.0 - (pr / (rad * 1.6))
-            p.setPen(QPen(_col(accent.name(), int(90 * max(frac, 0.0))), 1.1))
-            p.drawEllipse(QPointF(cx, cy), pr, pr)
-
-        # ── 8. Waveform ring (pre-computed trig, 24 bars) ─────────────────
-        # Pre-compute angles once per paint so we're not calling math.radians
-        # 44 times per frame. 24 bars is plenty for a responsive waveform.
-        n = 24
-        ribbon_stops = aurora_ribbon(accent.name())
-        step_ang = 2 * math.pi / n
-        base_ang = -math.pi / 2 + math.radians(self._spin * 0.15)
-        r0_w = rad * 0.64
-        for i, v in enumerate(self._bars[:n]):
-            ang = base_ang + i * step_ang
-            cos_a, sin_a = math.cos(ang), math.sin(ang)
-            r1_w = r0_w + rad * (0.04 + v * 0.24)
-            ri = int((i / n + self._aurora) % 1.0 * (len(ribbon_stops) - 1))
-            bar_col = ribbon_stops[ri]
-            p.setPen(QPen(bar_col if v > 0.04 else _col(accent.name(), 45), 1.8))
-            p.drawLine(
-                QPointF(cx + cos_a * r0_w, cy + sin_a * r0_w),
-                QPointF(cx + cos_a * r1_w, cy + sin_a * r1_w),
-            )
-
-        # ── 9. Core ───────────────────────────────────────────────────────
-        core_r = rad * 0.26 * self._core
-        core = QRadialGradient(QPointF(cx, cy), core_r * 2.0)
-        core.setColorAt(0.0, _col("#ffffff", 242))
-        core.setColorAt(0.28, _col(accent.name(), 210))
-        core.setColorAt(0.65, _col(accent.name(), 68))
-        core.setColorAt(1.0,  _col(accent.name(), 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(core)
-        p.drawEllipse(QPointF(cx, cy), core_r * 2.0, core_r * 2.0)
-
-        # Specular lens (single, no chromatic aberration split)
-        lens_r = core_r * 0.60
-        lens = QRadialGradient(
-            QPointF(cx - lens_r * 0.40, cy - lens_r * 0.48), lens_r
-        )
-        lens.setColorAt(0.0, _col("#ffffff", int(145 + 90 * amp)))
-        lens.setColorAt(1.0, _col("#ffffff", 0))
-        p.setBrush(lens)
-        p.drawEllipse(
-            QPointF(cx - lens_r * 0.34, cy - lens_r * 0.42),
-            lens_r * 0.68, lens_r * 0.68
-        )
-
-        # Nucleus
-        nuc_r = core_r * (0.28 + 0.10 * amp)
-        p.setBrush(_col("#ffffff", int(200 + 55 * amp)))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(QPointF(cx, cy), nuc_r, nuc_r)
-
-        # ── 10. Sparks (max 6) ────────────────────────────────────────────
-        for ang, rr, _spd, life in self._sparks:
-            a = math.radians(ang)
-            p.setBrush(_col(accent.name(), int(185 * life)))
-            p.drawEllipse(
-                QPointF(cx + math.cos(a) * rr, cy + math.sin(a) * rr), 1.5, 1.5
-            )
-
-        # ── 11. Energy particles (max 8) ──────────────────────────────────
-        for ex, ey, _vx, _vy, life, size in self._energy:
-            p.setBrush(_col(accent.name(), int(130 * life)))
-            p.drawEllipse(QPointF(cx + ex, cy + ey), size * 0.45, size * 0.45)
-
-        # ── 12. Micro-rings (max 2, plain pen) ────────────────────────────
-        for rr, _ph, _spd, life in self._rings:
-            p.setPen(QPen(_col(accent.name(), int(80 * life)), 0.7))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(QPointF(cx, cy), rr, rr)
-
-        self._paint_chrome(p, C, accent, cx, cy, rad)
-
-    def _paint_chrome(self, p, C, accent, cx, cy, rad) -> None:
-        """Everything that is not the sphere: marker, zones, panels, agents."""
-        # ── 13. Hub-open marker ───────────────────────────────────────────
-        if self.hub_open:
-            p.setBrush(_col(C.GREEN, 215))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QPointF(cx, cy - rad * 1.02), 3.0, 3.0)
-
-        # ── 14. Status + action zones ─────────────────────────────────────
-        self._paint_footer(p, C, accent)
-
-        # ── 15. Expanded side panel ───────────────────────────────────────
+        cx, cy, rad = r.center().x(), r.center().y(), r.width() / 2
+        if not self._live3d:
+            size = ORB_SIZE * RADIUS
+            presence.paint(p, cx, cy, size, presence.light(theme.accent()), self.state, self._amp_disp, time.monotonic() - self._t0,
+                           self.muted, theme.mode() == "dark")
+            if self.muted:
+                theme.paint_icon(p, QRectF(cx - 15, cy - 15, 30, 30), "mic-off", "#ffffff")
+            if self._tint > 0.02:                       # a hand is in view; the ring closes as it takes hold
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(_col(C.FILL, int(230 * self._tint)), 2.4, cap=Qt.PenCapStyle.RoundCap))
+                rr = size * 1.12
+                p.drawArc(QRectF(cx - rr, cy - rr, 2 * rr, 2 * rr), 90 * 16, -int(360 * 16 * (0.25 + 0.75 * self._pose_tint)))
+        self._paint_footer(p, C)
         if self._panel_w > 2:
-            self._paint_panel(p, C, accent)
-
-        # ── 16. Agent launcher ────────────────────────────────────────────
+            self._paint_panel(p, C)
         if self._agents_w > 2:
-            self._paint_agents(p, C, accent)
+            self._paint_agents(p, C)
 
-    def _paint_ready_collar(self, p: QPainter, cx, cy, rad, accent) -> None:
-        """Dashed while a hand is merely seen, solid while a pose is held."""
-        t, pt = self._tint, self._pose_tint
-        r = rad * 1.14
-
-        # Soft wash so the change is felt even out of the corner of the eye.
-        wash = QRadialGradient(QPointF(cx, cy), r * 1.35)
-        wash.setColorAt(0.0, _col(accent.name(), 0))
-        wash.setColorAt(0.72, _col(accent.name(), int(18 * t + 22 * pt)))
-        wash.setColorAt(1.0, _col(accent.name(), 0))
+    def _surface(self, p: QPainter, C, rect: QRectF, radius: float = 12) -> None:
+        """A panel that reads on any wallpaper: soft shadow, solid surface, hairline."""
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(wash)
-        p.drawEllipse(QPointF(cx, cy), r * 1.35, r * 1.35)
+        for k in range(4):
+            p.setBrush(_col(C.SHADOW, 14))
+            p.drawRoundedRect(rect.adjusted(-k, -k + 2, k, k + 2), radius + k, radius + k)
+        p.setBrush(_col(C.PANEL)); p.setPen(QPen(_col(C.BORDER_B), 1.0))
+        p.drawRoundedRect(rect, radius, radius)
 
-        # The collar. Dashes close up as a pose engages, so "seen" and
-        # "holding something" are distinguishable at a glance.
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        pen = QPen(_col(accent.name(), int(58 * t + 112 * pt)), 1.5 + 0.9 * pt)
-        if pt < 0.75:
-            pen.setStyle(Qt.PenStyle.CustomDashLine)
-            gap = 3.5 - 3.0 * pt
-            pen.setDashPattern([2.0 + 5.0 * pt, max(gap, 0.5)])
-        p.setPen(pen)
-        p.drawEllipse(QPointF(cx, cy), r, r)
-
-
-    def _paint_agents(self, p: QPainter, C, accent) -> None:
-        """One sub-panel per agent, built from the same parts as the main one.
-
-        A row of text with a button beside it reads as a menu. Giving each
-        agent its own bordered card, header rule and status line makes the
-        launcher read as a rack of instruments instead -- which is what it is,
-        and matches the panel next to it rather than competing with it.
-        """
+    def _paint_agents(self, p: QPainter, C) -> None:
+        """One card per agent, each with its Run button."""
         w = self._agents_w
         x0 = ORB_SIZE - 6
-        outer = QRectF(x0, 10, w - 10, self._design_height() - 20)
+        outer = QRectF(x0, 10, w - 14, self._design_height() - 22)
         if outer.width() < 12:
             return
         p.setOpacity(min(1.0, w / AGENTS_W))
-
-        shell = QPainterPath()
-        shell.addRoundedRect(outer, 8, 8)
-        p.fillPath(shell, _col(C.PANEL, 238))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(_col(accent.name(), 135), 1.0))
-        p.drawPath(shell)
-
-        tx = outer.x() + AGENT_PAD
-        tw = outer.width() - AGENT_PAD * 2
-        y = outer.y() + 9
-
-        p.setFont(_F(8, QFont.Weight.Bold))
-        p.setPen(_col(accent.name(), 242))
-        p.drawText(QRectF(tx, y, tw, 14), Qt.AlignmentFlag.AlignLeft, "\u25c8 AGENTS")
-        p.setFont(_F(6))
-        p.setPen(_col(C.TEXT_DIM, 190))
-        p.drawText(QRectF(tx, y + 1, tw, 12), Qt.AlignmentFlag.AlignRight,
-                   f"{len(self._agents)} READY")
-        y += 16
-        p.setPen(QPen(_col(C.BORDER, 210), 1.0))
-        p.drawLine(QPointF(tx, y), QPointF(tx + tw, y))
-        y += 8
-
+        self._surface(p, C, outer)
+        tx, tw = outer.x() + AGENT_PAD + 2, outer.width() - AGENT_PAD * 2 - 4
+        p.setFont(_F(9.5, QFont.Weight.Bold)); p.setPen(_col(C.WHITE))
+        p.drawText(QRectF(tx, outer.y() + 4, tw, 24), Qt.AlignmentFlag.AlignVCenter, "Agents")
         zones = dict(self._agent_zones())
+        y = AGENT_PAD + 24.0
         for i, (key, name, desc) in enumerate(self._agents):
-            hot = (i == self._agent_zone)
-            busy = key in self._agent_busy
-            card = QRectF(tx - 3, y, tw + 6, AGENT_ROW - 8)
-
-            sub = QPainterPath()
-            sub.addRoundedRect(card, 6, 6)
-            p.fillPath(sub, _col(accent.name(), 30 if hot else 14))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(_col(accent.name(), 150 if hot else 70), 1.0))
-            p.drawPath(sub)
-
-            # A lit bar down the left edge: the cheapest way to make a card
-            # look instrumented rather than boxed.
-            p.fillRect(QRectF(card.x() + 1.5, card.y() + 6, 2.0, card.height() - 12),
-                       _col(accent.name(), 235 if (hot or busy) else 120))
-
-            ix = card.x() + 10
-            iw = card.width() - 20
-
-            p.setFont(_F(7, QFont.Weight.Bold))
-            p.setPen(_col(C.TEXT, 245))
-            p.drawText(QRectF(ix, card.y() + 5, iw - 54, 12),
-                       Qt.AlignmentFlag.AlignLeft, name[:18])
-
-            p.setPen(QPen(_col(C.BORDER, 120), 1.0))
-            p.drawLine(QPointF(ix, card.y() + 19), QPointF(ix + iw - 54, card.y() + 19))
-
-            p.setFont(_F(6))
-            p.setPen(_col(C.TEXT_DIM, 220))
-            p.drawText(QRectF(ix, card.y() + 22, iw - 54, 11),
-                       Qt.AlignmentFlag.AlignLeft, desc[:32])
-
-            p.setPen(_col(accent.name() if busy else C.TEXT_DIM, 230 if busy else 150))
-            p.drawText(QRectF(ix, card.y() + 33, iw - 54, 11),
-                       Qt.AlignmentFlag.AlignLeft,
-                       ("\u25cf WORKING" if busy else "\u25cb IDLE"))
-
+            busy, hot = key in self._agent_busy, i == self._agent_zone
+            if i:
+                p.setPen(QPen(_col(C.BORDER), 1.0)); p.drawLine(QPointF(tx, y), QPointF(tx + tw, y))
+            room = tw - 66
+            p.setFont(_F(9, QFont.Weight.Medium)); p.setPen(_col(C.TEXT))
+            p.drawText(QRectF(tx, y + 8, room, 16), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText(name.capitalize() if name.isupper() else name, Qt.TextElideMode.ElideRight, int(room)))
+            p.setFont(_F(8)); p.setPen(_col(C.TEXT_DIM))
+            p.drawText(QRectF(tx, y + 26, room, 28), Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignTop, desc)
             run = zones.get(key)
             if run is not None:
-                rp = QPainterPath()
-                rp.addRoundedRect(run, 4, 4)
-                p.fillPath(rp, _col(accent.name(), 215 if hot else 110))
-                p.setFont(_F(7, QFont.Weight.Bold))
-                p.setPen(_col("#05070c" if hot else C.TEXT, 250))
-                p.drawText(run, Qt.AlignmentFlag.AlignCenter,
-                           "\u2022\u2022\u2022" if busy else "RUN")
+                p.setPen(QPen(_col(C.BORDER_B if not hot else C.FILL), 1.0)); p.setBrush(_col(C.FILL if hot and not busy else C.PANEL2))
+                p.drawRoundedRect(run, 6, 6)
+                p.setFont(_F(8.5, QFont.Weight.Medium)); p.setPen(_col(C.ON_FILL if hot and not busy else C.TEXT))
+                p.drawText(run, Qt.AlignmentFlag.AlignCenter, "Busy" if busy else "Run")
             y += AGENT_ROW
         p.setOpacity(1.0)
 
-    def _paint_panel(self, p: QPainter, C, accent) -> None:
-        """The expanded readout: state, gesture channel, recent activity.
-
-        The background now uses a faint hexagonal grid with per-cell pulse
-        animation, matching the futuristic data-scan aesthetic of the hub.
-        """
+    def _paint_panel(self, p: QPainter, C) -> None:
+        """The expanded readout: what it is doing, and the last few lines."""
         w = self._panel_w
-        x0 = ORB_SIZE - 6
-        rect = QRectF(x0, 16, w - 10, ORB_SIZE - 32)
+        rect = QRectF(ORB_SIZE - 6, 14, w - 14, ORB_SIZE - 24)
         if rect.width() < 12:
             return
         p.setOpacity(min(1.0, w / PANEL_W))
-
-        body = QPainterPath()
-        body.addRoundedRect(rect, 7, 7)
-        p.fillPath(body, _col(C.PANEL, 232))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(_col(accent.name(), 125), 1.0))
-        p.drawPath(body)
-
-        # Hex-grid background texture
-        p.save()
-        p.setClipPath(body)
-        hex_r = 9.0
-        hex_h = hex_r * math.sqrt(3)
-        cols = int(rect.width() / (hex_r * 1.5)) + 2
-        rows = int(rect.height() / hex_h) + 2
-        for gc in range(cols):
-            for gr in range(rows):
-                hx = rect.x() + gc * hex_r * 1.5
-                hy = rect.y() + gr * hex_h + (hex_h * 0.5 if gc % 2 else 0)
-                pulse = 0.5 + 0.5 * math.sin(self._tick * 0.04 + gc * 0.7 + gr * 1.1)
-                alpha = int(12 + 10 * pulse)
-                hex_path = QPainterPath()
-                for k in range(6):
-                    ang = math.radians(60 * k - 30)
-                    px = hx + hex_r * 0.82 * math.cos(ang)
-                    py = hy + hex_r * 0.82 * math.sin(ang)
-                    if k == 0:
-                        hex_path.moveTo(QPointF(px, py))
-                    else:
-                        hex_path.lineTo(QPointF(px, py))
-                hex_path.closeSubpath()
-                p.setPen(QPen(_col(accent.name(), alpha), 0.5))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawPath(hex_path)
-        p.restore()
-
-        pad = 11.0
-        tx = rect.x() + pad
-        tw = rect.width() - pad * 2
-        y = rect.y() + pad
-
-        p.setFont(_F(8, QFont.Weight.Bold))
-        p.setPen(_col(accent.name(), 240))
-        p.drawText(QRectF(tx, y, tw, 14), Qt.AlignmentFlag.AlignLeft, f"◈ {self._name}")
-        y += 15
-        p.setPen(QPen(_col(C.BORDER, 200), 1.0))
-        p.drawLine(QPointF(tx, y), QPointF(tx + tw, y))
-        y += 8
-
-        p.setFont(_F(7))
-        rows_data = [
-            ("STATE", "MUTED" if self.muted else self.state),
-            ("HUB", "OPEN" if self.hub_open else "CLOSED"),
-            ("GESTURE", self.gesture_hint or "—"),
-            ("HAND", (self.hand_pose or "ready").upper()
-                     if self.hands_seen else "not seen"),
-        ]
-        for key, val in rows_data:
-            p.setPen(_col(C.TEXT_DIM, 220))
-            p.drawText(QRectF(tx, y, 54, 12), Qt.AlignmentFlag.AlignLeft, key)
-            p.setPen(_col(C.TEXT, 240))
-            p.drawText(
-                QRectF(tx + 56, y, tw - 56, 12),
-                Qt.AlignmentFlag.AlignLeft,
-                str(val)[:22],
-            )
-            y += 13
-
-        y += 4
-        p.setPen(_col(C.TEXT_DIM, 200))
-        p.drawText(QRectF(tx, y, tw, 12), Qt.AlignmentFlag.AlignLeft, "ACTIVITY")
-        y += 13
-        p.setFont(_F(6))
-        avail = int((rect.bottom() - pad - y) // 11)
-        for line in self._log[-max(avail, 0):]:
-            p.setPen(_col(C.TEXT_MED, 218))
-            p.drawText(
-                QRectF(tx, y, tw, 11),
-                Qt.AlignmentFlag.AlignLeft,
-                line[:38],
-            )
-            y += 11
-        if not self._log:
-            p.setPen(_col(C.TEXT_DIM, 150))
-            p.drawText(QRectF(tx, y, tw, 11), Qt.AlignmentFlag.AlignLeft, "no activity yet")
+        self._surface(p, C, rect)
+        tx, tw, y = rect.x() + 14, rect.width() - 28, rect.y() + 10
+        p.setFont(_F(10, QFont.Weight.Bold)); p.setPen(_col(C.WHITE))
+        p.drawText(QRectF(tx, y, tw, 18), Qt.AlignmentFlag.AlignVCenter, self._name.capitalize())
+        p.setFont(_F(8.5)); p.setPen(_col(C.TEXT_MED))
+        p.drawText(QRectF(tx, y, tw, 18), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, self._status_word())
+        y += 26
+        p.setPen(QPen(_col(C.BORDER), 1.0)); p.drawLine(QPointF(tx, y), QPointF(tx + tw, y))
+        y += 7
+        p.setFont(_F(8))
+        lines = self._log[-max(0, int((rect.bottom() - 10 - y) // 17)):]
+        for line in lines:
+            p.setPen(_col(C.TEXT_MED))
+            p.drawText(QRectF(tx, y, tw, 17), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, int(tw)))
+            y += 17
+        if not lines:
+            p.setPen(_col(C.TEXT_DIM)); p.drawText(QRectF(tx, y, tw, 17), Qt.AlignmentFlag.AlignVCenter, "Nothing yet")
         p.setOpacity(1.0)
 
-    def _paint_aurora_ring(self, p: QPainter, cx, cy, rad, accent) -> None:
-        """Rim aurora — 3 passes instead of 5 for lower paint cost."""
-        listening = self._listening
-        power = (0.28 if listening else 0.08) + 0.50 * self._amp_disp + 0.30 * self._flare
-        power = min(power, 1.0)
+    def _status_word(self) -> str:
+        if self.gesture_hint or self.timer_text:
+            text = self.gesture_hint or self.timer_text
+            return text.capitalize() if text.isupper() else text
+        if self.hand_pose:
+            return self.hand_pose.replace("_", " ").capitalize()
+        return "Hand in view" if self.hands_seen else presence.word(self.state, self.muted)
 
-        stops = aurora_ribbon(accent.name())
-        grad = QConicalGradient(QPointF(cx, cy), -self._aurora * 360.0)
-        for i, col in enumerate(stops + [stops[0]]):
-            grad.setColorAt(min(i / len(stops), 1.0), col)
-
-        for i in range(3):              # was 5 passes
-            frac = i / 2
-            width = rad * (0.04 + frac * 0.28)
-            alpha = power * (1.0 - frac) ** 1.5
-            if alpha <= 0.01:
-                continue
-            p.setOpacity(alpha)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(grad, width))
-            p.drawEllipse(QPointF(cx, cy), rad * 0.93, rad * 0.93)
-        p.setOpacity(1.0)
-
-    def _paint_footer(self, p: QPainter, C, accent) -> None:
-        label = self.gesture_hint or self.timer_text or (
-            self.hand_pose.upper() if self.hand_pose else
-            "HAND READY" if self.hands_seen else
-            "MUTED" if self.muted else
-            {"SPEAKING": "SPEAKING", "THINKING": "THINKING",
-             "LISTENING": "LISTENING", "SLEEPING": "STANDBY"}.get(self.state, self.state)
-        )
-        p.setFont(_F(7, QFont.Weight.Bold))
-
+    def _paint_footer(self, p: QPainter, C) -> None:
         if self._hover < 0.35:
-            p.setPen(_col(accent.name(), int(200 * (1 - self._hover / 0.35))))
-            p.drawText(
-                QRectF(0, ORB_SIZE + 4, ORB_SIZE, 22),
-                Qt.AlignmentFlag.AlignCenter,
-                f"◈ {label}",
-            )
+            p.setOpacity(1.0 - self._hover / 0.35)
+            text = self._status_word()
+            p.setFont(_F(8.5, QFont.Weight.Medium))
+            w = min(ORB_SIZE - 8.0, p.fontMetrics().horizontalAdvance(text) + 24.0)
+            pill = QRectF((ORB_SIZE - w) / 2, ORB_SIZE + 6, w, 24)
+            self._surface(p, C, pill, 12)
+            p.setPen(_col(C.TEXT))
+            p.drawText(pill, Qt.AlignmentFlag.AlignCenter, p.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, int(w - 14)))
+            p.setOpacity(1.0)
             if self._hover < 0.05:
                 return
-
-        # Hover-revealed action strip.
+        zones = self._zones()
         p.setOpacity(min(self._hover / 0.6, 1.0))
-        p.setBrush(Qt.BrushStyle.NoBrush)   # see _paint_panel
-        for i, (name, rect) in enumerate(self._zones()):
-            hot = i == self._zone
-            path = QPainterPath()
-            path.addRoundedRect(rect, 4, 4)
-            p.fillPath(path, _col(C.PANEL2, 225))
-            p.setPen(QPen(_col(accent.name() if hot else C.BORDER_B, 220), 1.0))
-            p.drawPath(path)
-            p.setPen(_col(accent.name() if hot else C.TEXT_MED, 235))
-            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, name)
+        bar = zones[0][1].united(zones[-1][1]).adjusted(-4, -4, 4, 4)
+        self._surface(p, C, bar, 10)
+        icons = {"HUB": "app-window", "MIC": "mic-off" if self.muted else "mic", "STOP": "square",
+                 "MORE": "chevron-right", "LESS": "chevron-left"}
+        for i, (name, rect) in enumerate(zones):
+            if i == self._zone:
+                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_col(C.HOVER)); p.drawRoundedRect(rect, 7, 7)
+            colour = C.RED if name == "MIC" and self.muted else C.PRI if i == self._zone else C.TEXT_MED
+            theme.paint_icon(p, QRectF(rect.center().x() - 8, rect.center().y() - 8, 16, 16), icons[name], colour)
         p.setOpacity(1.0)
 
     # -- interaction ---------------------------------------------------------
@@ -1510,6 +1053,7 @@ class FloatingOrb(QWidget):
         zone = self._zone_at(e.position())
         if zone != self._zone:
             self._zone = zone
+            self.setToolTip({0: "Open or close Jarvis", 1: "Microphone", 2: "Stop", 3: "Details"}.get(zone, ""))
             self.update()
         az = self._agent_zone_at(e.position())
         if az != self._agent_zone:
@@ -1568,28 +1112,25 @@ class FloatingOrb(QWidget):
         C = _C()
         m = QMenu(self)
         m.setStyleSheet(f"""
-            QMenu {{
-                background: {C.PANEL}; color: {C.TEXT};
-                border: 1px solid {C.BORDER_B};
-                font-family: 'Rajdhani'; font-size: 11px; padding: 4px;
-            }}
-            QMenu::item {{ padding: 5px 22px 5px 14px; }}
-            QMenu::item:selected {{ background: {C.PRI_GHO}; color: {C.PRI}; }}
-            QMenu::separator {{ height: 1px; background: {C.BORDER}; margin: 4px 2px; }}
+            QMenu {{ background: {C.PANEL}; color: {C.TEXT}; border: 1px solid {C.BORDER_B}; border-radius: 8px; padding: 6px; }}
+            QMenu::item {{ padding: 7px 26px 7px 12px; border-radius: 5px; }}
+            QMenu::item:selected {{ background: {C.HOVER}; color: {C.WHITE}; }}
+            QMenu::separator {{ height: 1px; background: {C.BORDER}; margin: 5px 4px; }}
         """)
-        m.addAction("Close hub" if self.hub_open else "Open hub",
+        m.setFont(_F(9))
+        m.addAction("Close Jarvis" if self.hub_open else "Open Jarvis",
                     self.hub_toggled.emit)
-        m.addAction("Minimise panel" if self.expanded else "Expand panel",
+        m.addAction("Hide details" if self.expanded else "Show details",
                     self.toggle_expanded)
         m.addAction("Hide orb", lambda: self.set_hidden(True))
         m.addAction("Wake", self.wake_requested.emit)
-        m.addAction("Unmute mic" if self.muted else "Mute mic",
+        m.addAction("Microphone on" if self.muted else "Microphone off",
                     self.mute_toggled.emit)
-        m.addAction("Interrupt", self.interrupt_requested.emit)
+        m.addAction("Stop speaking", self.interrupt_requested.emit)
         m.addSeparator()
-        m.addAction(("✓ " if self.meeting else "") + "Meeting mode", self.meeting_toggled.emit)
-        m.addAction(f"Graphics: {self.graphics_mode.upper()}  (click to change)", self.graphics_cycle.emit)
+        m.addAction("End meeting mode" if self.meeting else "Meeting mode", self.meeting_toggled.emit)
+        m.addAction(f"Graphics: {self.graphics_mode}", self.graphics_cycle.emit)
         m.addAction("Resume gestures" if self.gestures_paused else "Pause gestures", self.gestures_toggled.emit)
         m.addSeparator()
-        m.addAction(f"Quit {self._name}", self.quit_requested.emit)
+        m.addAction(f"Quit {self._name.capitalize()}", self.quit_requested.emit)
         m.exec(e.globalPos())

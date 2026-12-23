@@ -113,7 +113,7 @@ JP.register("weather_fx", (() => {
     set(ctx, d) {
       w = Object.assign({kind: "clear", intensity: .3, wind: 0, day: true, label: ""}, d || {});
       w.intensity = Math.max(0, Math.min(1, +w.intensity || 0)); w.wind = Math.max(-1, Math.min(1, +w.wind || 0));
-      if (tag) tag.textContent = w.label ? "◈ " + w.label : "";
+      if (tag) tag.textContent = w.label ? "" + w.label : "";
       seed();
     },
     frame(ctx, t, dt) {

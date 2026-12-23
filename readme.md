@@ -1,13 +1,13 @@
-# ⚙️ MARK LII (52)
+# MARK LII (52)
 ### The Ultimate Cross-Platform Personal AI Assistant — By FatihMakes
 
-> 📺 **[Watch the full setup video on YouTube](https://www.youtube.com/@FatihMakes)**
+> **[Watch the full setup video on YouTube](https://www.youtube.com/@FatihMakes)**
 
 A real-time voice AI that can hear, see, understand, and control your computer — on any OS. Supports Windows, macOS, and Linux. Built on the Gemini Live API for native audio streaming, delivering zero subscriptions and total digital autonomy.
 
 ---
 
-## ✨ Overview
+## Overview
 
 MARK LII is the **personalization** release: the assistant that becomes *yours*. Pick the voice it speaks with, tune the colour of the whole HUD, and watch it power on with a boot chime and a swelling animation like a machine coming to life. The interface now breathes with you too — the waveform and the arc-reactor core pulse to your **real** voice while you speak and to JARVIS's own voice while it answers.
 
@@ -25,83 +25,91 @@ The live audio pipeline now also has bounded queues that discard stale audio und
 
 ---
 
-## 🚀 Capabilities
+## Capabilities
 
 ### Core Features
 | Feature | Description |
 |---|---|
-| 🎙️ Voice Picker | Choose from 5 native Gemini voices and switch live from the UI — no restart |
-| 🎨 Live Theming | Recolour the entire HUD from a hue wheel or hex — applied instantly across every panel |
-| 〰️ Reactive HUD | Waveform and reactor core pulse to real audio — your mic while listening, JARVIS while speaking |
-| 🧠 Recallable Memory | No size limit and nothing silently forgotten — the prompt carries what fits, the rest is looked up on demand from a local search |
-| 👁️ Memory Panel | See every fact JARVIS has stored about you, when it learned it, and delete any of it in one click |
-| ↩️ Undo | Take back what the assistant did — files it moved, renamed, created or wrote, and settings it changed |
-| ⚠️ Real Confirmation | Shutdown, restart and WiFi wait for a button **you** press — the model cannot confirm its own irreversible actions |
-| 🎧 Audio Device Picker | Choose the microphone and speakers by name, filtered to the short list your OS shows — and measured, so every entry actually works |
-| 🔗 Session Continuity | A dropped connection, a voice change or a device change no longer wipes the conversation |
-| 🧩 Plugin System | Drop a single `.py` file into `plugins/` — JARVIS learns a new skill on next launch |
-| 🎙️ Real-time Voice | Ultra-low latency conversation in any language via Gemini Live API |
-| 💓 Affective Dialog | Hears the emotion in your voice and adapts its tone in response |
-| 🤫 Proactive Audio | Knows when you're not talking to it — background chatter never triggers a reply |
-| ♾️ Unlimited Sessions | Sliding-window context compression — one conversation can last for hours |
-| 🖥️ System Control | Launch apps, adjust volume/brightness, WiFi, shortcuts, power — all by voice |
-| 🧩 Autonomous Tasks | High-level planning for complex multi-step goals via agent mode |
-| 👁️ Visual Awareness | Real-time screen capture and webcam vision piped into your main Gemini session |
-| 🧠 Persistent Memory | Deeply remembers projects, preferences, and personal context across sessions |
-| ⌨️ Hybrid Input | Seamlessly switch between keyboard typing and voice commands |
-| 🌅 Morning Briefing | On first boot: greets you, reads the time, recaps yesterday, and fetches live news |
-| 🔔 Proactive 2.0 | Time-aware, context-aware check-ins — knows the time of day, your projects, and what you've been discussing |
-| 🗓️ Session Memory | Summarises each conversation and mentions it naturally next morning — consumed after use, never repeats |
-| 👁️‍🗨️ Background Monitoring | User-configured topic watching — checks for new headlines once a day and alerts naturally |
-| 📊 Hardware Monitoring | Continuous CPU, RAM, GPU and temperature telemetry with localized voice alerts |
-| 🌤️ Weather Report | Live weather data for your city, personalized from memory |
-| 🗺️ Dynamic Content Panel | Scrollable display layer beneath the HUD that renders web results, news, and search data |
-| 🔍 Multi-Mode Web Search | `news` / `research` / `price` / `compare` / `search` — Gemini Grounded first, DDG fallback |
-| ⏰ Smart Reminders | OS-native scheduled notifications (Windows Task Scheduler / macOS LaunchAgent / Linux systemd) |
-| ✈️ Flight Finder | Live flight price and availability lookup |
-| 🎮 Game Updater | Checks and triggers game updates on Steam and Epic Games on demand |
-| 📂 File Processor | Read, summarize, and answer questions about local files |
-| 💻 Code Helper | Inline code review, debugging, and generation |
-| 🌐 Browser Control | Open URLs, navigate tabs, and interact with the browser by voice |
-| 📨 Send Message | Compose and send messages through WhatsApp, Telegram, and more |
-| 🎬 YouTube Control | Search, play, and control YouTube playback by voice |
-| 🖱️ Desktop Control | Taskbar, window management, and desktop-level operations |
-| 🧑‍💻 Silent Language Memory | Detects spoken language on first use — all future sessions adapt automatically |
-| 📱 Remote Dashboard | Control the assistant from your phone via QR code pairing |
-| ⚡ Auto-Start on Boot | Registers with the OS startup system (registry / LaunchAgent / .desktop) |
-| 📋 Clipboard Intelligence | Copy any text → floating panel with Translate / Summarise / Explain / Fix |
-| 🪪 Assistant Customization | Change the assistant name, your name, voice, and colour from the UI — takes effect immediately |
+| Voice Picker | Choose from 5 native Gemini voices and switch live from the UI — no restart |
+| Live Theming | Recolour the entire HUD from a hue wheel or hex — applied instantly across every panel |
+| 〰Reactive HUD | Waveform and reactor core pulse to real audio — your mic while listening, JARVIS while speaking |
+| Recallable Memory | No size limit and nothing silently forgotten — the prompt carries what fits, the rest is looked up on demand from a local search |
+| Memory Panel | See every fact JARVIS has stored about you, when it learned it, and delete any of it in one click |
+| Undo | Take back what the assistant did — files it moved, renamed, created or wrote, and settings it changed |
+| Real Confirmation | Shutdown, restart and WiFi wait for a button **you** press — the model cannot confirm its own irreversible actions |
+| Audio Device Picker | Choose the microphone and speakers by name, filtered to the short list your OS shows — and measured, so every entry actually works |
+| Session Continuity | A dropped connection, a voice change or a device change no longer wipes the conversation |
+| Plugin System | Drop a single `.py` file into `plugins/` — JARVIS learns a new skill on next launch |
+| Real-time Voice | Ultra-low latency conversation in any language via Gemini Live API |
+| Affective Dialog | Hears the emotion in your voice and adapts its tone in response |
+| Proactive Audio | Knows when you're not talking to it — background chatter never triggers a reply |
+| Unlimited Sessions | Sliding-window context compression — one conversation can last for hours |
+| System Control | Launch apps, adjust volume/brightness, WiFi, shortcuts, power — all by voice |
+| Autonomous Tasks | High-level planning for complex multi-step goals via agent mode |
+| Visual Awareness | Real-time screen capture and webcam vision piped into your main Gemini session |
+| Persistent Memory | Deeply remembers projects, preferences, and personal context across sessions |
+| Hybrid Input | Seamlessly switch between keyboard typing and voice commands |
+| Morning Briefing | On first boot: greets you, reads the time, recaps yesterday, and fetches live news |
+| Proactive 2.0 | Time-aware, context-aware check-ins — knows the time of day, your projects, and what you've been discussing |
+| Session Memory | Summarises each conversation and mentions it naturally next morning — consumed after use, never repeats |
+| Background Monitoring | User-configured topic watching — checks for new headlines once a day and alerts naturally |
+| Hardware Monitoring | Continuous CPU, RAM, GPU and temperature telemetry with localized voice alerts |
+| Weather Report | Live weather data for your city, personalized from memory |
+| Dynamic Content Panel | Scrollable display layer beneath the HUD that renders web results, news, and search data |
+| Multi-Mode Web Search | `news` / `research` / `price` / `compare` / `search` — Gemini Grounded first, DDG fallback |
+| Smart Reminders | OS-native scheduled notifications (Windows Task Scheduler / macOS LaunchAgent / Linux systemd) |
+| Flight Finder | Live flight price and availability lookup |
+| Game Updater | Checks and triggers game updates on Steam and Epic Games on demand |
+| File Processor | Read, summarize, and answer questions about local files |
+| Code Helper | Inline code review, debugging, and generation |
+| Browser Control | Open URLs, navigate tabs, and interact with the browser by voice |
+| Send Message | Compose and send messages through WhatsApp, Telegram, and more |
+| YouTube Control | Search, play, and control YouTube playback by voice |
+| Desktop Control | Taskbar, window management, and desktop-level operations |
+| Silent Language Memory | Detects spoken language on first use — all future sessions adapt automatically |
+| Remote Dashboard | Control the assistant from your phone via QR code pairing |
+| Auto-Start on Boot | Registers with the OS startup system (registry / LaunchAgent / .desktop) |
+| Clipboard Intelligence | Copy any text → floating panel with Translate / Summarise / Explain / Fix |
+| Assistant Customization | Change the assistant name, your name, voice, and colour from the UI — takes effect immediately |
 
 ---
 
-## 🆕 What's New in Mark LII
+## What's New in Mark LII
 
 Mark LII is about making JARVIS feel like *your own* machine. Four small-but-delightful upgrades — all universal: no hardcoded values, no bundled asset files, and no assumptions about your language or operating system.
 
-### 🎙️ Voice Picker — Give JARVIS the Voice You Want
-JARVIS is no longer stuck with one voice. Open **⚙ Customise Assistant** and choose between five native Gemini voices — **Charon, Puck, Kore, Fenrir, Aoede** — each with its own character. The switch is live: the session rebuilds itself the instant you apply, so the new voice takes over without you restarting anything, and session resumption keeps your conversation going. The voice names are language-neutral, so the picker reads the same in every locale.
+### Voice Picker — Give JARVIS the Voice You Want
+JARVIS is no longer stuck with one voice. Open **Customise Assistant** and choose between five native Gemini voices — **Charon, Puck, Kore, Fenrir, Aoede** — each with its own character. The switch is live: the session rebuilds itself the instant you apply, so the new voice takes over without you restarting anything, and session resumption keeps your conversation going. The voice names are language-neutral, so the picker reads the same in every locale.
 
 Under the voice, the speaker path (`core/speech_output.py`) keeps the answer clean at its edges: the card is never sent pure digital silence between answers (an inaudible dither keeps built-in speakers, USB DACs and Bluetooth amps from sleeping and popping on the first word), Gemini's hot peaks get headroom and a soft limiter so CoreAudio's resampler cannot clip them into crackle, and every answer ramps in — and an interrupted one ramps out — over a few milliseconds. Turn-taking is tuned for speed: the model's own voice-activity detector runs at high sensitivity with a 400 ms end-of-speech window, so it answers as soon as you stop rather than a long beat later. `stt_silence_ms`, `stt_start_sensitivity`, `stt_end_sensitivity`, `speaker_headroom` and `speaker_keepalive` in `config/api_keys.json` adjust all of that.
 
-### 🎨 Live Theming — Recolour the Entire Interface
+### The arc reactor, and light and dark
+
+JARVIS's face is a 3D arc reactor: a machined housing, a ring of clear acrylic lit from inside, ten coils of wound copper, a perforated plate, two rotors turning against each other, a three-armed frame and a glass lens over the plasma. The ring's light really falls on the metal beside it. It powers up coil by coil, brightens with the voice, swings its outer rings like a gyroscope while thinking, dims on standby, turns red when muted, and comes apart and snaps back together when woken. It is on the desktop, on the overview page, on the phone, and it is the app icon.
+
+It runs at 60 frames a second while something is happening and 30 at rest, lowers its own sharpness if the graphics card is slow, and stops completely when hidden. **Settings > Reactor > Light** swaps it for a painted one that costs almost nothing; a computer without WebGL gets that automatically.
+
+**Settings > Appearance** has Light, Dark and System (follows Windows), and any accent colour. `theme` (`system`, `light`, `dark`) and `orb_style` (`reactor`, `minimal`) in `config/api_keys.json` are the same switches. After changing the reactor, `python tools/make_icon.py` redraws the icon from it.
+
+### Live Theming — Recolour the Entire Interface
 Drag the hue wheel (or type an exact hex code) and the whole HUD re-themes in real time — panels, borders, the reactor core, the waveform, every button. Make it classic arc-reactor cyan, Iron Man gold, hostile red, or anything in between. Your choice is saved and restored on the next launch.
 
-### 〰️ Reactive HUD — The Interface Breathes With the Room
+### 〰Reactive HUD — The Interface Breathes With the Room
 The waveform and the arc-reactor core now respond to **real audio**, not a random animation. While JARVIS listens, they pulse to your microphone; while JARVIS speaks, they pulse to its own voice — louder speech, taller bars and a brighter, wider core. When the room goes quiet, everything settles back into a gentle idle ripple. It makes the assistant feel genuinely alive and connected to what's happening.
 
-Every launch now opens with a proper boot: a ~2.4-second cinematic **transform** sound — a reactor spinning up, servos locking into place, and a bright chord confirming "online" — plays as the HUD swells up from a dim point, rings spin up, and a bright pulse sweeps outward. It's synthesized entirely in code (no sound file to ship, identical on Windows, macOS and Linux), and you can turn it on or off any time from the **🔊 BOOT SOUND** toggle in the ⚙ controls. If a machine has no audio output, it simply stays silent — never an error.
+Every launch now opens with a proper boot: a ~2.4-second cinematic **transform** sound — a reactor spinning up, servos locking into place, and a bright chord confirming "online" — plays as the HUD swells up from a dim point, rings spin up, and a bright pulse sweeps outward. It's synthesized entirely in code (no sound file to ship, identical on Windows, macOS and Linux), and you can turn it on or off any time from the **BOOT SOUND** toggle in the controls. If a machine has no audio output, it simply stays silent — never an error.
 
-> Built on Mark LI's foundation: the **🧩 Plugin System** (extend JARVIS with a single drop-in file), **💓 Affective Dialog**, **🤫 Proactive Audio**, and **♾️ Unlimited Sessions** are all still here and unchanged.
+> Built on Mark LI's foundation: the **Plugin System** (extend JARVIS with a single drop-in file), **Affective Dialog**, **Proactive Audio**, and **Unlimited Sessions** are all still here and unchanged.
 
 ---
 
-## 🔄 The Foundation Update — in every Mark from LII
+## The Foundation Update — in every Mark from LII
 
 These four landed across **Mark LII, LIII, LIV and LV at the same time**, after each of those releases had already shipped. They are not what any one of those versions originally introduced; they are the floor all of them now stand on, so moving up a Mark never costs you something the one below it had.
 
 No new dependencies. No bundled asset files. No hardcoded language, and nothing that assumes one operating system.
 
-### 🧠 A memory that actually remembers
+### A memory that actually remembers
 
 The store was capped at **2,200 characters — the whole memory, not per entry** — because all of it was pasted into the system prompt on every connect, so growing the memory grew every request. When it filled, the oldest entries were deleted and one line was printed to a console nobody reads. An assistant advertised as remembering "projects, preferences and personal context" was in practice a two-page notepad that quietly forgot your sister's name after a few weeks.
 
@@ -113,9 +121,9 @@ Storage and prompt budget are now separate problems:
 
 The part that is easy to get wrong: **a model cannot look something up if it doesn't know the thing exists.** So the prompt also carries an **index of the keys** it had no room for. Without it, "who is Ayşe?" gets "I don't know" while `ayse_sister` sits on disk unread. That index interleaves categories rather than sorting by recency — sorted like the core, a memory with forty preferences pushed the one entry the index existed for off the end.
 
-⚙ → **🧠 MEMORY** shows every stored fact, when it was learned, and a ✕ to forget it. Everything stays in `memory/long_term.json` on your machine.
+→ **MEMORY** shows every stored fact, when it was learned, and a to forget it. Everything stays in `memory/long_term.json` on your machine.
 
-### ↩️ Undo — it can take back what it did
+### Undo — it can take back what it did
 
 JARVIS moves files, renames them, writes to them and changes your settings. None of that had a way back; if it misheard you, the only remedy was to fix it by hand.
 
@@ -136,7 +144,7 @@ Three things it deliberately does *not* do:
 
 **Undo costs nothing at runtime.** It appends a closure to a list; nothing in it runs unless you ask.
 
-### ⚠️ A confirmation the model can't forge
+### A confirmation the model can't forge
 
 The old gate read like this:
 
@@ -151,11 +159,11 @@ The token is now issued by the interface. Shutdown, restart and WiFi put a banne
 
 > The split between the two mechanisms is about reversibility, not about how alarming a word sounds. Anything undoable is done at once; only the genuinely irreversible asks. An assistant that checks with you before turning the volume down is one you stop talking to.
 
-### 🎧 It finally asks which microphone
+### It finally asks which microphone
 
 Both audio streams opened with no device argument at all, so they always took whatever the OS called "default" — and on Windows that *moves on its own* the moment you plug a headset in. "JARVIS can't hear me" almost always meant "JARVIS is listening to the webcam".
 
-⚙ → **🎧 AUDIO DEVICES** lets you pick the microphone and the speakers by name. Two things matter more than the dropdown:
+→ **AUDIO DEVICES** lets you pick the microphone and the speakers by name. Two things matter more than the dropdown:
 
 **The list is short.** `query_devices()` returns one entry per *device × host API*, not per device — measured on an ordinary Windows machine, **41 entries for what the sound settings show as 4 microphones and 4 speakers.** The same microphone appears four times, under MME, DirectSound, WASAPI and WDM-KS, with nothing to say which is which. That is not a choice, it's a quiz. The picker takes one host API per direction, drops the "Sound Mapper" and "Primary Sound Driver" pseudo-devices that just mean "default", and deduplicates. **41 → 8.**
 
@@ -173,7 +181,7 @@ No capability flag reports that. So the app measures it — once per host API pe
 
 Your choice is stored **by name, not by index** — indices shift whenever something is plugged in. If the saved device is gone, it falls back to the system default and says so in the log rather than failing to start.
 
-### 🔗 It stops forgetting the conversation when the connection drops
+### It stops forgetting the conversation when the connection drops
 
 `session_resumption` was switched on in the config and the handle the server sent back was **never read** — so every reconnect started an empty session. A dropped packet, or simply changing the voice, wiped the conversation. "Unlimited sessions" leaked through exactly this hole.
 
@@ -181,9 +189,9 @@ The handle is captured and replayed now. A network blip, or switching your micro
 
 It is held in memory only, deliberately: writing it to disk would make a fresh launch continue yesterday's chat, which sounds appealing but breaks the session-summary flow — a conversation that never ends never produces a summary, and the "yesterday we talked about…" line in the morning briefing silently disappears. Changing the **voice** also starts clean on purpose, since resuming restores the server's session state and would likely bring the old voice back with it.
 
-### 🩹 Fixes that came with it
+### Fixes that came with it
 
-* **The assistant could die on a log line.** Status lines carry emoji and arrows (`📤 file_controller → Moved: a.txt → Documents/`). On a non-UTF-8 console — cp1254 on a Turkish Windows, cp1251 on a Russian one, cp932 on a Japanese one — printing one raises `UnicodeEncodeError`, and because that print sits *after* the tool's own `try/except`, it escaped into the receive loop and took the session down.
+* **The assistant could die on a log line.** Status lines carry emoji and arrows (`file_controller → Moved: a.txt → Documents/`). On a non-UTF-8 console — cp1254 on a Turkish Windows, cp1251 on a Russian one, cp932 on a Japanese one — printing one raises `UnicodeEncodeError`, and because that print sits *after* the tool's own `try/except`, it escaped into the receive loop and took the session down.
 * **Every computer command paid for two model round trips.** `computer_settings` made an *entire second Gemini call, inside the tool*, purely to translate the request into one of its own action names — because the declaration only said "The action to perform", so the model rarely filled it in. When that second call failed, the fallback was `description.lower().replace(" ", "_")`, which turns the Turkish for "turn it down" into `sesi_kis` and straight into "Unknown action". The declaration now names all 56 actions and the rest is spelling tolerance handled locally by `difflib` in microseconds. When nothing matches it suggests real action names instead of dead-ending.
 * An unresolvable saved audio device, or one the driver refuses to open, falls back to the system default and says so — on both the microphone and the speakers.
 * A rejected session-resumption handle is dropped after one attempt, so an expired handle can never be replayed on every retry and prevent the reconnect it exists to protect.
@@ -192,7 +200,7 @@ It is held in memory only, deliberately: writing it to disk would make a fresh l
 
 ---
 
-## 🔒 Voice Lock — it only answers to you
+## Voice Lock — it only answers to you
 
 "Noise cancellation" removes hiss and fans. It does nothing about the TV, a
 phone call in the next room, or a housemate answering a question that was
@@ -224,13 +232,13 @@ in `config/api_keys.json` turns the gate off entirely.
 
 ---
 
-## 📱 From Your Phone, and 🛡️ The Guardian
+## From Your Phone, and The Guardian
 
 **Phone.** Press *Remote Control* on the orb, scan the QR code, and the phone
 page is the whole assistant: type or speak (the phone mic streams straight
 into the live session), every tool works exactly as it does at the desk, and
-with **♪ Listen** on, JARVIS's voice plays on the phone rather than the Mac.
-The page also carries a **⌂ lock / unlock** button and shows guardian alerts
+with **Listen** on, JARVIS's voice plays on the phone rather than the Mac.
+The page also carries a **lock / unlock** button and shows guardian alerts
 as they happen. On the home network the QR is enough; away from home install
 [Tailscale](https://tailscale.com) on the Mac and the phone — when it is
 present the log prints the away-from-home link next to the QR, no port
@@ -265,7 +273,7 @@ guardian lock the screen instead; the session keeps running behind it.
 
 ---
 
-## 🖥️ Screen Agent — look, understand, take over
+## Screen Agent — look, understand, take over
 
 "Look at my screen" shows JARVIS the screen and it talks about what it sees.
 The screen agent is everything after that sentence:
@@ -295,7 +303,7 @@ only "solve" takes the slow, careful path.
 
 ---
 
-## ✍️ Improvising Mode — it writes, you approve
+## Improvising Mode — it writes, you approve
 
 "Send a message to Sarah asking if we can go out for dinner." "Write an email
 to my advisor asking to switch my courses from physics to business." "Reply to
@@ -315,7 +323,7 @@ unconfirmed for more than five minutes.
 
 ---
 
-## 🖐️ Teaching the Gestures
+## Teaching the Gestures
 
 Bare-hand control reads 21 landmarks per hand and decides what you meant. The
 fitted thresholds that do that are sharp when your hand is square to the
@@ -429,7 +437,7 @@ Each layer can be switched off in `config/api_keys.json`:
 
 ---
 
-## 🗺️ Mark Roadmap
+## Mark Roadmap
 
 | Mark | Focus |
 |---|---|
@@ -442,11 +450,13 @@ Each layer can be switched off in `config/api_keys.json`:
 
 ---
 
-## 🪟 The Windows Edition
+## The Windows Edition
 
 The same Jarvis with a native Windows layer underneath (`core/win/`): no AppleScript stand-ins, no PowerShell in the hot path.
 
-**Install.** Windows 10 or 11. Double-click `install.bat`, then start Jarvis from the desktop shortcut or `start.bat`. It uses Python 3.12 in its own `venv` and offers to install it if missing. Paste your Gemini API key when asked.
+**Install the app.** Download `Jarvis-Setup` from the newest green [Windows app](../../actions/workflows/app.yml) run, unzip it and run `Jarvis-Setup.exe`. It needs no administrator and no Python, adds Jarvis to the Start menu, and can be removed in Settings. Running a newer one updates in place and keeps your settings. It is not signed, so Windows may show a SmartScreen notice.
+
+**Or run from the source.** Windows 10 or 11. Double-click `install.bat`, then start Jarvis from the desktop shortcut or `start.bat`. It uses Python 3.12 in its own `venv` and offers to install it if missing. Paste your Gemini API key when asked.
 
 **Face ID.** Say *"set up Face ID"*. From then on every launch checks your face, and until that passes nothing listens and no tool runs.
 
@@ -470,7 +480,7 @@ If it isn't you, the screen is covered and your phone is asked. To connect the p
 | Calls | Phone Link, after you pair your phone with it |
 | Ctrl/Cmd shortcuts | The same ones on Ctrl. Settings shows the keys |
 
-**Speed.** The screen agent reads the picture and the program's own controls at the same time, clicks controls by number, starts each action while the rest of the plan is still arriving, and does several steps per look. *"Watch my screen"* keeps a live view going, sending a frame only when something changed. Measure your own machine:
+**Speed.** The screen agent reads the picture and the program's own controls at the same time, clicks controls by number, starts each action while the rest of the plan is still arriving, and does several steps per look. A request that names its target ("click Save", "press Ctrl+S", "scroll down") runs without the model. Jarvis keeps its own windows out of the way while it works, and parts of the screen that move by themselves do not hold it up. *"Watch my screen"* keeps a live view going, sending a frame only when something changed. Measure your own machine:
 
 ```bash
 python tools/bench_screen.py
@@ -481,7 +491,7 @@ python tools/bench_screen.py "open Notepad and type hello"
 
 ---
 
-## ⚡ Quick Start
+## Quick Start
 
 On Windows, use `install.bat` and `start.bat` (see above). Anywhere:
 
@@ -492,11 +502,11 @@ pip install -r requirements.txt
 python main.py
 ```
 
-> ⚠️ **Installation Note:** Some OS-specific dependencies are not bundled in `requirements.txt` to keep the repo lightweight. If you hit a `ModuleNotFoundError`, install the missing package with `pip install <module_name>`.
+> **Installation Note:** Some OS-specific dependencies are not bundled in `requirements.txt` to keep the repo lightweight. If you hit a `ModuleNotFoundError`, install the missing package with `pip install <module_name>`.
 
 ---
 
-## 📋 Requirements
+## Requirements
 
 | Requirement | Details |
 | --- | --- |
@@ -508,7 +518,7 @@ python main.py
 
 ---
 
-## 🗂️ Project Structure
+## Project Structure
 
 ```
 Mark LII/
@@ -567,17 +577,17 @@ Mark LII/
 
 ---
 
-## ⚠️ License
+## License
 
 Personal and non-commercial use only.
 Licensed under **[Creative Commons BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)**.
 
 ---
 
-## 👤 Connect with the Creator
+## Connect with the Creator
 
 Engineered by a developer building a real-world JARVIS-style assistant.
-⭐ **Star the repository to support the journey to Mark 100.**
+**Star the repository to support the journey to Mark 100.**
 
 | Platform | Link |
 | --- | --- |

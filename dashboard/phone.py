@@ -181,8 +181,10 @@ def make_icons() -> None:
         im = Image.open(src)
         im.load()                          # Pillow opens the largest one by itself
         im = im.convert("RGBA")
+        edge = int(im.width * 0.056)           # the phone rounds the corners itself: drop the tile's margin
+        im = im.crop((edge, edge, im.width - edge, im.height - edge))
         for size, path in out.items():
-            bg = Image.new("RGBA", (size, size), (2, 8, 14, 255))
+            bg = Image.new("RGBA", (size, size), (15, 20, 28, 255))
             ic = im.resize((size, size), Image.LANCZOS)
             bg.alpha_composite(ic)
             bg.convert("RGB").save(path)
@@ -192,7 +194,7 @@ def make_icons() -> None:
 
 MANIFEST = {
     "name": "JARVIS", "short_name": "JARVIS", "start_url": "/", "display": "standalone",
-    "background_color": "#01060b", "theme_color": "#01060b", "orientation": "portrait",
+    "background_color": "#0f1115", "theme_color": "#0f1115", "orientation": "portrait",
     "icons": [{"src": "/icon-180.png", "sizes": "180x180", "type": "image/png"},
               {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}],
 }

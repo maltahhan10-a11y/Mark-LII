@@ -332,13 +332,13 @@ class HoloDeskView(HoloPaint, QWidget):
     # ── paint ────────────────────────────────────────────────────────────────
     def paintEvent(self, _):
         C = _C()
-        col = QColor(C.PRI)
+        col = QColor(C.FILL)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W, H = self.width(), self.height()
         now = time.monotonic()
         t = now - self._t0
-        p.fillRect(self.rect(), QColor(1, 6, 11))
+        p.fillRect(self.rect(), QColor(C.BG if self._px is None else "#000000"))
         # the hologram of you: monochrome feed, multiplied with the accent, flickering a hair
         if self._px is not None:
             r = self._cover()
@@ -351,8 +351,9 @@ class HoloDeskView(HoloPaint, QWidget):
             self._set_tint()                                            # follow the accent if it changes
         if self._static is None or self._static.size() != self.size():
             self._static = self._bake()
-        p.drawPixmap(0, 0, self._static)
-        if not self.clear:
+        if self._px is not None:
+            p.drawPixmap(0, 0, self._static)
+        if not self.clear and self._px is not None:
             sy = (t * 0.18 % 1.0) * H                                   # a slow scan sweep
             band = QLinearGradient(0, sy - 40, 0, sy + 4)
             band.setColorAt(0, _qc(col.name(), 0)); band.setColorAt(1, _qc(col.name(), 40))

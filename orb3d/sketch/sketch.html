@@ -2,66 +2,68 @@
 <link rel="stylesheet" href="katex/katex.min.css">
 <style>
 @font-face{font-family:Caveat;src:url(Caveat.ttf)}
-@font-face{font-family:Rajdhani;font-weight:600;src:url(../fonts/Rajdhani-SemiBold.ttf)}
-@font-face{font-family:Rajdhani;font-weight:700;src:url(../fonts/Rajdhani-Bold.ttf)}
+@font-face{font-family:Inter;font-weight:400;src:url(../fonts/Inter-Regular.ttf)}
+@font-face{font-family:Inter;font-weight:500;src:url(../fonts/Inter-Medium.ttf)}
+@font-face{font-family:Inter;font-weight:600;src:url(../fonts/Inter-SemiBold.ttf)}
 @font-face{font-family:JBM;src:url(../fonts/JetBrainsMono.ttf)}
-:root{--pri:#00d4ff;--bg:#03080d;--panel:#07121b;--line:rgba(0,212,255,.18)}
+:root{--bg:#0f1115;--dark:#12151a;--panel:#171a21;--panel2:#1d212a;--hover:#262b36;--line:#282d38;--line2:#3e4656;
+--text:#d7dce5;--dim:#8790a2;--med:#abb3c2;--strong:#f4f6f9;--pri:#6296f7;--ghost:#232f49;--fill:#3570dc;--onfill:#fefefe;--green:#46b981;--red:#ec6474;--amber:#e3934a}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:#cfefff;font-family:Rajdhani,sans-serif;overflow:hidden;user-select:none}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:400 14px Inter,sans-serif;overflow:hidden;user-select:none}
 #app{display:flex;height:100%}
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
-::-webkit-scrollbar-thumb{background:rgba(0,212,255,.28);border-radius:4px}
-::-webkit-scrollbar-thumb:hover{background:rgba(0,212,255,.5)}
+::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}
+::-webkit-scrollbar-thumb:hover{background:var(--dim)}
 @media (max-width:640px){#side{width:150px}}
 /* ── sidebar ───────────────────────────────────────────────── */
-#side{width:210px;flex:none;background:linear-gradient(180deg,#061019,#03080d);border-right:1px solid var(--line);display:flex;flex-direction:column}
+#side{width:210px;flex:none;background:var(--dark);border-right:1px solid var(--line);display:flex;flex-direction:column}
 #side.hide{display:none}
-#side h1{margin:0;padding:14px 14px 6px;font-size:13px;letter-spacing:.35em;color:var(--pri);text-shadow:0 0 10px var(--pri)}
+#side h1{margin:0;padding:18px 16px 10px;font-size:18px;font-weight:600;color:var(--strong)}
 #side .acts{display:flex;gap:6px;padding:4px 12px 10px}
 #tree{flex:1;overflow:auto;padding:0 6px 12px}
 .fold{margin:6px 0}
-.fold>.fh{display:flex;align-items:center;gap:6px;padding:4px 8px;font-weight:700;font-size:11px;letter-spacing:.18em;opacity:.7;cursor:pointer;border-radius:6px}
-.fold>.fh:hover{opacity:1;background:rgba(0,212,255,.07)}
+.fold>.fh{display:flex;align-items:center;gap:6px;padding:4px 8px;font-weight:500;font-size:12px;color:var(--dim);cursor:pointer;border-radius:6px}
+.fold>.fh:hover{background:var(--hover)}
 .fold.closed .pg{display:none}
-.pg{display:flex;align-items:center;gap:6px;padding:5px 8px 5px 22px;font-size:13px;border-radius:7px;cursor:pointer;opacity:.78}
-.pg:hover{background:rgba(0,212,255,.08);opacity:1}
-.pg.on{background:linear-gradient(90deg,color-mix(in srgb,var(--pri) 28%,transparent),transparent);opacity:1;box-shadow:inset 3px 0 0 var(--pri)}
+.pg{display:flex;align-items:center;gap:6px;padding:5px 8px 5px 22px;font-size:13px;border-radius:7px;cursor:pointer;color:var(--med)}
+.pg:hover{background:var(--hover);color:var(--strong)}
+.pg.on{background:var(--ghost);color:var(--pri);font-weight:500}
 .pg span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pg i{font-style:normal;opacity:0;font-size:12px}.pg:hover i{opacity:.7}.pg i:hover{opacity:1}
 /* ── toolbar ───────────────────────────────────────────────── */
 main{flex:1;display:flex;flex-direction:column;min-width:0}
-#bar{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);background:rgba(4,14,22,.9);backdrop-filter:blur(8px);flex-wrap:wrap}
+#bar{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--dark);flex-wrap:wrap}
 .grp{display:flex;flex-wrap:wrap;gap:3px;align-items:center;padding:0 6px;border-right:1px solid var(--line)}
 .grp:last-child{border-right:0}
-button{font-family:Rajdhani;font-weight:700;font-size:12px;letter-spacing:.06em;color:#bfe9ff;background:rgba(255,255,255,.03);border:1px solid rgba(0,212,255,.22);border-radius:8px;padding:5px 9px;cursor:pointer;transition:all .15s}
-button:hover{border-color:var(--pri);color:#fff;background:color-mix(in srgb,var(--pri) 14%,transparent)}
-button.on{background:color-mix(in srgb,var(--pri) 26%,transparent);border-color:var(--pri);color:#fff;box-shadow:0 0 12px color-mix(in srgb,var(--pri) 35%,transparent)}
-button.ask{border-color:#ffd23f88;color:#ffe89a}button.ask:hover{background:#ffd23f22}
-.sw{width:20px;height:20px;border-radius:50%;border:2px solid transparent;cursor:pointer;box-shadow:0 0 0 1px rgba(255,255,255,.12)}
-.sw.on{border-color:#fff;box-shadow:0 0 10px currentColor}
+button{display:inline-flex;align-items:center;gap:6px;height:30px;font:500 12.5px Inter,sans-serif;color:var(--text);background:var(--panel);border:1px solid var(--line2);border-radius:7px;padding:0 10px;cursor:pointer;transition:background .15s}
+button svg{width:15px;height:15px;flex:none}button:focus-visible{outline:2px solid var(--pri);outline-offset:1px}
+button:hover{color:var(--strong);background:var(--hover)}
+button.on{background:var(--ghost);border-color:var(--pri);color:var(--pri)}
+button.ask{background:var(--fill);border-color:var(--fill);color:var(--onfill)}button.ask:hover{background:color-mix(in srgb,var(--fill) 88%,var(--onfill));color:var(--onfill)}
+.sw{width:20px;height:20px;border-radius:50%;border:2px solid transparent;cursor:pointer;box-shadow:0 0 0 1px var(--line2)}
+.sw.on{border-color:var(--bg);box-shadow:0 0 0 2px var(--pri)}
 .sz{width:24px;height:24px;display:grid;place-items:center;border-radius:7px;cursor:pointer}
-.sz b{display:block;border-radius:50%;background:#cfefff}
-.sz.on{background:color-mix(in srgb,var(--pri) 24%,transparent)}
-#title{min-width:120px;max-width:260px;padding:4px 8px;border-radius:6px;font-weight:700;font-size:14px;outline:none;white-space:nowrap;overflow:hidden}
-#title:focus{background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px var(--line)}
+.sz b{display:block;border-radius:50%;background:var(--med)}
+.sz.on{background:var(--ghost)}.sz.on b{background:var(--pri)}
+#title{min-width:120px;max-width:260px;padding:4px 8px;border-radius:6px;font-weight:600;font-size:14px;color:var(--strong);outline:none;white-space:nowrap;overflow:hidden}
+#title:focus{background:var(--hover);box-shadow:inset 0 0 0 1px var(--line)}
 #pnum{font:11px JBM;opacity:.7;min-width:44px;text-align:center}
 /* ── page ──────────────────────────────────────────────────── */
-#scroller{flex:1;overflow:auto;position:relative;background:radial-gradient(ellipse at top,#071722,#02060a)}
+#scroller{flex:1;overflow:auto;position:relative;background:var(--bg)}
 #sizer{position:relative;margin:18px auto}
 #page{position:absolute;left:0;top:0;width:1600px;transform-origin:0 0;border-radius:14px;
-  background-color:#060d14;box-shadow:0 0 0 1px rgba(0,212,255,.15),0 20px 60px rgba(0,0,0,.6);
-  background-image:linear-gradient(rgba(0,212,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(0,212,255,.05) 1px,transparent 1px);
+  background-color:#14171d;box-shadow:0 0 0 1px var(--line);
+  background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
   background-size:40px 40px}
 #ink{position:absolute;left:0;top:0;width:1600px;border-radius:14px;touch-action:none}
 #items{position:absolute;inset:0;pointer-events:none}
 .it{position:absolute;pointer-events:auto}
 .it.txt{font-family:Caveat,cursive;font-size:34px;line-height:1.25;white-space:pre-wrap;outline:none;min-width:40px;max-width:1400px;padding:2px 6px;border-radius:6px}
-.it.txt.jarvis{text-shadow:0 0 12px color-mix(in srgb,currentColor 35%,transparent)}
 .it.txt:focus{box-shadow:inset 0 0 0 1px var(--line);background:rgba(255,255,255,.03)}
-.it.img{border-radius:8px;box-shadow:0 0 0 1px rgba(0,212,255,.3),0 10px 30px rgba(0,0,0,.5)}
+.it.img{border-radius:8px;box-shadow:0 0 0 1px var(--line2)}
 .it.img img{display:block;width:100%;height:100%;border-radius:8px}
-.it.sel{box-shadow:0 0 0 2px var(--pri),0 0 18px color-mix(in srgb,var(--pri) 40%,transparent)!important}
+.it.sel{box-shadow:0 0 0 2px var(--pri)!important}
 .it .grip{position:absolute;right:-7px;bottom:-7px;width:14px;height:14px;border-radius:50%;background:var(--pri);display:none;cursor:nwse-resize}
 .it.sel .grip{display:block}
 .math{display:block;margin:4px 0 2px 8px;font-size:26px}
@@ -73,42 +75,44 @@ body.text #ink{cursor:text}
 body.select .it{cursor:move}
 body.pen .it,body.hl .it,body.erase .it{pointer-events:none}
 /* ── status + snip ─────────────────────────────────────────── */
-#status{position:fixed;right:18px;bottom:16px;padding:8px 14px;border-radius:999px;background:rgba(4,14,22,.9);border:1px solid var(--line);font:12px JBM;display:none;align-items:center;gap:10px}
+#status{position:fixed;right:18px;bottom:16px;padding:8px 14px;border-radius:999px;background:#171a21;color:#f4f6f9;border:1px solid #3e4656;font:12.5px Inter;display:none;align-items:center;gap:10px}
 #status.busy::before{content:"";width:10px;height:10px;border-radius:50%;border:2px solid var(--pri);border-top-color:transparent;animation:sp 1s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 #snip{position:fixed;inset:0;background:rgba(0,0,0,.75);display:none;z-index:50;cursor:crosshair}
 #snip img{position:absolute;max-width:92vw;max-height:84vh;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:6px;box-shadow:0 0 0 1px var(--pri)}
 #snip .sel{position:absolute;border:2px solid var(--pri);background:color-mix(in srgb,var(--pri) 12%,transparent);box-shadow:0 0 0 9999px rgba(0,0,0,.35)}
 #snip .hint{position:absolute;left:50%;bottom:3vh;transform:translateX(-50%);font:12px JBM;opacity:.8}
+html[data-theme=light] #page{background-color:#010101;filter:invert(1) hue-rotate(180deg)}html[data-theme=light] #page .it.img img{filter:invert(1) hue-rotate(180deg)}
+html[data-theme=light] #colors .sw{filter:invert(1) hue-rotate(180deg)}
 </style></head><body class="pen">
 <div id="app">
   <aside id="side">
-    <h1>✎ SKETCHLAB</h1>
-    <div class="acts"><button id="bFolder">+ FOLDER</button><button id="bPage">+ PAGE</button></div>
+    <h1>Sketchlab</h1>
+    <div class="acts"><button id="bFolder"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg>Folder</button><button id="bPage"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M5 12h14" /> <path d="M12 5v14" /></svg>Page</button></div>
     <div id="tree"></div>
   </aside>
   <main>
     <div id="bar">
-      <div class="grp"><button id="bSide" title="Folders">☰</button></div>
+      <div class="grp"><button id="bSide" title="Folders" aria-label="Folders"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M9 3v18" /> <path d="m16 15-3-3 3-3" /></svg></button></div>
       <div class="grp" id="tools">
-        <button data-t="pen" class="on" title="Pen (P)">✎ PEN</button>
-        <button data-t="hl" title="Highlighter (H)">▮ HIGHLIGHT</button>
-        <button data-t="erase" title="Eraser (E)">⌫ ERASE</button>
-        <button data-t="text" title="Text (T)">T TEXT</button>
-        <button data-t="select" title="Move / resize (V)">✥ MOVE</button>
+        <button data-t="pen" class="on" title="Pen (P)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /> <path d="m15 5 4 4" /></svg>Pen</button>
+        <button data-t="hl" title="Highlighter (H)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M13 21h8" /> <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /></svg>Highlight</button>
+        <button data-t="erase" title="Eraser (E)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M18 6 6 18" /> <path d="m6 6 12 12" /></svg>Erase</button>
+        <button data-t="text" title="Text (T)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M14 21h1" /> <path d="M14 3h1" /> <path d="M19 3a2 2 0 0 1 2 2" /> <path d="M21 14v1" /> <path d="M21 19a2 2 0 0 1-2 2" /> <path d="M21 9v1" /> <path d="M3 14v1" /> <path d="M3 9v1" /> <path d="M5 21a2 2 0 0 1-2-2" /> <path d="M5 3a2 2 0 0 0-2 2" /> <path d="M7 12h10" /> <path d="M7 16h6" /> <path d="M7 8h8" /> <path d="M9 21h1" /> <path d="M9 3h1" /></svg>Text</button>
+        <button data-t="select" title="Move / resize (V)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M14 4.1 12 6" /> <path d="m5.1 8-2.9-.8" /> <path d="m6 12-1.9 2" /> <path d="M7.2 2.2 8 5.1" /> <path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z" /></svg>Move</button>
       </div>
       <div class="grp" id="colors"></div>
       <div class="grp" id="sizes"></div>
-      <div class="grp"><button id="bUndo" title="Undo (Ctrl or ⌘ Z)">↶</button><button id="bRedo" title="Redo (Ctrl or ⌘ Shift Z)">↷</button></div>
+      <div class="grp"><button id="bUndo" title="Undo (Ctrl or ⌘ Z)" aria-label="Undo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M9 14 4 9l5-5" /> <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" /></svg></button><button id="bRedo" title="Redo (Ctrl or ⌘ Shift Z)" aria-label="Redo"><svg style="transform:scaleX(-1)" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M9 14 4 9l5-5" /> <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" /></svg></button></div>
       <div class="grp">
-        <button id="bPaste" title="Paste (Ctrl or ⌘ V)">⎘ PASTE</button>
-        <button id="bCopy" title="Copy the page as an image">⧉ COPY</button>
-        <button id="bImport" title="Import part of the screen">⤓ SCREEN</button>
-        <button id="bAsk" class="ask" title="JARVIS explains the problem on your screen">✦ EXPLAIN</button>
+        <button id="bPaste" title="Paste (Ctrl or ⌘ V)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /></svg>Paste</button>
+        <button id="bCopy" title="Copy the page as an image"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>Copy</button>
+        <button id="bImport" title="Import part of the screen"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M12 13V7" /> <path d="m15 10-3 3-3-3" /> <rect width="20" height="14" x="2" y="3" rx="2" /> <path d="M12 17v4" /> <path d="M8 21h8" /></svg>Screen</button>
+        <button id="bAsk" class="ask" title="JARVIS explains the problem on your screen"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /> <path d="M20 2v4" /> <path d="M22 4h-4" /> <circle cx="4" cy="20" r="2" /></svg>Explain</button>
       </div>
       <div class="grp">
-        <button id="bPrev" title="Previous page">‹</button><span id="pnum">–</span><button id="bNext" title="Next page">›</button>
-        <button id="bArchive" title="Archive this page">🗄</button>
+        <button id="bPrev" title="Previous page" aria-label="Previous page"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="m15 18-6-6 6-6" /></svg></button><span id="pnum">–</span><button id="bNext" title="Next page" aria-label="Next page"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="m9 18 6-6-6-6" /></svg></button>
+        <button id="bArchive" title="Archive this page" aria-label="Archive this page"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect width="20" height="5" x="2" y="3" rx="1" /> <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" /> <path d="M10 12h4" /></svg></button>
       </div>
       <div id="title" contenteditable="true" spellcheck="false">Untitled</div>
     </div>
@@ -116,7 +120,7 @@ body.pen .it,body.hl .it,body.erase .it{pointer-events:none}
   </main>
 </div>
 <div id="status"></div>
-<div id="snip"><img><div class="sel"></div><div class="hint">Drag to select · Enter = whole screen · Esc = cancel</div></div>
+<div id="snip"><img><div class="sel"></div><div class="hint">Drag to select. Enter takes the whole screen, Esc cancels.</div></div>
 <script src="katex/katex.min.js"></script><script src="katex/auto-render.min.js"></script>
 <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
 <script src="sketch.js"></script>

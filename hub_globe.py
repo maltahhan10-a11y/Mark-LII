@@ -55,7 +55,8 @@ class GlobeView(QWidget):
         self._queue: list[str] = []
         self._center: tuple[float, float] | None = None
         self._busy: set[str] = set()
-        self.setStyleSheet("background: #01060b;")
+        from ui import C
+        self.setStyleSheet(f"background: {C.BG};")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         # The page (a whole Chromium renderer) is built the first time the
@@ -83,10 +84,14 @@ class GlobeView(QWidget):
             from PyQt6.QtWebEngineWidgets import QWebEngineView
             from PyQt6.QtWebEngineCore import QWebEngineSettings
             v = QWebEngineView(self)
-            v.page().setBackgroundColor(QColor(1, 6, 11))
+            from ui import C
+            v.page().setBackgroundColor(QColor(C.BG))
             # The page is a local file; without this every remote request it
             # makes (the map's tiles) is silently refused -- a black map.
             v.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
+            # From 6.10 on, setting only that one shuts the page out of its own
+            # scripts and styles, which leaves an empty globe.
+            v.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
             v.loadFinished.connect(self._on_loaded)
             v.titleChanged.connect(self._on_title)
             v.setUrl(QUrl.fromLocalFile(str(_HTML)))
@@ -110,17 +115,21 @@ class GlobeView(QWidget):
         self._ready = bool(ok)
         if not ok:
             return
-        try:
-            from ui import C
-            self._js(f"globe.setAccent({C.PRI!r})")
-        except Exception:
-            pass
+        self.apply_theme()
         for code in self._queue:
             self._js(code)
         self._queue.clear()
         self._fetch("home")
         if self.isVisible():
             self._start()
+
+    def apply_theme(self) -> None:
+        import theme
+        t = theme.tokens()
+        self._js(f"globe.setAccent({t['PRI']!r})")
+        if self._ready and self._web:
+            self._web.page().runJavaScript(theme.web_vars())
+        self.setStyleSheet(f"background: {t['BG']};")
 
     def _on_title(self, title: str) -> None:
         if not title.startswith("req:"):

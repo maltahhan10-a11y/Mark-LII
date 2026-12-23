@@ -196,8 +196,8 @@ def paint_scope(p, r, col, now):
     d, u = data[-1]
     fmt = lambda v: f"{v / 1024:.1f} MB/s" if v > 1024 else f"{v:.0f} KB/s"
     p.setFont(_f(7, mono=True))
-    p.setPen(col.lighter(150)); p.drawText(QPointF(r.left(), r.top() + 10), f"▼ {fmt(d)}")
-    p.setPen(QColor("#ff9f43")); p.drawText(QPointF(r.left() + 100, r.top() + 10), f"▲ {fmt(u)}")
+    p.setPen(col.lighter(150)); p.drawText(QPointF(r.left(), r.top() + 10), f"Down {fmt(d)}")
+    p.setPen(QColor("#ff9f43")); p.drawText(QPointF(r.left() + 100, r.top() + 10), f"Up {fmt(u)}")
 
 
 # ── CLOCKS ────────────────────────────────────────────────────────────────

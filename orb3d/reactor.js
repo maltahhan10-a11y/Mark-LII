@@ -1,435 +1,394 @@
-// The Mark I arc reactor, shared by the orb, the hub and the icon.
+// The arc reactor, shared by the floating orb, the overview and the icon.
 //
-// Built like the prop: a frosted-acrylic drum lit from inside; ten coils of
-// real wound copper wire (every turn is geometry, instanced) between
-// bevelled brass cheeks; lathe-turned steel bezels; a machined face plate
-// with hex bolts and LEDs; three tapered struts round an iris of curved
-// blades; a churning plasma core; a lit circuit board behind it; conduits
-// carrying packets of current in to a bus ring.
+// Built in the layers a real one has, from the outside in: a machined
+// housing with a ring of voice slits; a ring of clear acrylic lit from
+// inside; ten coils of wound copper wire over it; a polished bezel; a
+// perforated plate with light behind the holes; two segmented rotors turning
+// against each other; a three-armed frame; and a glass lens over the plasma.
 //
 //   const R = buildReactor(THREE, rig, {color});
-//   R.update(t, dt, {color, energy, level, amp, waveT})   // every frame
-//   R.boot()                                              // power-up sweep
+//   R.update(t, dt, {color, energy, level, amp, waveT, think})   // every frame
+//   R.boot()                                              // power-up
+//   R.assemble()                                          // apart, and back
 //
-// Metal is PBR and needs scene.environment (FX.studioEnv). Glow is HDR and
-// wants FX.Bloom, but reads without it. Everything repeated is instanced,
-// everything animated in bulk is a shader: ~70 draw calls, little CPU.
+// The ring's light is worked out inside the metal's own shader (`lit`): a
+// pulse running round the ring sweeps across the copper beside it, without a
+// single extra light. Parts that never move apart are one mesh, repeated
+// parts are instanced, everything animated in bulk is a shader.
 function buildReactor(THREE, rig, opts = {}) {
+  const TAU = Math.PI*2, N_COILS = 10;
+  const R_RING = 1.52, W_RING = .23;                        // the acrylic: middle radius, half width
   const color = opts.color || new THREE.Color(0x00d4ff);
   const colored = [];                                       // [mat, gain]: follow the state colour
   const glow = (op = 1, gain = 1.6) => { const m = new THREE.MeshBasicMaterial(FX.additive(THREE, {color: color.clone(), opacity: op})); colored.push([m, gain]); return m; };
-  const shared = {uTime: {value: 0}, uEnergy: {value: .4}, uColor: {value: color.clone()}};
-  const shaders = [];                                      // materials with uTime/uColor uniforms
+  const U = {uTime: {value: 0}, uPhase: {value: 0}, uEnergy: {value: .4}, uLevel: {value: 0}, uBoot: {value: 1}, uAmp: {value: 0},
+             uGlow: {value: 1}, uColor: {value: color.clone()}};
 
-  // ── textures (greyscale: the part colour carries the hue) ────────────────
-  const canvasTex = (w, h, draw, srgb = true) => {
+  // how bright the ring is at `a` (0 to 1, once round): a steady light, two
+  // pulses chasing each other, and the voice rippling round it
+  const RING = `
+    uniform float uTime, uPhase, uEnergy, uLevel, uBoot, uAmp, uGlow; uniform vec3 uColor;
+    float ringAt(float a){
+      float c1 = pow(fract(a - uPhase), 6.), c2 = pow(fract(a + .5 - uPhase), 6.);
+      float v = .62 + (.35 + 1.1*uEnergy)*(c1 + c2) + uLevel*(.45 + .55*sin(a*62.8318 + uTime*11.)*sin(a*18.8495 - uTime*5.));
+      return v * smoothstep(a, a + .05, uBoot*1.06) * uGlow;
+    }
+    float turn(vec2 p){ return fract(atan(p.y, p.x)/6.2831853 + 1.); }`;
+
+  // ── textures ───────────────────────────────────────────────────────────
+  const canvasTex = (w, h, draw) => {
     const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
-    const t = new THREE.CanvasTexture(c); t.anisotropy = 8; if (srgb) t.encoding = THREE.sRGBEncoding; return t;
+    const t = new THREE.CanvasTexture(c); t.anisotropy = 8; return t;
   };
-  const glowTex = canvasTex(256, 256, (g, s) => {
+  const glowTex = canvasTex(128, 128, (g, s) => {
     const r = g.createRadialGradient(s/2, s/2, 0, s/2, s/2, s/2);
     r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.2, 'rgba(255,255,255,.6)');
     r.addColorStop(.55, 'rgba(255,255,255,.12)'); r.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = r; g.fillRect(0, 0, s, s); }, false);
+    g.fillStyle = r; g.fillRect(0, 0, s, s); });
   const sprite = (scale, opacity, col) => {
     const m = new THREE.SpriteMaterial({map: glowTex, color: col, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity});
     const s = new THREE.Sprite(m); s.scale.set(scale, scale, 1); return s;
   };
-  const brushedRough = canvasTex(512, 128, (g, w, h) => {      // turning marks as roughness
-    g.fillStyle = '#7a7a7a'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 3000; i++) { const y = Math.random()*h, l = 20 + Math.random()*120, v = 90 + Math.random()*110 | 0;
-      g.strokeStyle = `rgba(${v},${v},${v},.55)`; g.lineWidth = Math.random() < .15 ? 1.5 : .6;
-      g.beginPath(); g.moveTo(Math.random()*w, y); g.lineTo(Math.random()*w + l, y); g.stroke(); } }, false);
-  brushedRough.wrapS = brushedRough.wrapT = THREE.RepeatWrapping; brushedRough.repeat.set(3, 1);
-  const plateBump = canvasTex(1024, 1024, (g, s) => {           // lathe rings, score marks, engraving
-    g.fillStyle = '#808080'; g.fillRect(0, 0, s, s);
-    for (let r = 8; r < s/2; r += 2.5) { const v = 100 + Math.random()*70 | 0; g.strokeStyle = `rgba(${v},${v},${v},.6)`; g.lineWidth = 1;
-      g.beginPath(); g.arc(s/2, s/2, r, 0, Math.PI*2); g.stroke(); }
-    g.strokeStyle = '#303030'; g.lineWidth = 5;
-    for (const f of [.38, .47]) { g.beginPath(); g.arc(s/2, s/2, s*f, 0, Math.PI*2); g.stroke(); }
-    for (let i = 0; i < 60; i++) { const a = i/60*Math.PI*2, r0 = s*(i % 5 ? .40 : .385), r1 = s*.455;
-      g.lineWidth = i % 5 ? 2 : 4; g.beginPath(); g.moveTo(s/2 + Math.cos(a)*r0, s/2 + Math.sin(a)*r0); g.lineTo(s/2 + Math.cos(a)*r1, s/2 + Math.sin(a)*r1); g.stroke(); } }, false);
-  const frost = canvasTex(256, 256, (g, w, h) => {              // inside the acrylic: filaments + depth
-    const lg = g.createLinearGradient(0, 0, 0, h); lg.addColorStop(0, '#303030'); lg.addColorStop(.5, '#ffffff'); lg.addColorStop(1, '#303030');
-    g.fillStyle = lg; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 26; i++) { const x = Math.random()*w; g.strokeStyle = `rgba(255,255,255,${.15 + Math.random()*.4})`; g.lineWidth = .5 + Math.random()*1.5;
-      g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + 20, h*.3, x - 20, h*.7, x + (Math.random() - .5)*30, h); g.stroke(); }
-    for (let i = 0; i < 900; i++) { const v = Math.random()*255 | 0; g.fillStyle = `rgba(${v},${v},${v},.08)`; g.fillRect(Math.random()*w, Math.random()*h, 2, 2); } });
-  const circuit = canvasTex(512, 512, (g, s) => {               // the board behind the core
-    g.fillStyle = '#000'; g.fillRect(0, 0, s, s); g.strokeStyle = '#fff'; g.fillStyle = '#fff'; g.lineCap = 'round';
-    const c = s/2;
-    for (let i = 0; i < 48; i++) {
-      let a = i/48*Math.PI*2, r = s*(.12 + Math.random()*.05); g.lineWidth = 1 + Math.random()*2.2; g.globalAlpha = .35 + Math.random()*.65;
-      g.beginPath(); g.moveTo(c + Math.cos(a)*r, c + Math.sin(a)*r);
-      for (let k = 0; k < 3; k++) { r += s*(.05 + Math.random()*.08); g.lineTo(c + Math.cos(a)*r, c + Math.sin(a)*r);
-        a += (Math.random() - .5)*.25; g.lineTo(c + Math.cos(a)*r, c + Math.sin(a)*r); }
-      g.stroke(); g.beginPath(); g.arc(c + Math.cos(a)*r, c + Math.sin(a)*r, 3, 0, Math.PI*2); g.fill();
-    }
-    g.globalAlpha = 1; for (const f of [.11, .47]) { g.lineWidth = 2; g.beginPath(); g.arc(c, c, s*f, 0, Math.PI*2); g.stroke(); } }, false);
+  let seed = 7; const rnd = () => (seed = (seed*16807) % 2147483647) / 2147483647;     // the same machine every time
+  const brushed = canvasTex(512, 64, (g, w, h) => {            // turning marks, as roughness
+    g.fillStyle = '#8a8a8a'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 700; i++) { const v = 90 + rnd()*120 | 0; g.fillStyle = `rgba(${v},${v},${v},.5)`; g.fillRect(rnd()*w - 80, rnd()*h, 60 + rnd()*260, .8); } });
+  brushed.wrapS = brushed.wrapT = THREE.RepeatWrapping; brushed.repeat.set(4, 1);
 
-  // ── materials: every part registered so the user can recolour it ─────────
+  // ── metal that the ring and the core shine on ────────────────────────────
   const PARTS = {copper: [], brass: [], steel: [], drum: []};
-  const DEFAULTS = {copper: 0xc46a30, brass: 0x4a3614, steel: 0x1c2229, drum: 0x3a4a55};
-  const partCol = {}; for (const k in DEFAULTS) partCol[k] = FX.lin(THREE, DEFAULTS[k]);
-  const reg = (part, m) => (PARTS[part].push(m), m);
-  const metal = (part, o = {}) => reg(part, new THREE.MeshStandardMaterial(Object.assign({color: partCol[part].clone(), metalness: 1, roughness: .32, envMapIntensity: 1.25}, o)));
-  const copper = () => metal('copper', {roughness: .28});
-  const brass  = () => metal('brass', {roughness: .24, roughnessMap: brushedRough});
-  const steel  = () => metal('steel', {roughness: .36, roughnessMap: brushedRough, metalness: .95});
-  const dark   = () => new THREE.MeshStandardMaterial({color: 0x07090c, metalness: .6, roughness: .55, envMapIntensity: .6});
-
-  const spin = new THREE.Group(); rig.add(spin);            // the wheel: turns on its own axis
-  const DEPTH = .95, R_DRUM = 1.52, R_COIL = 1.80, FRONT = DEPTH/2;
-  const o = new THREE.Object3D();
-  const place = (x, y, z, rx = 0, ry = 0, rz = 0, s = 1) => { o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.scale.setScalar(s); o.updateMatrix(); return o.matrix; };
-  const lathe = (pts, seg = 128) => { const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg); g.rotateX(Math.PI/2); return g; };
-
-  // ── the drum: ten acrylic segments, each lit on its own ──────────────────
-  const segMats = [];
-  for (let i = 0; i < 10; i++) {
-    const m = reg('drum', new THREE.MeshStandardMaterial({color: partCol.drum.clone(), metalness: 0, roughness: .3, emissive: color.clone(),
-      emissiveMap: frost, emissiveIntensity: 1.2, transparent: true, opacity: .95, envMapIntensity: 1.4}));
-    segMats.push(m);
-    const g = new THREE.CylinderGeometry(R_DRUM, R_DRUM, DEPTH*.92, 12, 1, false, i/10*Math.PI*2 + .05, Math.PI*2/10 - .1);
-    const seg = new THREE.Mesh(g, m); seg.rotation.x = Math.PI/2; spin.add(seg);
+  const DEFAULTS = {copper: 0xe08a4e, brass: 0xb08a4a, steel: 0x8d98a6, drum: 0x2a313b};
+  const partCol = (part, hex) => FX.lin(THREE, hex == null || hex === '' ? DEFAULTS[part] : hex);
+  function lit(m, extra) {
+    m.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLp, vLn;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vLp = position; vLn = objectNormal;
+          #ifdef USE_INSTANCING
+            vLp = (instanceMatrix*vec4(position, 1.)).xyz; vLn = mat3(instanceMatrix)*objectNormal;
+          #endif`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLp, vLn;' + RING + (extra ? extra.head || '' : ''))
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          vec3 lN = normalize(vLn); float lR = length(vLp.xy);
+          vec3 lL = vec3(vLp.xy/max(lR, 1e-3)*${R_RING.toFixed(2)}, .12) - vLp; float lD = dot(lL, lL);
+          float spill = (max(dot(lN, lL)/sqrt(lD + 1e-4), 0.) + .10)*ringAt(turn(vLp.xy))/(1. + 16.*lD)*2.0;
+          lL = vec3(0., 0., .42) - vLp; lD = dot(lL, lL);
+          spill += (max(dot(lN, lL)/sqrt(lD), 0.) + .06)*(.55 + 1.6*uAmp)*uBoot*uGlow/(1. + 5.*lD);
+          totalEmissiveRadiance += mix(uColor, vec3(1.), .22)*spill*(diffuseColor.rgb*.9 + .07);
+          ${extra ? extra.body : ''}`)
+        // highlights roll off instead of burning out: only light sources bloom
+        .replace('vec3 outgoingLight =', `vec3 sp = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
+          reflectedLight.directSpecular = sp/(1. + .85*max(sp.r, max(sp.g, sp.b))); reflectedLight.indirectSpecular = vec3(0.);
+          vec3 outgoingLight =`);
+    };
+    m.customProgramCacheKey = () => 'lit' + (extra ? extra.key : '');
+    return m;
   }
-  const wall = new THREE.Mesh(new THREE.CylinderGeometry(1.32, 1.32, DEPTH*.98, 64, 1, true), dark());
-  wall.material.side = THREE.BackSide; wall.rotation.x = Math.PI/2; spin.add(wall);
-
-  // ── turned bezels front and back, and the machined face plate ───────────
-  const bezelGeo = lathe([[1.33, 0], [1.33, .035], [1.37, .06], [1.47, .06], [1.50, .045], [1.555, .045], [1.585, .02], [1.585, 0]]);
-  for (const zf of [1, -1]) {
-    const b = new THREE.Mesh(bezelGeo, steel()); b.position.z = zf*FRONT*.96; if (zf < 0) b.rotation.y = Math.PI; spin.add(b);
-    const plate = new THREE.Mesh(new THREE.RingGeometry(.95, 1.35, 128, 1), steel());
-    plate.material.bumpMap = plateBump; plate.material.bumpScale = .012; plate.material.side = THREE.DoubleSide;
-    plate.position.z = zf*FRONT*1.01; if (zf < 0) plate.rotation.y = Math.PI; spin.add(plate);
-    const lip = new THREE.Mesh(new THREE.TorusGeometry(1.355, .022, 12, 160), brass()); lip.position.z = zf*FRONT*1.03; spin.add(lip);
-  }
-  // hex bolts with dark counterbores, alternating with LEDs, on both faces
-  const bores = new THREE.InstancedMesh(new THREE.CylinderGeometry(.058, .058, .02, 20), dark(), 24);
-  const bolts = new THREE.InstancedMesh(new THREE.CylinderGeometry(.04, .04, .045, 6), steel(), 24);
-  const ledGeo = new THREE.SphereGeometry(.02, 8, 6);
-  const ledsF = new THREE.InstancedMesh(ledGeo, glow(1, 3.5), 12), ledsB = new THREE.InstancedMesh(ledGeo, glow(1, 2.5), 12);
-  { let k = 0, l = 0;
-    for (const zf of [1, -1]) for (let i = 0; i < 12; i++) {
-      const a = i/12*Math.PI*2, z = zf*FRONT*1.02;
-      bores.setMatrixAt(k, place(Math.cos(a)*1.15, Math.sin(a)*1.15, z, Math.PI/2));
-      bolts.setMatrixAt(k++, place(Math.cos(a)*1.15, Math.sin(a)*1.15, z + zf*.012, Math.PI/2, a));
-      const b = (i + .5)/12*Math.PI*2;
-      (zf > 0 ? ledsF : ledsB).setMatrixAt(l++ % 12, place(Math.cos(b)*1.15, Math.sin(b)*1.15, z + zf*.01));
-    } }
-  spin.add(bores, bolts, ledsF, ledsB);
-  // engraved light lines on the plate
-  for (const r of [1.0, 1.31]) { const e = new THREE.Mesh(new THREE.TorusGeometry(r, .005, 4, 160), glow(.6, 2.2)); e.position.z = FRONT*1.025; spin.add(e); }
-
-  // ── the centre ring, turned, and its three tapered struts ──────────────
-  const ringGeo = lathe([[.46, -.06], [.46, .10], [.50, .15], [.64, .15], [.70, .11], [.74, .11], [.76, .08], [.76, -.06]], 96);
-  const ring = new THREE.Mesh(ringGeo, steel()); ring.position.z = .30; spin.add(ring);
-  const ringLip = new THREE.Mesh(new THREE.TorusGeometry(.745, .02, 10, 96), brass()); ringLip.position.z = .42; spin.add(ringLip);
-  const ringGlow = new THREE.Mesh(new THREE.TorusGeometry(.47, .008, 6, 96), glow(1, 3)); ringGlow.position.z = .46; spin.add(ringGlow);
-  const strutShape = new THREE.Shape(); strutShape.moveTo(-.075, -.3); strutShape.lineTo(.075, -.3); strutShape.lineTo(.045, .3); strutShape.lineTo(-.045, .3); strutShape.closePath();
-  const strutGeo = new THREE.ExtrudeGeometry(strutShape, {depth: .09, bevelEnabled: true, bevelThickness: .015, bevelSize: .012, bevelSegments: 2}); strutGeo.translate(0, 0, -.045);
-  const strutEdges = [];
-  for (let i = 0; i < 3; i++) { const a = i/3*Math.PI*2 + Math.PI/2;
-    const s = new THREE.Mesh(strutGeo, steel()); s.position.set(Math.cos(a)*1.02, Math.sin(a)*1.02, .38); s.rotation.z = a - Math.PI/2; spin.add(s);
-    const e = new THREE.Mesh(new THREE.BoxGeometry(.012, .56, .012), glow(1, 2.8)); e.position.set(Math.cos(a)*1.02, Math.sin(a)*1.02, .455); e.rotation.z = a - Math.PI/2; spin.add(e); strutEdges.push(e); }
-
-  // ── the core: plasma ball, white heart, corona, and the board behind ─────
-  const plasmaMat = FX.plasma(THREE); shaders.push(plasmaMat);
-  const core = new THREE.Mesh(new THREE.SphereGeometry(.24, 48, 32), plasmaMat); core.position.z = .12; spin.add(core);
-  const heart = new THREE.Mesh(new THREE.SphereGeometry(.1, 20, 16), new THREE.MeshBasicMaterial({color: new THREE.Color(1, 1, 1).multiplyScalar(3.5)})); heart.position.z = .2; spin.add(heart);
-  const coronaMat = FX.corona(THREE); shaders.push(coronaMat);
-  const flare = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), coronaMat); flare.position.z = .5; flare.renderOrder = 5; rig.add(flare);
-  const board = new THREE.Mesh(new THREE.CircleGeometry(1.3, 96), new THREE.MeshStandardMaterial({color: 0x050709, metalness: .5, roughness: .45,
-    emissive: color.clone(), emissiveMap: circuit, emissiveIntensity: .8}));
-  board.position.z = -FRONT*.62; spin.add(board); const boardMat = board.material;
-  const coreLight = new THREE.PointLight(color, 3, 7, 1.6); coreLight.position.set(0, 0, .7); rig.add(coreLight);
-  const backLight = new THREE.PointLight(color, 1.4, 7, 1.6); backLight.position.set(0, 0, -1.3); rig.add(backLight);
-  const halo = sprite(6.4, .25, color); halo.position.z = -.9; rig.add(halo);
-
-  // ── aperture: curved blades that counter-rotate and iris with the voice ──
-  const bladeShape = new THREE.Shape(); bladeShape.moveTo(0, -.03); bladeShape.quadraticCurveTo(.2, .07, .38, .018);
-  bladeShape.lineTo(.38, -.012); bladeShape.quadraticCurveTo(.2, .015, 0, -.07); bladeShape.closePath();
-  const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {depth: .012, bevelEnabled: true, bevelThickness: .004, bevelSize: .004, bevelSegments: 1});
-  bladeGeo.translate(-.19, .02, 0);
-  const N_BLADES = 12;
-  const bladeMat = steel(); bladeMat.roughness = .18;
-  const bladeMesh = new THREE.InstancedMesh(bladeGeo, bladeMat, N_BLADES); bladeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  const blades = new THREE.Group(); blades.position.z = .28; blades.add(bladeMesh); spin.add(blades);
-
-  // ── ten coils of wound wire between bevelled brass cheeks ───────────────
-  // Each turn is a rounded-rectangle tube wrapped round the ring's cross
-  // section; turns step along the arc, two layers deep. 260 turns, one
-  // draw call -- the ridges catch the light the way a texture never did.
-  const loopPts = (hx, hz, rc, n = 6) => {
-    const pts = [], cs = [[hx - rc, hz - rc, 0], [-(hx - rc), hz - rc, Math.PI/2], [-(hx - rc), -(hz - rc), Math.PI], [hx - rc, -(hz - rc), Math.PI*1.5]];
-    for (const [cx, cz, a0] of cs) for (let k = 0; k <= n; k++) { const a = a0 + k/n*Math.PI/2; pts.push(new THREE.Vector3(cx + Math.cos(a)*rc, 0, cz + Math.sin(a)*rc)); }
-    return new THREE.CatmullRomCurve3(pts, true, 'centripetal');
+  const metal = (part, o = {}, extra) => { const m = lit(new THREE.MeshStandardMaterial(Object.assign({color: partCol(part), metalness: 1, roughness: .34, envMapIntensity: 1.1}, o)), extra);
+    PARTS[part].push(m); return m; };
+  const M = {
+    copper: metal('copper', {roughness: .27, envMapIntensity: 1.25}),
+    brass:  metal('brass',  {roughness: .30}),
+    steel:  metal('steel',  {roughness: .36, envMapIntensity: 2.0, roughnessMap: brushed}),
+    dark:   metal('drum',   {roughness: .42, envMapIntensity: 1.9, roughnessMap: brushed}),
+    black:  lit(new THREE.MeshStandardMaterial({color: 0x0a0c10, metalness: .7, roughness: .5, envMapIntensity: .7})),
   };
-  const TURNS = 13, PITCH = .031;
-  const wireIn = new THREE.TubeGeometry(loopPts(.17, DEPTH*.40, .07), 36, .021, 5, true);
-  const wireOut = new THREE.TubeGeometry(loopPts(.205, DEPTH*.43, .085), 36, .021, 5, true);
-  const windIn = new THREE.InstancedMesh(wireIn, copper(), TURNS*10), windOut = new THREE.InstancedMesh(wireOut, copper(), (TURNS - 1)*10);
-  const cheekShape = (() => { const w = .23, h = DEPTH*.47, r = .06, s = new THREE.Shape();
-    s.moveTo(-w + r, -h); s.lineTo(w - r, -h); s.quadraticCurveTo(w, -h, w, -h + r); s.lineTo(w, h - r); s.quadraticCurveTo(w, h, w - r, h);
-    s.lineTo(-w + r, h); s.quadraticCurveTo(-w, h, -w, h - r); s.lineTo(-w, -h + r); s.quadraticCurveTo(-w, -h, -w + r, -h); return s; })();
-  const cheekGeo = new THREE.ExtrudeGeometry(cheekShape, {depth: .035, bevelEnabled: true, bevelThickness: .012, bevelSize: .012, bevelSegments: 3});
-  cheekGeo.translate(0, 0, -.0175); cheekGeo.rotateX(Math.PI/2);
-  const cheeks = new THREE.InstancedMesh(cheekGeo, brass(), 20);
-  const coreBars = new THREE.InstancedMesh(new THREE.BoxGeometry(.3, .01, DEPTH*.76), dark(), 10);
-  const straps = new THREE.InstancedMesh(new THREE.BoxGeometry(.035, 1, .09), brass(), 10);
-  const cheekBolts = new THREE.InstancedMesh(new THREE.CylinderGeometry(.03, .03, .03, 6), steel(), 80);
-  { let wi = 0, wo = 0, ch = 0, cb = 0;
-    const span = (TURNS - 1)*PITCH;
-    for (let i = 0; i < 10; i++) {
-      const a = i/10*Math.PI*2;
-      for (let k = 0; k < TURNS; k++) { const b = a + (k - (TURNS - 1)/2)*PITCH; windIn.setMatrixAt(wi++, place(Math.cos(b)*R_COIL, Math.sin(b)*R_COIL, 0, 0, 0, b)); }
-      for (let k = 0; k < TURNS - 1; k++) { const b = a + (k + .5 - (TURNS - 1)/2)*PITCH; windOut.setMatrixAt(wo++, place(Math.cos(b)*R_COIL, Math.sin(b)*R_COIL, 0, 0, 0, b)); }
-      coreBars.setMatrixAt(i, (o.position.set(Math.cos(a)*R_COIL, Math.sin(a)*R_COIL, 0), o.rotation.set(0, 0, a), o.scale.set(1, span*R_COIL*100, 1), o.updateMatrix(), o.matrix));
-      straps.setMatrixAt(i, (o.position.set(Math.cos(a)*(R_COIL + .245), Math.sin(a)*(R_COIL + .245), 0), o.rotation.set(0, 0, a), o.scale.set(1, span*R_COIL*.55, 1), o.updateMatrix(), o.matrix));
-      for (const side of [-1, 1]) {
-        const b = a + side*(span/2 + PITCH*.9), cx = Math.cos(b)*R_COIL, cy = Math.sin(b)*R_COIL;
-        cheeks.setMatrixAt(ch++, place(cx, cy, 0, 0, 0, b));
-        for (const [dx, dz] of [[-.15, DEPTH*.36], [.15, DEPTH*.36], [-.15, -DEPTH*.36], [.15, -DEPTH*.36]]) {
-          const px = cx + Math.cos(b)*dx, py = cy + Math.sin(b)*dx;
-          const n = new THREE.Vector3(-Math.sin(b), Math.cos(b), 0).multiplyScalar(side*.03);
-          o.position.set(px + n.x, py + n.y, dz); o.rotation.set(0, 0, b); o.scale.setScalar(1); o.updateMatrix();
-          cheekBolts.setMatrixAt(cb++, o.matrix);
-        }
-      }
-    } }
-  spin.add(windIn, windOut, cheeks, coreBars, straps, cheekBolts);
 
-  // ── between the coils: fins, glowing seams, rivets ─────────────────────
-  const fins = new THREE.InstancedMesh(new THREE.BoxGeometry(.2, .018, DEPTH*.7), steel(), 50);
-  const seams = new THREE.InstancedMesh(new THREE.BoxGeometry(.028, .028, DEPTH*.9), glow(.95, 3), 10);
-  const rivets = new THREE.InstancedMesh(new THREE.SphereGeometry(.026, 10, 8), brass(), 80);
-  { let k = 0;
-    for (let i = 0; i < 10; i++) { const a = (i + .5)/10*Math.PI*2;
-      seams.setMatrixAt(i, place(Math.cos(a)*R_DRUM, Math.sin(a)*R_DRUM, 0, 0, 0, a));
-      for (let j = 0; j < 5; j++) { const b = a + (j - 2)*.04; fins.setMatrixAt(k++, place(Math.cos(b)*(R_DRUM + .12), Math.sin(b)*(R_DRUM + .12), 0, 0, 0, b)); } }
-    k = 0; for (const zf of [1, -1]) for (let i = 0; i < 40; i++) { const a = i/40*Math.PI*2; rivets.setMatrixAt(k++, place(Math.cos(a)*(R_DRUM + .01), Math.sin(a)*(R_DRUM + .01), zf*DEPTH*.4)); } }
-  spin.add(fins, seams, rivets);
-
-  // ── conduits: sheathed tubes from each coil in to the bus ring, with
-  //    packets of current riding them (a shader, no per-frame JS) ─────────
-  const conduitMat = dark(); conduitMat.metalness = .8; conduitMat.roughness = .3;
-  for (let i = 0; i < 10; i++) {
-    const a = i/10*Math.PI*2;
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.cos(a)*(R_COIL - .12), Math.sin(a)*(R_COIL - .12), -DEPTH*.32),
-      new THREE.Vector3(Math.cos(a + .22)*1.34, Math.sin(a + .22)*1.34, -DEPTH*.5),
-      new THREE.Vector3(Math.cos(a + .4)*.98, Math.sin(a + .4)*.98, -DEPTH*.44),
-      new THREE.Vector3(Math.cos(a + .52)*.76, Math.sin(a + .52)*.76, -DEPTH*.24)]);
-    spin.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 24, .034, 8, false), conduitMat));
-    const m = FX.flow(THREE, shared, i*.1, {rep: 2, base: .25, gain: 3.5}); shaders.push(m);
-    spin.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 48, .018, 6, false), m));
+  // ── geometry helpers ─────────────────────────────────────────────────────
+  // A turned part with true edges: every step of the profile is its own band,
+  // so chamfers catch the light as chamfers.
+  function turned(pts, seg = 160) {
+    const pos = [], nor = [], uv = [], idx = [];
+    for (let k = 0; k < pts.length - 1; k++) {
+      const [r0, z0] = pts[k], [r1, z1] = pts[k + 1], dr = r1 - r0, dz = z1 - z0, l = Math.hypot(dr, dz) || 1, b = pos.length/3;
+      for (let i = 0; i <= seg; i++) { const a = i/seg*TAU, c = Math.cos(a), s = Math.sin(a), nr = -dz/l, nz = dr/l;
+        pos.push(c*r0, s*r0, z0, c*r1, s*r1, z1); nor.push(c*nr, s*nr, nz, c*nr, s*nr, nz); uv.push(i/seg*8, k*.31, i/seg*8, k*.31 + l); }
+      for (let i = 0; i < seg; i++) { const q = b + i*2; idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); return g;
   }
-  const busMat = FX.flow(THREE, shared, 0, {rep: 6, base: .35, gain: 2.5}); shaders.push(busMat);
-  const busRing = new THREE.Mesh(new THREE.TorusGeometry(.76, .022, 8, 96), busMat); busRing.position.z = -DEPTH*.24; spin.add(busRing);
-  // capacitor cans with dark caps
-  const cans = new THREE.InstancedMesh(new THREE.CylinderGeometry(.075, .075, .2, 20), brass(), 5);
-  const caps = new THREE.InstancedMesh(new THREE.CylinderGeometry(.068, .068, .012, 20), glow(1, 2.2), 5);
-  for (let i = 0; i < 5; i++) { const a = i/5*Math.PI*2 + .3;
-    cans.setMatrixAt(i, place(Math.cos(a)*1.14, Math.sin(a)*1.14, -DEPTH*.62, Math.PI/2));
-    caps.setMatrixAt(i, place(Math.cos(a)*1.14, Math.sin(a)*1.14, -DEPTH*.73, Math.PI/2)); }
-  spin.add(cans, caps);
-
-  // ── around it: instrument ring, gyros, inflowing motes, arcs, shockwave ──
-  const hudMat = FX.hudMaterial(THREE, {inner: .74, alpha: .9}); shaders.push(hudMat);
-  const HS = opts.hudSize || 6.2; const hud = new THREE.Mesh(new THREE.PlaneGeometry(HS, HS), hudMat); hud.position.z = -DEPTH*.7; if (opts.hud !== false) (opts.hudParent || rig).add(hud);
-  const gyros = [];
-  for (const [r, tilt, w] of [[2.6, .95, .3]]) {
-    const g = new THREE.Group(); g.rotation.x = tilt; rig.add(g);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, .008, 6, 192), glow(.5, 1.8)); g.add(ring);
-    const bead = sprite(.34, 1, color); colored.push([bead.material, 1.4]); g.add(bead);
-    gyros.push({g, ring, bead, r, w, a: Math.random()*6});
+  const o = new THREE.Object3D();
+  const at = (x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx) => { o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.scale.set(sx, sy, sz); o.updateMatrix(); return o.matrix.clone(); };
+  const round = (r, a, z = 0, turn = 0) => at(Math.cos(a)*r, Math.sin(a)*r, z, 0, 0, a + turn);
+  const copies = (geo, mat, list) => { const m = new THREE.InstancedMesh(geo, mat, list.length); list.forEach((x, i) => m.setMatrixAt(i, x)); m.frustumCulled = false; return m; };
+  const ringOf = (n, f, off = 0) => Array.from({length: n}, (_, i) => f((i + off)/n*TAU, i));
+  // a flat bar bent round the ring, bevelled
+  function arcPlate(r0, r1, a0, a1, depth, bevel = .012) {
+    const s = new THREE.Shape(); s.absarc(0, 0, r1, a0, a1, false); s.absarc(0, 0, r0, a1, a0, true); s.closePath();
+    return new THREE.ExtrudeGeometry(s, {depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1, curveSegments: 28});
   }
-  const motes = FX.Particles(THREE, {count: 240, mode: 'inflow', r0: .3, r1: 2.7, size: 26}); shaders.push(motes.mat); rig.add(motes.points);
-  const arcs = [];
-  for (let j = 0; j < 3; j++) {
-    const g = new THREE.BufferGeometry(), p = new Float32Array(16*3); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-    const m = new THREE.LineBasicMaterial(FX.additive(THREE, {color: color.clone(), opacity: 1})); colored.push([m, 4]);
-    const l = new THREE.Line(g, m); l.visible = false; spin.add(l); arcs.push({l, p, until: 0, next: .5 + j*.4});
+  function boxed(pts, depth, bevel = .012) {
+    const s = new THREE.Shape(); pts.forEach(([x, y], i) => i ? s.lineTo(x, y) : s.moveTo(x, y)); s.closePath();
+    return new THREE.ExtrudeGeometry(s, {depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2});
   }
-  const wave = new THREE.Mesh(new THREE.TorusGeometry(1, .03, 8, 128), glow(0, 3)); wave.position.z = .5; rig.add(wave);
+  const screwGeo = new THREE.CylinderGeometry(.036, .04, .03, 6); screwGeo.rotateX(Math.PI/2);
 
-  // ── the shield: a hex force-field shell that wakes with the voice ─────────
-  // Fresnel-lit, so the middle stays clear and only the rim and the cells
-  // catch light; a wave of lit cells rolls across it, and while JARVIS talks
-  // ripples spread from the front. One sphere, one shader.
-  const RS = opts.shieldRadius || 2.25;
-  const shieldU = {uTime: shared.uTime, uColor: shared.uColor, uShield: {value: .15}, uLevel: {value: 0}};
-  const shieldMat = new THREE.ShaderMaterial(FX.additive(THREE, {uniforms: shieldU, side: THREE.FrontSide,
-    vertexShader: `varying vec3 vN, vV, vP; varying vec2 vUv; void main(){ vUv = uv; vP = normalize(position);
-      vec4 mv = modelViewMatrix*vec4(position, 1.); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz);
-      gl_Position = projectionMatrix*mv; }`,
-    fragmentShader: `uniform float uTime, uShield, uLevel; uniform vec3 uColor; varying vec3 vN, vV, vP; varying vec2 vUv;
-      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)))*43758.5453); }
-      void main(){
-        float fres = pow(1. - abs(dot(normalize(vN), normalize(vV))), 2.6);
-        vec2 q = vUv*vec2(42., 21.); q.x += mod(floor(q.y), 2.)*.5;           // offset rows: a hex-ish lattice
-        vec2 cell = floor(q), f = fract(q) - .5;
-        float edge = smoothstep(.36, .5, max(abs(f.x)*1.15 + abs(f.y)*.55, abs(f.y)));
-        float wave = smoothstep(.75, 1., sin(dot(vP, normalize(vec3(.6, .8, .2)))*7. - uTime*1.6));
-        float flick = step(.93, h(cell + floor(uTime*3.)));                    // a few cells blink
-        float rip = 0.;
-        if (uLevel > .01) { float d = acos(clamp(vP.z, -1., 1.)); float x = fract(d*.9 - uTime*1.2) - .5;
-          rip = exp(-x*x/.0016) * uLevel; }                                 // thin rings rolling out from the front
-        float cells = edge*(.25 + .75*wave) + flick*.35 + rip*1.6;     // ripples carry the voice, not a haze
-        float rim = pow(fres, 3.2);
-        float a = (rim*.3 + cells*(.03 + fres*.8)) * uShield;
-        gl_FragColor = vec4(uColor*a*1.5, 0.);
-      }`}));
-  const shield = new THREE.Mesh(new THREE.SphereGeometry(RS, 72, 48), shieldMat);
-  shield.renderOrder = 5; if (opts.shield !== false) rig.add(shield);
-  let shieldV = .15;
+  const spin = new THREE.Group(); rig.add(spin);            // the whole machine, turning slowly
+  // the layers, each with how far it travels when the reactor comes apart
+  const layers = [];
+  const layer = (dz, turn, open = 0) => { const g = new THREE.Group(); spin.add(g); layers.push({g, dz, turn, open}); return g; };
 
-  // ── voice spectrum: bars round the coils that dance with speech ──────────
-  const vringU = {uTime: shared.uTime, uColor: shared.uColor, uLevel: {value: 0}, uB: {value: new Array(16).fill(0)}, uBandsOn: {value: 0}};
-  const vringMat = new THREE.ShaderMaterial(FX.additive(THREE, {uniforms: vringU, side: THREE.DoubleSide,
+  // ── housing ──────────────────────────────────────────────────────────────
+  const housing = layer(-1.05, .5);
+  housing.add(new THREE.Mesh(turned([[1.28, -.20], [1.28, -.06], [1.76, -.06], [1.76, .10], [1.80, .14], [1.89, .14], [1.91, .115], [2.05, .115], [2.12, .04], [2.12, -.22], [2.04, -.30], [1.2, -.30]]), M.dark));
+  housing.add(new THREE.Mesh(turned([[2.121, -.02], [2.15, -.035], [2.15, -.105], [2.121, -.12]]), M.steel));
+  housing.add(copies(boxed([[-.05, -.012], [.05, -.012], [.05, .012], [-.05, .012]], .10, .004), M.dark, ringOf(90, a => round(2.095, a, -.25))));
+  housing.add(copies(screwGeo, M.steel, ringOf(N_COILS, a => round(1.845, a, .152))));
+  const outline = new THREE.Mesh(new THREE.TorusGeometry(2.135, .006, 6, 200), glow(.8, 1.6)); outline.position.z = -.07; housing.add(outline);
+
+  // the voice slits, milled into the housing: sixty of them, lit by speech or
+  // by the real spectrum while music plays (uB, uBandsOn)
+  const vringU = Object.assign({uB: {value: new Array(16).fill(0)}, uBandsOn: {value: 0}}, U);
+  const vring = new THREE.Mesh(new THREE.RingGeometry(1.915, 2.045, 160, 1), new THREE.ShaderMaterial(FX.additive(THREE, {uniforms: vringU, extensions: {derivatives: true},
     vertexShader: `varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.); }`,
-    fragmentShader: `uniform float uTime, uLevel, uBandsOn; uniform float uB[16]; uniform vec3 uColor; varying vec2 vP;
+    fragmentShader: RING + `uniform float uBandsOn; uniform float uB[16]; varying vec2 vP;
       float h(float n){ return fract(sin(n*91.7)*43758.5453); }
       void main(){
-        float r = length(vP), a = atan(vP.y, vP.x), u = abs(a)/3.14159265;   // mirrored: symmetric bars
-        float N = 64., i = floor(u*N), g = fract(u*N);
-        float n = mix(h(i + floor(uTime*9.)), h(i + floor(uTime*9.) + 1.), fract(uTime*9.));
-        float hgt = .03 + uLevel*(.25 + .75*n)*(.6 + .4*sin(i*.7 + uTime*3.));
-        if (uBandsOn > .5) {                                       // music: the real spectrum, low at the top
-          float bi = floor(i*16./N), b = 0.;
-          for (int k = 0; k < 16; k++) if (float(k) == bi) b = uB[k];
-          hgt = .03 + b*.95; }
-        float t = (r - 1.98)/.42;
-        float bar = step(g, .62)*step(0., t)*step(t, hgt);
-        float tip = smoothstep(.06, 0., abs(t - hgt))*step(g, .62);
-        gl_FragColor = vec4(uColor*(bar*(.5 + 1.6*t) + tip*2.4)*(.35 + .65*min(1., uLevel*3.)), 0.);
-      }`}));
-  const vring = new THREE.Mesh(new THREE.RingGeometry(1.98, 2.42, 192, 1), vringMat);
-  vring.position.z = FRONT + .14; vring.renderOrder = 6;        // in front of the coils, a holographic EQ
-  if (opts.voiceRing !== false) rig.add(vring);
+        float r = length(vP), a = turn(vP), N = 120., i = floor(a*N), g = abs(fract(a*N) - .5);
+        float u = abs(a*2. - 1.), f = floor(uTime*10.);
+        float v = uLevel*mix(h(i + f), h(i + f + 1.), fract(uTime*10.))*(.55 + .45*sin(u*20. + uTime*6.));
+        if (uBandsOn > .5) { float b = floor(u*15.99); v = 0.; for (int k = 0; k < 16; k++) if (float(k) == b) v = uB[k]; }
+        float aa = fwidth(r)*1.2, w = fwidth(a*N)*.9;
+        float slit = smoothstep(.27 + w, .27 - w, g)*smoothstep(1.925 - aa, 1.925 + aa, r)*smoothstep(2.035 + aa, 2.035 - aa, r);
+        float fill = smoothstep(.02, -.02, (r - 1.925)/.11 - .08 - v*1.1);
+        float chase = pow(fract(a + uPhase*.5), 10.)*(.3 + uEnergy);
+        gl_FragColor = vec4((uColor*(.10 + .30*chase + fill*(.35 + 2.4*v)) + vec3(.5)*fill*v)*slit*uBoot*uGlow, 0.);
+      }`})));
+  vring.position.z = .119; housing.add(vring);
 
-  let bootT = 1;
+  // ── the acrylic ring, lit from inside ────────────────────────────────────
+  const acrylic = layer(-.55, -.4);
+  const ringPts = []; for (let i = 0; i <= 14; i++) { const a = Math.PI*(1 - i/14); ringPts.push([R_RING + Math.cos(a)*W_RING, -.05 + Math.pow(Math.sin(a), .7)*.19]); }
+  const ringMat = new THREE.ShaderMaterial({uniforms: U,
+    vertexShader: `varying vec3 vP, vN, vV; void main(){ vP = position; vec4 mv = modelViewMatrix*vec4(position, 1.); vN = normalMatrix*normal; vV = -mv.xyz; gl_Position = projectionMatrix*mv; }`,
+    fragmentShader: RING + `varying vec3 vP, vN, vV;
+      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)))*43758.5453); }
+      float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3. - 2.*f);
+        return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+      void main(){
+        float r = length(vP.xy), a = turn(vP.xy), q = (r - ${R_RING.toFixed(2)})/${W_RING.toFixed(2)};
+        float I = ringAt(a);
+        float seg = abs(fract(a*${N_COILS}. + .5) - .5);                    // 0 under a coil, .5 between two
+        float open = smoothstep(.25, .40, seg);
+        float fil = n2(vec2(a*90. - uTime*.9, q*2.6 + uTime*.35))*n2(vec2(a*46. + uTime*1.4, q*5.));   // light moving inside it
+        float tube = exp(-q*q*5.5);                                          // the lamp down the middle
+        vec3 col = uColor*(.28 + .75*tube + 1.9*fil)*I + vec3(1.)*tube*tube*tube*(.22 + 1.5*fil)*I*open;
+        col *= .30 + .85*open;
+        vec3 N = normalize(vN), V = normalize(vV);
+        col += (uColor*.5 + .35)*pow(1. - abs(dot(N, V)), 3.)*(.25 + I);        // the edge of the plastic
+        vec3 H = normalize(vec3(.35, .6, .75)); col += vec3(.55)*pow(max(dot(reflect(-V, N), H), 0.), 60.);
+        gl_FragColor = vec4(col, 1.);
+      }`});
+  acrylic.add(new THREE.Mesh(turned(ringPts, 200), ringMat));
+  // two brass pins hold it in every gap
+  acrylic.add(copies(screwGeo, M.brass, ringOf(N_COILS, a => round(1.715, a, .06), .5)), copies(screwGeo, M.brass, ringOf(N_COILS, a => round(1.325, a, .06), .5)));
+
+  // ── ten coils of wound copper ────────────────────────────────────────────
+  const coils = layer(0, .28, .34);
+  const loop = (hx, hz, rc, n = 5) => { const pts = [];
+    [[hx - rc, hz - rc, 0], [-(hx - rc), hz - rc, 1], [-(hx - rc), -(hz - rc), 2], [hx - rc, -(hz - rc), 3]].forEach(([x, z, q]) => {
+      for (let k = 0; k <= n; k++) { const a = (q + k/n)*Math.PI/2; pts.push(new THREE.Vector3(x + Math.cos(a)*rc, 0, z + Math.sin(a)*rc)); } });
+    return new THREE.CatmullRomCurve3(pts, true, 'centripetal'); };
+  const TURNS = 10, PITCH = .0365;
+  const wires = [], flanges = [];
+  for (let i = 0; i < N_COILS; i++) { const a = i/N_COILS*TAU;
+    for (let k = 0; k < TURNS; k++) wires.push(round(R_RING, a + (k - (TURNS - 1)/2)*PITCH, .02));
+    for (const s of [-1, 1]) flanges.push(round(R_RING, a + s*(TURNS/2 + .32)*PITCH, .02)); }
+  coils.add(copies(new THREE.TubeGeometry(loop(.262, .20, .085), 34, .0275, 6, true), M.copper, wires));
+  const flange = (() => { const w = .262, h = .20, r = .085, s = new THREE.Shape(); s.moveTo(-w + r, -h); s.lineTo(w - r, -h); s.quadraticCurveTo(w, -h, w, -h + r); s.lineTo(w, h - r);
+    s.quadraticCurveTo(w, h, w - r, h); s.lineTo(-w + r, h); s.quadraticCurveTo(-w, h, -w, h - r); s.lineTo(-w, -h + r); s.quadraticCurveTo(-w, -h, -w + r, -h);
+    const g = new THREE.ExtrudeGeometry(s, {depth: .018, bevelEnabled: true, bevelThickness: .008, bevelSize: .034, bevelSegments: 2}); g.translate(0, 0, -.009); g.rotateX(Math.PI/2); return g; })();
+  coils.add(copies(flange, M.black, flanges));
+
+  // ── bezel and perforated plate ───────────────────────────────────────────
+  const bezel = layer(.42, -.35);
+  bezel.add(new THREE.Mesh(turned([[1.10, -.05], [1.10, .20], [1.13, .235], [1.205, .235], [1.215, .22], [1.245, .22], [1.27, .18], [1.27, -.05]]), M.steel));
+  bezel.add(copies(new THREE.BoxGeometry(.045, .006, .01), M.black, ringOf(100, (a, i) => at(Math.cos(a)*1.168, Math.sin(a)*1.168, .234, 0, 0, a, i % 10 ? .75 : 1.5, i % 10 ? 1 : 2.2, 1))));
+  const plate = new THREE.Mesh(new THREE.RingGeometry(.70, 1.11, 128, 1), metal('drum', {roughness: .45}, {key: 'mesh', head: '', body: `
+      vec2 hp = vLp.xy*15.; vec2 hr = vec2(1., 1.7320508), hh = hr*.5;
+      vec2 ha = mod(hp, hr) - hh, hb = mod(hp - hh, hr) - hh; vec2 hg = dot(ha, ha) < dot(hb, hb) ? ha : hb;
+      vec2 deep = hg + normalize(vViewPosition).xy*.16;                          // you see a little way in
+      float hole = smoothstep(.37, .33, length(hg)), lamp = smoothstep(.42, .0, length(deep));
+      float ha1 = turn(vLp.xy), swirl = .5 + .5*sin(ha1*18.8495 + lR*9. - uTime*(1.2 + 3.*uEnergy));
+      diffuseColor.rgb *= 1. - hole;
+      totalEmissiveRadiance = mix(totalEmissiveRadiance, (uColor*1.25 + .10)*lamp*(.22 + (.55 + 1.3*uAmp)*swirl*swirl)*uBoot*uGlow, hole);`}));
+  plate.position.z = -.02; bezel.add(plate);
+
+  // ── rotors, turning against each other ───────────────────────────────────
+  const rotA = layer(.85, 0), rotB = layer(1.2, 0), wheelA = new THREE.Group(), wheelB = new THREE.Group(); rotA.add(wheelA); rotB.add(wheelB);
+  const third = TAU/3 - .30, fifth = TAU/5 - .34, turnedTo = (n, z) => ringOf(n, a => at(0, 0, z, 0, 0, a));
+  wheelA.add(copies(arcPlate(.975, 1.055, 0, third, .035), M.steel, turnedTo(3, .055)));
+  wheelA.add(copies(new THREE.TorusGeometry(.962, .006, 5, 60, third), glow(1, 2.2), turnedTo(3, .10)));
+  wheelA.add(copies(boxed([[-.022, -.014], [.022, -.010], [.022, .010], [-.022, .014]], .03, .005), M.steel, ringOf(48, a => round(1.072, a, .058)).filter((_, i) => i % 16 < 13)));
+  wheelB.add(copies(arcPlate(.80, .895, 0, fifth, .03), M.brass, turnedTo(5, .085)));
+  wheelB.add(copies(new THREE.SphereGeometry(.020, 10, 8), glow(1, 3.2), ringOf(5, a => round(.848, a, .10), .86)));
+
+  // ── the frame: three arms from the bezel to the lens ring ─────────────────
+  const frame = layer(1.65, .6);
+  const ring = new THREE.Mesh(turned([[.505, -.02], [.505, .22], [.535, .275], [.60, .285], [.655, .27], [.69, .22], [.69, .04]], 128), M.steel); frame.add(ring);
+  const armGeo = boxed([[-.30, -.052], [-.24, -.075], [.24, -.040], [.30, -.040], [.30, .040], [.24, .040], [-.24, .075], [-.30, .052]], .055, .016);
+  frame.add(copies(armGeo, M.steel, ringOf(3, a => at(Math.cos(a)*.90, Math.sin(a)*.90, .185, 0, 0, a + Math.PI), .25)));
+  frame.add(copies(boxed([[-.17, -.008], [.17, -.008], [.17, .008], [-.17, .008]], .004, .002), glow(1, 2.6), ringOf(3, a => round(.89, a, .262), .25)));
+  frame.add(copies(screwGeo, M.brass, ringOf(3, a => round(1.15, a, .268), .25)), copies(screwGeo, M.steel, ringOf(9, a => round(.63, a, .292), .25)));
+  const ringGlow = new THREE.Mesh(new THREE.TorusGeometry(.508, .011, 8, 128), glow(1, 2.6)); ringGlow.position.z = .222; frame.add(ringGlow);
+
+  // ── the well, the plasma and the glass ───────────────────────────────────
+  const well = layer(2.05, 0);
+  const boardMat = new THREE.ShaderMaterial({uniforms: U,
+    vertexShader: `varying vec3 vP, vV; void main(){ vP = position; vec4 mv = modelViewMatrix*vec4(position, 1.); vV = (inverse(mat3(modelViewMatrix))*(-mv.xyz)); gl_Position = projectionMatrix*mv; }`,
+    fragmentShader: RING + `varying vec3 vP, vV;
+      float ln(float d, float w){ return exp(-d*d/(w*w)); }
+      void main(){
+        vec3 V = normalize(vV); vec2 sl = V.xy/max(V.z, .35); vec3 col = vec3(0.);
+        for (int i = 0; i < 6; i++) {                               // six floors down, each a ring of light
+          float fi = float(i), dz = fi*.075; vec2 p = vP.xy - sl*dz;
+          float r = length(p), a = atan(p.y, p.x), dir = mod(fi, 2.) < .5 ? 1. : -1.;
+          float R = .47 - fi*.052, k = 3. + fi;
+          float dash = smoothstep(-.25, .15, sin(a*k + dir*(uTime*(.5 + .25*fi) + uPhase*5.)));
+          col += uColor*ln(r - R, .011 + .002*fi)*(.35 + 1.7*dash)*exp(-fi*.16);
+          col += uColor*ln(r - R, .045)*.10;
+          float sp = sin(a*3. - r*16. + uTime*(1.6 + 2.*uEnergy) + fi*1.05);
+          col += uColor*pow(.5 + .5*sp, 5.)*smoothstep(R, .1, r)*.16;
+        }
+        float r = length(vP.xy);
+        col += uColor*exp(-r*r*16.)*(.5 + 1.2*uAmp);
+        gl_FragColor = vec4(col*uBoot*uGlow, 1.);
+      }`});
+  const board = new THREE.Mesh(new THREE.CircleGeometry(.52, 72), boardMat); board.position.z = .03; well.add(board);
+  const plasmaMat = FX.plasma(THREE), coronaMat = FX.corona(THREE), shaders = [plasmaMat, coronaMat];
+  const core = new THREE.Mesh(new THREE.SphereGeometry(.24, 40, 28), plasmaMat); core.position.z = .12; spin.add(core);
+  const heart = new THREE.Mesh(new THREE.SphereGeometry(.1, 20, 16), new THREE.MeshBasicMaterial({color: new THREE.Color(1, 1, 1).multiplyScalar(2.6)})); heart.position.z = .2; spin.add(heart);
+  const flare = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), coronaMat); flare.position.z = .5; flare.renderOrder = 5; rig.add(flare);
+  const glass = new THREE.Mesh((() => { const g = new THREE.SphereGeometry(.92, 48, 16, 0, TAU, 0, Math.asin(.505/.92)); g.rotateX(Math.PI/2); g.translate(0, 0, .235 - .92*Math.cos(Math.asin(.505/.92))); return g; })(),
+    new THREE.MeshStandardMaterial(FX.additive(THREE, {color: 0x5a6570, metalness: 1, roughness: .06, envMapIntensity: .55})));
+  glass.material.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <tonemapping_fragment>',
+    'gl_FragColor.rgb = .42*gl_FragColor.rgb/(.42 + max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)));'); };     // a sheen, never a glare
+  glass.renderOrder = 4; well.add(glass);
+
+  // ── light in the air ─────────────────────────────────────────────────────
+  const halo = sprite(5, .2, color); halo.position.z = -.9; rig.add(halo);
+  const motes = FX.Particles(THREE, {count: 130, mode: 'inflow', r0: .3, r1: 2.5, size: 20}); shaders.push(motes.mat); rig.add(motes.points);
+  // two rings that lie flat round the housing and swing up like a gyroscope
+  // while Jarvis is thinking
+  const gyros = [[2.27, [1, .25, 0], 1], [2.42, [.2, 1, 0], -.8]].map(([r, axis, w]) => {
+    const g = new THREE.Group(), m = glow(.5, 1.7); rig.add(g);
+    g.add(new THREE.Mesh(new THREE.TorusGeometry(r, .009, 6, 180), m));
+    g.add(copies(new THREE.SphereGeometry(.032, 10, 8), glow(1, 2.6), ringOf(3, a => round(r, a))));
+    return {g, m, w, axis: new THREE.Vector3(...axis).normalize(), a: 0}; });
+
+  // discharges from the lens ring out to a coil, and the wave a wake-up sends
+  const quadVS = `varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.); }`;
+  const boltU = Object.assign({uA: {value: new THREE.Vector3()}, uK: {value: new THREE.Vector3()}, uS: {value: 0}}, U);
+  const bolts = new THREE.Mesh(new THREE.RingGeometry(.66, 1.62, 96, 1), new THREE.ShaderMaterial(FX.additive(THREE, {uniforms: boltU, vertexShader: quadVS,
+    fragmentShader: `uniform vec3 uA, uK, uColor; uniform float uS; varying vec2 vP;
+      float h(float n){ return fract(sin(n*91.7)*43758.5453); }
+      float n1(float x){ float i = floor(x), f = fract(x); return mix(h(i), h(i + 1.), f) - .5; }
+      float bolt(float a, float r, float at, float k, float s){
+        float d = mod(a - at + 3.14159265, 6.2831853) - 3.14159265, u = (r - .66)/.96, env = sin(3.14159*u);
+        float path = (n1(r*13. + s)*.34 + n1(r*37. + s*3.)*.13)*env;
+        d = abs(d - path)*r; return k*(exp(-d*d/.00010)*2.4 + exp(-d/.035)*.35)*smoothstep(0., .06, u)*smoothstep(1., .94, u); }
+      void main(){ float r = length(vP), a = atan(vP.y, vP.x);
+        float v = bolt(a, r, uA.x, uK.x, uS) + bolt(a, r, uA.y, uK.y, uS + 7.) + bolt(a, r, uA.z, uK.z, uS + 19.);
+        gl_FragColor = vec4((mix(uColor, vec3(1.), .45))*v, 0.); }`})));
+  bolts.position.z = .30; bolts.renderOrder = 6; spin.add(bolts);
+  const waveU = {uColor: U.uColor, uW: {value: 1}};
+  const wave = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 6.4), new THREE.ShaderMaterial(FX.additive(THREE, {uniforms: waveU, depthTest: false, vertexShader: quadVS,
+    fragmentShader: `uniform float uW; uniform vec3 uColor; varying vec2 vP;
+      void main(){ float r = length(vP), e = 1. - pow(1. - uW, 2.2), R = .5 + 2.5*e, d = r - R;
+        float v = exp(-d*d/.0012)*1.1 + (d < 0. ? exp(d*5.)*.22 : 0.); if (v < .004) discard;
+        gl_FragColor = vec4(uColor*v*pow(1. - uW, 1.5), 0.); }`})));
+  wave.renderOrder = 7; rig.add(wave);
+
+  // the shield: a skin raises it by setting uShield and showing it
+  const shieldU = {uTime: U.uTime, uColor: U.uColor, uShield: {value: 0}, uLevel: U.uLevel};
+  const shield = new THREE.Mesh(new THREE.SphereGeometry(2.3, 48, 32), new THREE.ShaderMaterial(FX.additive(THREE, {uniforms: shieldU,
+    vertexShader: `varying vec3 vN, vV, vP; void main(){ vP = normalize(position); vec4 mv = modelViewMatrix*vec4(position, 1.); vN = normalMatrix*normal; vV = -mv.xyz; gl_Position = projectionMatrix*mv; }`,
+    fragmentShader: `uniform float uTime, uShield; uniform vec3 uColor; varying vec3 vN, vV, vP;
+      void main(){ float f = pow(1. - abs(dot(normalize(vN), normalize(vV))), 4.);
+        float b = smoothstep(.8, 1., sin(vP.y*9. - uTime*2.));
+        gl_FragColor = vec4(uColor*f*(.5 + b)*uShield, 0.); }`})));
+  shield.renderOrder = 5; if (opts.shield !== false) rig.add(shield);
+
+  // ── coming together and apart ────────────────────────────────────────────
+  // `apart` runs 0 to 1; each layer leaves and returns a little after the one
+  // before it, turning as it goes.
+  let bootT = 1, asm = null, lit0 = 1;
   const boot = () => { bootT = 0; };
-
-  // ── assembly: the reactor comes apart into its layers, turns, and snaps
-  //    back together. Every part moves by a DELTA on top of whatever else
-  //    animates it (the blades keep spinning, the core keeps breathing), so
-  //    nothing jumps when it ends. Layers: front plate and bezels fly toward
-  //    you, the board and conduits fall back, the coil ring opens outward.
-  let asm = null, layers = null;
-  const easeOut = x => 1 - Math.pow(1 - x, 3);
-  const backOut = x => { const c = 1.9; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
-  function buildLayers() {
-    layers = spin.children.map((o, i) => {
-      const z = o.position.z, r = Math.hypot(o.position.x, o.position.y);
-      const dz = z > .2 ? 1.15 + z * 2 : z < -.15 ? -1.05 + z * 2 : (o.isInstancedMesh ? (i % 2 ? .38 : -.38) : 0);
-      const open = o.isInstancedMesh ? .46 : (Math.abs(z) <= .2 ? .2 : .08);
-      return {o, dz, open, turn: (i % 2 ? 1 : -1) * (.45 + (i % 4) * .18), dir: r > .02 ? [o.position.x / r, o.position.y / r] : null,
-              base: o.scale.clone(), pz: 0, pr: 0, px: 0, py: 0};
-    });
+  const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+  const inOut = x => x < .5 ? 4*x*x*x : 1 - Math.pow(-2*x + 2, 3)/2;
+  const settle = x => 1 + 2.4*Math.pow(x - 1, 3) + 1.4*Math.pow(x - 1, 2);         // lands with a small click
+  const assemble = (dur = 3.6) => { asm = {t: 0, t0: null, dur}; };
+  const asmPhase = () => asm ? asm.t/asm.dur : -1;
+  function apartAt(i, n) {
+    const lag = i/n*.10;
+    if (asm) { const u = asm.t/asm.dur; return u < .5 ? inOut(clamp((u - lag)/.24)) : 1 - settle(clamp((u - .60 - (.10 - lag))/.28)); }
+    if (bootT < 1) return .55*(1 - settle(clamp((bootT - (.10 - lag)*1.6)/.62)));
+    return 0;
   }
-  const assemble = (dur = 3.6) => { if (!layers) buildLayers(); asm = {t: 0, t0: null, dur}; };
-  const asmK = () => {
-    if (!asm) return 0;
-    const u = asm.t / asm.dur;
-    return u < .26 ? easeOut(u / .26) : u < .64 ? 1 : Math.max(0, 1 - backOut((u - .64) / .36));
-  };
-  function applyAssembly(dt, t) {
-    if (!asm) return;
-    if (asm.t0 === null) asm.t0 = t;
-    asm.t = t - asm.t0;                                  // wall clock: same length on any GPU
-    const done = asm.t >= asm.dur, k = done ? 0 : asmK(), hold = asm.t / asm.dur > .2 && asm.t / asm.dur < .7;
-    for (const L of layers) {
-      const o = L.o, wob = hold ? .12 * Math.sin(t * 1.6 + L.turn * 3) : 0;
-      const z = L.dz * k, rz = (L.turn + wob) * k, x = L.dir ? L.dir[0] * L.open * k * 1.6 : 0, y = L.dir ? L.dir[1] * L.open * k * 1.6 : 0;
-      o.position.z += z - L.pz; o.position.x += x - L.px; o.position.y += y - L.py; o.rotation.z += rz - L.pr;
-      L.pz = z; L.px = x; L.py = y; L.pr = rz;
-      if (o.isInstancedMesh && o !== bladeMesh) o.scale.set(L.base.x * (1 + L.open * k), L.base.y * (1 + L.open * k), L.base.z);
-    }
-    if (done) asm = null;
+  const asmK = () => asm ? apartAt(layers.length/2, layers.length) : 0;
+  let moved = true;
+  function place(t) {
+    const live = asm || bootT < 1;
+    if (!live && !moved) return;
+    moved = !!live;
+    layers.forEach((L, i) => { const k = apartAt(i, layers.length);
+      L.g.position.z = L.dz*k; L.g.rotation.z = L.turn*k*2.2; L.g.scale.set(1 + L.open*k, 1 + L.open*k, 1); });
+    const k = apartAt(layers.length, layers.length); core.position.z = .12 + 2.05*k; heart.position.z = .2 + 2.05*k; flare.position.z = .5 + 2.05*k;
   }
 
+  let think = 0, nextBolt = 1, phase = 0;
   function update(t, dt, s) {
     const {color, energy, level, amp} = s;
-    for (const [m, gain] of colored) m.color.copy(color).multiplyScalar(gain);
-    shared.uTime.value = t; shared.uEnergy.value = energy; shared.uColor.value.copy(color);
-    for (const m of shaders) { const u = m.uniforms;
-      if (u.uTime) u.uTime.value = t; if (u.uColor && u.uColor !== shared.uColor) u.uColor.value.copy(color);
-      if (u.uAmp) u.uAmp.value = amp; if (u.uEnergy && u.uEnergy !== shared.uEnergy) u.uEnergy.value = energy; if (u.uLevel) u.uLevel.value = level; }
-    if (bootT < 1) bootT = Math.min(1, bootT + dt*.55);
-    const bootE = bootT*bootT*(3 - 2*bootT);
-    hudMat.uniforms.uBoot.value = bootE;
+    if (bootT < 1) bootT = Math.min(1, bootT + (s.real || dt)/2.2);
+    if (asm) { if (asm.t0 === null) asm.t0 = t; asm.t = t - asm.t0; if (asm.t >= asm.dur) asm = null; }   // wall clock: same length on any GPU
+    const b = bootT < 1 ? clamp((bootT - .30)/.6) : 1, bootE = b*b*(3 - 2*b);
+    phase += (.07 + .42*energy*energy + .5*level)*dt;          // added up, so a change of pace never jumps
+    U.uTime.value = t % 1000; U.uPhase.value = phase % 2; U.uEnergy.value = energy; U.uLevel.value = level; U.uAmp.value = amp; U.uBoot.value = bootE;
+    // it breathes at rest, and catches like an old tube while it starts
+    const strike = bootT < 1 && bootT > .3 && bootT < .6 ? (Math.sin(t*71) > -.3 ? 1 : .35) : 1;
+    lit0 += ((s.glow ?? (s.dim ? .22 : 1)) - lit0)*(1 - Math.pow(.05, dt));
+    U.uGlow.value = lit0*strike*(.94 + .06*Math.sin(t*1.7) + .25*level); U.uColor.value.copy(color);
+    for (const [m, gain] of colored) m.color.copy(color).multiplyScalar(gain*U.uGlow.value);
+    for (const m of shaders) { const u = m.uniforms; u.uTime.value = t % 1000; u.uColor.value.copy(color); u.uAmp.value = amp; }
 
-    coreLight.color.copy(color); coreLight.intensity = (2.4 + 4*amp)*(.3 + .7*bootE);
-    backLight.color.copy(color); backLight.intensity = 1 + 2*amp;
-    spin.rotation.z += (.1 + .5*energy + (1 - bootE)*3)*dt;
+    spin.rotation.z += (.035 + .10*energy)*dt;
+    wheelA.rotation.z += (.22 + 1.1*energy + 1.6*level + (1 - bootE)*5)*dt;
+    wheelB.rotation.z -= (.34 + 1.5*energy + 2.2*level + (1 - bootE)*7)*dt;
 
-    // core: breathe, shimmer, flare with the voice
-    const shimmer = .06*Math.sin(t*13.1) + .04*Math.sin(t*7.3 + 1.7) + .03*Math.sin(t*23.7);
-    const pulse = 1 + .05*Math.sin(t*2.2) + .3*level + shimmer*amp;
-    core.scale.setScalar(pulse); heart.scale.setScalar(.9 + .5*amp + shimmer);
-    coronaMat.uniforms.uScale.value = 1.7 + 1.6*amp + .12*Math.sin(t*1.7);
-    coronaMat.uniforms.uGain.value = (.45 + .8*amp)*bootE;
-    halo.material.color.copy(color); halo.scale.setScalar(5.6 + 2.6*amp); halo.material.opacity = (.12 + .3*amp)*bootE;
+    const shimmer = .05*Math.sin(t*13.1) + .03*Math.sin(t*7.3 + 1.7) + .025*Math.sin(t*23.7), on = Math.max(.001, bootE)*(.55 + .45*lit0);
+    core.scale.setScalar(on*(.66 + .04*Math.sin(t*2.2) + .30*level + shimmer*amp)); heart.scale.setScalar(on*(.42 + .60*amp + shimmer*.5));
+    coronaMat.uniforms.uScale.value = 1.25 + 1.35*amp + .08*Math.sin(t*1.7); coronaMat.uniforms.uGain.value = (.20 + .60*amp)*bootE*lit0;
+    halo.material.color.copy(color); halo.scale.setScalar(5.0 + 1.6*amp); halo.material.opacity = (.10 + .22*amp)*bootE*lit0;
+    motes.mat.uniforms.uOpacity.value = (.25 + .8*amp)*bootE*lit0; motes.points.visible = amp > .12;
 
-    // drum: a bright chase runs round the segments; during boot they light in turn
-    const chase = t*(1 + 3*energy);
-    segMats.forEach((m, i) => { const ph = Math.cos(chase - i*Math.PI*2/10);
-      const on = bootT < 1 ? THREE.MathUtils.clamp(bootT*10*1.2 - i, 0, 1) : 1;
-      m.emissive.copy(color); m.emissiveIntensity = on*(.9 + 1.4*Math.pow(Math.max(0, ph), 3) + 1.2*level + .4*amp); });
-    boardMat.emissive.copy(color); boardMat.emissiveIntensity = (.45 + .6*Math.pow(.5 + .5*Math.sin(t*1.3), 2) + 1.1*amp)*bootE;
-    ledsF.material.opacity = .45 + .55*Math.abs(Math.sin(t*2.5));
-    ledsB.material.opacity = .45 + .55*Math.abs(Math.cos(t*1.9));
+    think += ((s.think ? 1 : 0) - think)*(1 - Math.pow(.06, dt));
+    gyros.forEach(g => { g.a += g.w*(.25 + 2.3*think)*dt; const full = Math.round(g.a/Math.PI)*Math.PI;
+      if (!s.think) g.a += (full - g.a)*(1 - Math.pow(.12, dt));                 // lie flat again, the short way
+      g.g.setRotationFromAxisAngle(g.axis, g.a*Math.min(1, think*1.5)); g.g.scale.setScalar(.94 + .06*think);
+      g.m.opacity = (.12 + .85*think)*bootE; g.g.visible = think > .01; });
 
-    // aperture: counter-rotates and irises with the voice
-    blades.rotation.z -= (.25 + .7*energy)*dt;
-    const open = .47 + .08*Math.sin(t*1.6) + .14*level + (1 - bootE)*.2;
-    for (let i = 0; i < N_BLADES; i++) { const a = i/N_BLADES*Math.PI*2;
-      bladeMesh.setMatrixAt(i, place(Math.cos(a)*open, Math.sin(a)*open, (i % 2)*.014, 0, 0, a + Math.PI/2 + .6)); }
-    bladeMesh.instanceMatrix.needsUpdate = true;
+    // discharges: rare at rest, a storm while it speaks or thinks
+    const K = boltU.uK.value; K.multiplyScalar(Math.pow(.0006, dt));
+    if (t > nextBolt && bootE > .9 && !asm && !s.dim) { nextBolt = t + .12 + Math.random()*(3.2 - 2.9*Math.min(1, amp + think*.6));
+      const j = ['x', 'y', 'z'][Math.random()*3 | 0]; K[j] = .5 + .6*Math.min(1, amp + .2); boltU.uA.value[j] = (Math.random()*N_COILS | 0)/N_COILS*TAU; }
+    if (nextBolt > t + 4) nextBolt = t + 1;
+    boltU.uS.value = Math.floor(t*28)*1.7 % 97; bolts.visible = K.x + K.y + K.z > .02;
+    waveU.uW.value = clamp(s.waveT); wave.visible = s.waveT < 1;
 
-    gyros.forEach(g => { g.a += g.w*(.8 + 1.5*energy)*dt; g.g.rotation.z += g.w*.25*dt;
-      g.bead.position.set(Math.cos(g.a)*g.r, Math.sin(g.a)*g.r, 0); g.bead.scale.setScalar(.26 + .25*amp);
-      g.ring.material.opacity = (.3 + .35*amp)*bootE; });
-    motes.mat.uniforms.uOpacity.value = (.55 + .6*amp)*bootE;
-
-    // arcs: short-lived jagged discharges between neighbouring coils
-    for (const A of arcs) {
-      if (t > A.next) {
-        A.until = t + .06 + .07*Math.random(); A.next = t + .2 + Math.random()*(1.6 - 1.3*amp);
-        const i = Math.floor(Math.random()*10), a0 = i/10*Math.PI*2 + .2, a1 = (i + 1)/10*Math.PI*2 - .2, z = (Math.random() - .5)*DEPTH*.8;
-        for (let k = 0; k < 16; k++) { const f = k/15, a = a0 + (a1 - a0)*f, jit = (k > 0 && k < 15) ? 1 : 0;
-          const r = R_COIL + .26 + .22*Math.sin(f*Math.PI) + (Math.random() - .5)*.14*jit;
-          A.p[k*3] = Math.cos(a)*r; A.p[k*3 + 1] = Math.sin(a)*r; A.p[k*3 + 2] = z + (Math.random() - .5)*.12*jit; }
-        A.l.geometry.attributes.position.needsUpdate = true;
-      }
-      A.l.visible = t < A.until;
-    }
-    if (s.waveT < 1) { wave.scale.setScalar(.9 + 2.8*s.waveT); wave.material.opacity = (1 - s.waveT)*.9; } else wave.material.opacity = 0;
-
-    // shield: a faint rim at rest, flaring on wake, rippling with the voice
-    const want = .14 + .48*Math.min(1, level*1.6) + (s.waveT < 1 ? .55*(1 - s.waveT) : 0);
-    shieldV += (want - shieldV)*(1 - Math.pow(.02, dt));
-    shieldU.uShield.value = shieldV*bootE; shieldU.uLevel.value = level;
-    shield.rotation.y += .05*dt; shield.rotation.x = .2*Math.sin(t*.13);
-    vringU.uLevel.value = level*bootE;
-    vring.visible = level > .004 || bootT < 1;
-    applyAssembly(dt, t);
+    shieldU.uShield.value = 0; shield.visible = false;
+    place(t);
   }
 
   function setParts(parts) {
-    for (const [part, hex] of Object.entries(parts || {})) {
-      if (!PARTS[part]) continue;
-      const c = FX.lin(THREE, hex || DEFAULTS[part]);
-      for (const m of PARTS[part]) m.color.copy(c);
-    }
+    for (const [part, hex] of Object.entries(parts || {})) if (PARTS[part]) { const c = partCol(part, hex); for (const m of PARTS[part]) m.color.copy(c); }
   }
 
   // handles for plugins (orb skins, the music visualiser): they may hide or
   // add things, never rebuild the reactor
-  const parts = {spin, core, heart, flare, halo, blades, ring, ringGlow, gyros, motes, wave, hudMesh: hud, segMats, boardMat,
-    coreLight, backLight, plasmaMat, coronaMat, PARTS, vringU, shieldU};
-  return {update, setParts, boot, colored, sprite, glowTex, coreLight, spin, hud: hudMat, DEFAULTS, shield, vring, parts,
-    assemble, asmK, asmPhase: () => asm ? asm.t / asm.dur : -1};
+  const parts = {spin, core, heart, flare, halo, blades: rotB, ring: frame, ringGlow, gyros, motes, wave, segMats: [], boardMat,
+    plasmaMat, coronaMat, PARTS, vringU, shieldU, layers};
+  return {update, setParts, boot, colored, sprite, glowTex, spin, DEFAULTS, shield, vring, parts, assemble, asmK, asmPhase};
 }

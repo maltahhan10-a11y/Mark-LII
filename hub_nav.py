@@ -1,4 +1,4 @@
-"""The hub's navigation: a grouped side rail and a ⌘K command palette.
+"""The hub's navigation: a grouped side rail and a Ctrl/Cmd+K command palette.
 
 Every hub section is one click away on the rail, grouped so fifteen entries
 read as four short lists. The rail collapses to icons. The palette reaches
@@ -11,9 +11,10 @@ per hover, this costs one repaint.
 from __future__ import annotations
 
 from PyQt6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import QColor, QKeyEvent, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QFont, QKeyEvent, QPainter, QPen
 from PyQt6.QtWidgets import QLineEdit, QWidget
 
+import theme
 from core.shortcuts import hint
 from hub_fonts import F
 
@@ -30,18 +31,18 @@ def _q(hexs: str, a: int = 255) -> QColor:
 
 
 GROUPS = (
-    ("COMMAND", (("overview", "◉", "Overview"), ("tasks", "☰", "Tasks"), ("screen", "▣", "Screen"),
-                 ("camera", "◎", "Holo Desk"), ("globe", "◍", "Globe"))),
-    ("ASSIST", (("skills", "✦", "Skills"), ("planner", "⏱", "Planner"), ("sketch", "✎", "Sketchlab"),
-                ("memory", "◆", "Memory"))),
-    ("SYSTEMS", (("telemetry", "◈", "Systems"), ("logs", "≡", "Logs"), ("files", "⇪", "Files"),
-                 ("content", "▤", "Content"))),
-    ("CONFIG", (("plugins", "⬡", "Plugins"), ("audio", "♫", "Audio"),
-                ("settings", "⚙", "Settings"), ("remote", "⌁", "Remote"),
-                ("controls", "⋯", "Controls"))),
+    ("Work", (("overview", "layout-dashboard", "Overview"), ("tasks", "list-checks", "Tasks"), ("screen", "monitor", "Screen"),
+              ("camera", "hand", "Holo Desk"), ("globe", "globe", "Globe"))),
+    ("Assist", (("skills", "sparkles", "Skills"), ("planner", "calendar-clock", "Planner"), ("sketch", "pen-tool", "Sketchlab"),
+                ("memory", "brain", "Memory"))),
+    ("System", (("telemetry", "activity", "System"), ("logs", "scroll-text", "Logs"), ("files", "file-up", "Files"),
+                ("content", "newspaper", "Results"))),
+    ("Setup", (("plugins", "puzzle", "Plugins"), ("audio", "headphones", "Audio"),
+               ("settings", "settings", "Settings"), ("remote", "smartphone", "Phone"),
+               ("controls", "sliders-horizontal", "Controls"))),
 )
-WIDE, NARROW = 176, 58
-ROW, HEAD, TOP = 29, 22, 56
+WIDE, NARROW = 200, 56
+ROW, HEAD, TOP = 32, 28, 58
 
 
 class NavRail(QWidget):
@@ -79,7 +80,7 @@ class NavRail(QWidget):
             self.update()
 
     def set_vitals(self, cpu: float, mem: float) -> None:
-        self._cpu = (self._cpu + [max(0.0, min(100.0, cpu))])[-40:]
+        self._cpu = [max(0.0, min(100.0, cpu))]
         self._mem = max(0.0, min(100.0, mem))
         self.update()
 
@@ -104,20 +105,20 @@ class NavRail(QWidget):
         """
         n_items = sum(len(items) for _h, items in GROUPS)
         room = self.height() - TOP - 66
-        head = HEAD if room >= len(GROUPS) * HEAD + n_items * ROW else 17
-        row = max(22.0, min(float(ROW), (room - len(GROUPS) * head) / max(1, n_items)))
+        head = HEAD if room >= len(GROUPS) * HEAD + n_items * ROW else 20
+        row = max(23.0, min(float(ROW), (room - len(GROUPS) * head) / max(1, n_items)))
         y, out = TOP, []
         for grp, items in GROUPS:
             out.append(("head", grp, "", grp, QRectF(0, y, self.width(), head)))
             y += head
             for key, glyph, label in items:
-                out.append(("item", key, glyph, label, QRectF(6, y, self.width() - 12, row - 3)))
+                out.append(("item", key, glyph, label, QRectF(8, y, self.width() - 16, row - 2)))
                 y += row
         return out
 
     def _hit(self, pos) -> str:
-        if QRectF(8, 12, self.width() - 16, 30).contains(pos):
-            return "__palette" if self._w > 120 and pos.x() > 44 else "__toggle"
+        if QRectF(8, 12, self.width() - 16, 34).contains(pos):
+            return "__palette" if self._w > 120 and pos.x() > 47 else "__toggle"
         for kind, key, _g, _l, r in self._rows():
             if kind == "item" and r.contains(pos):
                 return key
@@ -152,97 +153,83 @@ class NavRail(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W, H = self.width(), self.height()
         wide = self._w > 120
-        g = QLinearGradient(0, 0, W, 0)
-        g.setColorAt(0, _q(C.DARK)); g.setColorAt(1, _q(C.BG))
-        p.fillRect(self.rect(), g)
+        p.fillRect(self.rect(), _q(C.DARK))
         p.setPen(QPen(_q(C.BORDER), 1)); p.drawLine(W - 1, 0, W - 1, H)
 
-        # top: collapse chevron + search pill
-        tog = QRectF(10, 14, 30, 26)
-        p.setPen(QPen(_q(C.PRI if self._hover == "__toggle" else C.TEXT_DIM), 1.6))
-        cx, cy = tog.center().x(), tog.center().y()
-        d = 1 if wide else -1
-        for off in (-3, 4):
-            p.drawLine(QPointF(cx + off + 3*d, cy - 5), QPointF(cx + off - 3*d, cy))
-            p.drawLine(QPointF(cx + off - 3*d, cy), QPointF(cx + off + 3*d, cy + 5))
+        # top: fold button and search
+        tog = QRectF(12, 13, 32, 32)
+        if self._hover == "__toggle":
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.HOVER)); p.drawRoundedRect(tog, 7, 7)
+        theme.paint_icon(p, tog.adjusted(8, 8, -8, -8), "panel-left-close" if wide else "panel-left-open",
+                         C.TEXT if self._hover == "__toggle" else C.TEXT_MED)
         if wide:
-            pill = QRectF(46, 14, W - 58, 26)
+            pill = QRectF(50, 13, W - 62, 32)
             hot = self._hover == "__palette"
-            p.setPen(QPen(_q(C.PRI if hot else C.BORDER_B, 220), 1))
-            p.setBrush(_q(C.PRI_GHO if hot else C.PANEL2))
-            p.drawRoundedRect(pill, 13, 13)
-            p.setFont(F(8.5, mono=True)); p.setPen(_q(C.TEXT_MED))
-            p.drawText(pill.adjusted(12, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, "Search")
-            p.setPen(_q(C.PRI_DIM))
-            p.drawText(pill.adjusted(0, 0, -10, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, hint("⌘K"))
+            p.setPen(QPen(_q(C.BORDER_B if hot else C.BORDER_A), 1)); p.setBrush(_q(C.PANEL))
+            p.drawRoundedRect(pill, 7, 7)
+            theme.paint_icon(p, QRectF(pill.left() + 10, pill.top() + 9, 14, 14), "search", C.TEXT_DIM)
+            p.setFont(F(9)); p.setPen(_q(C.TEXT_DIM))
+            p.drawText(pill.adjusted(31, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, "Search")
+            p.setFont(F(8))
+            p.drawText(pill.adjusted(0, 0, -9, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, hint("⌘K"))
 
         for kind, key, glyph, label, r in self._rows():
-            if r.bottom() > H - (64 if wide else 40):
+            if r.bottom() > H - (58 if wide else 40):
                 break
             if kind == "head":
                 if wide:
-                    p.setFont(F(6.5)); p.setPen(_q(C.TEXT_DIM, 200))
-                    p.drawText(r.adjusted(18, 4, 0, 0), Qt.AlignmentFlag.AlignVCenter, " ".join(label))
-                else:
-                    p.setPen(QPen(_q(C.BORDER), 1)); p.drawLine(QPointF(16, r.center().y() + 2), QPointF(W - 16, r.center().y() + 2))
+                    p.setFont(F(8, QFont.Weight.Medium)); p.setPen(_q(C.TEXT_DIM))
+                    p.drawText(r.adjusted(20, 0, 0, -3), Qt.AlignmentFlag.AlignBottom, label)
+                elif r.top() > TOP:
+                    p.setPen(QPen(_q(C.BORDER), 1)); p.drawLine(QPointF(16, r.center().y()), QPointF(W - 16, r.center().y()))
                 continue
             on, hov = key == self._active, key == self._hover
-            if on:
-                gg = QLinearGradient(r.left(), 0, r.right(), 0)
-                gg.setColorAt(0, _q(C.PRI, 70)); gg.setColorAt(1, _q(C.PRI, 0))
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(gg); p.drawRoundedRect(r, 6, 6)
-                p.setBrush(_q(C.PRI)); p.drawRoundedRect(QRectF(r.left(), r.top() + 5, 3, r.height() - 10), 1.5, 1.5)
-                for k in range(3):                        # soft glow on the bar
-                    p.setBrush(_q(C.PRI, 40 - k*12)); p.drawRoundedRect(QRectF(r.left() - k, r.top() + 4 - k, 3 + 2*k, r.height() - 8 + 2*k), 3, 3)
-            elif hov:
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.PRI, 22)); p.drawRoundedRect(r, 6, 6)
-            col = _q(C.PRI) if on else (_q(C.TEXT) if hov else _q(C.TEXT_MED))
-            p.setPen(col); p.setFont(F(10.5, mono=False))
-            gx = r.left() + (14 if wide else (r.width() - 18) / 2)
-            p.drawText(QRectF(gx, r.top(), 18, r.height()), Qt.AlignmentFlag.AlignCenter, glyph)
+            if on or hov:
+                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.PRI_GHO if on else C.HOVER)); p.drawRoundedRect(r, 7, 7)
+            gx = r.left() + (12 if wide else (r.width() - 17) / 2)
+            theme.paint_icon(p, QRectF(gx, r.center().y() - 8.5, 17, 17), glyph,
+                             C.PRI if on else (C.TEXT if hov else C.TEXT_MED))
             if wide:
-                p.setFont(F(9.5, weight=None))
-                p.drawText(r.adjusted(40, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, label.upper())
+                p.setPen(_q(C.PRI if on else (C.WHITE if hov else C.TEXT)))
+                p.setFont(F(9.5, QFont.Weight.Medium if on else None))
+                p.drawText(r.adjusted(40, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, label)
             badge = self._badges.get(key)
             if badge:
-                p.setFont(F(6.5, mono=True))
-                bw = max(16, p.fontMetrics().horizontalAdvance(badge) + 10)
-                br = QRectF(r.right() - bw - 6, r.center().y() - 7, bw, 14) if wide else QRectF(r.right() - 16, r.top() + 2, 14, 12)
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.ACC if key == "tasks" else C.PRI))
-                p.drawRoundedRect(br, 7, 7); p.setPen(_q(C.BG))
+                p.setFont(F(8, QFont.Weight.Medium))
+                bw = max(18, p.fontMetrics().horizontalAdvance(badge) + 10)
+                br = QRectF(r.right() - bw - 7, r.center().y() - 9, bw, 18) if wide else QRectF(r.right() - 12, r.top() + 4, 8, 8)
+                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.FILL)); p.drawRoundedRect(br, br.height() / 2, br.height() / 2)
                 if wide:
-                    p.drawText(br, Qt.AlignmentFlag.AlignCenter, badge)
+                    p.setPen(_q(C.ON_FILL)); p.drawText(br, Qt.AlignmentFlag.AlignCenter, badge)
 
         self._paint_vitals(p, C, W, H, wide)
         p.end()
 
     def _paint_vitals(self, p, C, W, H, wide):
+        """Processor and memory, as two thin bars. They turn amber when it matters."""
         cpu = self._cpu[-1] if self._cpu else 0.0
+        rows = (("CPU", cpu), ("Memory", self._mem))
         if not wide:
-            for i, (v, col) in enumerate(((cpu, C.PRI), (self._mem, C.ACC2))):
-                x = W/2 - 8 + i*10
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.BORDER)); p.drawRoundedRect(QRectF(x, H - 36, 5, 26), 2, 2)
-                hh = 26*v/100; p.setBrush(_q(col)); p.drawRoundedRect(QRectF(x, H - 10 - hh, 5, hh), 2, 2)
+            for i, (_name, v) in enumerate(rows):
+                bar = QRectF(16, H - 22 + i * 8, W - 32, 3)
+                self._bar(p, C, bar, v)
             return
-        box = QRectF(10, H - 58, W - 20, 48)
-        p.setPen(QPen(_q(C.BORDER_A), 1)); p.setBrush(_q(C.PANEL2, 200)); p.drawRoundedRect(box, 8, 8)
-        p.setFont(F(6.5, mono=True)); p.setPen(_q(C.TEXT_DIM))
-        p.drawText(box.adjusted(10, 5, 0, 0), Qt.AlignmentFlag.AlignTop, f"CPU {cpu:3.0f}%")
-        p.drawText(box.adjusted(0, 5, -10, 0), Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight, f"MEM {self._mem:3.0f}%")
-        spark = QRectF(box.left() + 10, box.top() + 20, box.width() - 20, 16)
-        if len(self._cpu) > 1:
-            path = QPainterPath()
-            n = len(self._cpu)
-            for i, v in enumerate(self._cpu):
-                pt = QPointF(spark.left() + spark.width()*i/(n - 1), spark.bottom() - spark.height()*v/100)
-                path.moveTo(pt) if i == 0 else path.lineTo(pt)
-            fill = QPainterPath(path); fill.lineTo(spark.right(), spark.bottom()); fill.lineTo(spark.left(), spark.bottom()); fill.closeSubpath()
-            gg = QLinearGradient(0, spark.top(), 0, spark.bottom()); gg.setColorAt(0, _q(C.PRI, 90)); gg.setColorAt(1, _q(C.PRI, 0))
-            p.setPen(Qt.PenStyle.NoPen); p.setBrush(gg); p.drawPath(fill)
-            p.setPen(QPen(_q(C.PRI), 1.3)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawPath(path)
-        mb = QRectF(box.left() + 10, box.bottom() - 8, box.width() - 20, 3)
-        p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.BORDER)); p.drawRoundedRect(mb, 1.5, 1.5)
-        p.setBrush(_q(C.ACC2)); p.drawRoundedRect(QRectF(mb.left(), mb.top(), mb.width()*self._mem/100, 3), 1.5, 1.5)
+        p.setPen(QPen(_q(C.BORDER), 1)); p.drawLine(QPointF(12, H - 54), QPointF(W - 13, H - 54))
+        p.setFont(F(8))
+        for i, (name, v) in enumerate(rows):
+            x, w = 20 + i * (W - 28) / 2, (W - 28) / 2 - 14
+            p.setPen(_q(C.TEXT_DIM))
+            p.drawText(QRectF(x, H - 46, w, 16), Qt.AlignmentFlag.AlignVCenter, name)
+            p.setPen(_q(C.TEXT_MED))
+            p.drawText(QRectF(x, H - 46, w, 16), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, f"{v:.0f}%")
+            self._bar(p, C, QRectF(x, H - 24, w, 3), v)
+
+    @staticmethod
+    def _bar(p, C, r, v):
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.BAR_BG)); p.drawRoundedRect(r, 1.5, 1.5)
+        if v > 0:
+            p.setBrush(_q(C.RED if v > 92 else C.ACC if v > 80 else C.PRI))
+            p.drawRoundedRect(QRectF(r.left(), r.top(), max(3.0, r.width() * v / 100), r.height()), 1.5, 1.5)
 
 
 # ── command palette ─────────────────────────────────────────────────────────
@@ -279,7 +266,7 @@ class CommandPalette(QWidget):
         self._fade = 0.0
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self._edit = QLineEdit(self)
-        self._edit.setPlaceholderText("Jump to a section, run an action, or ask JARVIS…")
+        self._edit.setPlaceholderText("Go to a page, run an action, or ask a question")
         self._edit.setFrame(False)
         self._edit.textChanged.connect(self._filter)
         self._edit.installEventFilter(self)
@@ -294,7 +281,7 @@ class CommandPalette(QWidget):
         par = self.parentWidget()
         self.setGeometry(par.rect())
         self._edit.setFont(F(12))
-        self._edit.setStyleSheet(f"QLineEdit {{ background: transparent; color: {C.WHITE}; border: none; selection-background-color: {C.PRI_DIM}; }}")
+        self._edit.setStyleSheet(f"QLineEdit {{ background: transparent; color: {C.WHITE}; border: none; selection-background-color: {C.FILL}; selection-color: {C.ON_FILL}; }}")
         self._edit.clear()
         self._filter("")
         self._place()
@@ -308,19 +295,19 @@ class CommandPalette(QWidget):
     def _card(self) -> QRectF:
         W = min(560, self.width() - 60)
         rows = max(1, len(self._shown))
-        h = 58 + rows*40 + 30
+        h = 60 + rows*40 + 34
         return QRectF((self.width() - W)/2, max(40, self.height()*0.16), W, h)
 
     def _place(self) -> None:
         c = self._card()
-        self._edit.setGeometry(int(c.left() + 46), int(c.top() + 12), int(c.width() - 64), 34)
+        self._edit.setGeometry(int(c.left() + 44), int(c.top() + 11), int(c.width() - 62), 34)
 
     def _filter(self, text: str) -> None:
         text = text.strip()
         scored = [(_score(text, f"{e[2]} {e[3]}"), e) for e in self._entries]
         hits = [e for s, e in sorted(scored, key=lambda x: -x[0]) if s > 0][: self.MAX]
         if text:
-            hits = hits[: self.MAX - 1] + [("__ask", "✦", f"Ask {self._name()}: “{text}”", "send as a command")]
+            hits = hits[: self.MAX - 1] + [("__ask", "message-circle", f"Ask {self._name()}: “{text}”", "send to the assistant")]
         self._shown = hits
         self._sel = 0
         self._place()
@@ -370,7 +357,7 @@ class CommandPalette(QWidget):
 
     def _row_at(self, pos) -> int:
         c = self._card()
-        y0 = c.top() + 58
+        y0 = c.top() + 60
         if c.left() < pos.x() < c.right() and y0 <= pos.y() < y0 + len(self._shown)*40:
             return int((pos.y() - y0)//40)
         return -1
@@ -380,31 +367,33 @@ class CommandPalette(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         f = self._fade
-        p.fillRect(self.rect(), QColor(0, 3, 6, int(170*f)))
-        c = self._card().translated(0, (1 - f)*-14)
-        for k in range(4):                                   # glow halo
-            p.setPen(QPen(_q(C.PRI, int((34 - k*8)*f)), 2 + k*3)); p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(c.adjusted(-k, -k, k, k), 14 + k, 14 + k)
-        g = QLinearGradient(0, c.top(), 0, c.bottom()); g.setColorAt(0, _q(C.PANEL2, 250)); g.setColorAt(1, _q(C.DARK, 250))
-        p.setPen(QPen(_q(C.PRI_DIM, int(255*f)), 1)); p.setBrush(g); p.drawRoundedRect(c, 14, 14)
-        p.setPen(_q(C.PRI)); p.setFont(F(13))
-        p.drawText(QRectF(c.left() + 14, c.top() + 12, 26, 34), Qt.AlignmentFlag.AlignCenter, "⌕")
-        p.setPen(QPen(_q(C.BORDER), 1)); p.drawLine(QPointF(c.left() + 12, c.top() + 52), QPointF(c.right() - 12, c.top() + 52))
-        y = c.top() + 58
-        for i, (key, glyph, title, hint) in enumerate(self._shown):
-            r = QRectF(c.left() + 8, y, c.width() - 16, 36)
-            if i == self._sel:
-                gg = QLinearGradient(r.left(), 0, r.right(), 0); gg.setColorAt(0, _q(C.PRI, 60)); gg.setColorAt(1, _q(C.PRI, 8))
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(gg); p.drawRoundedRect(r, 8, 8)
-                p.setBrush(_q(C.PRI)); p.drawRoundedRect(QRectF(r.left(), r.top() + 8, 3, r.height() - 16), 1.5, 1.5)
-            p.setPen(_q(C.ACC if key == "__ask" else C.PRI)); p.setFont(F(11))
-            p.drawText(QRectF(r.left() + 10, r.top(), 26, r.height()), Qt.AlignmentFlag.AlignCenter, glyph)
-            p.setPen(_q(C.WHITE if i == self._sel else C.TEXT)); p.setFont(F(10))
-            p.drawText(r.adjusted(46, 0, -150, 0), Qt.AlignmentFlag.AlignVCenter, title)
-            p.setPen(_q(C.TEXT_DIM)); p.setFont(F(7.5, mono=True))
-            p.drawText(r.adjusted(0, 0, -12, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, hint)
+        p.fillRect(self.rect(), _q(C.SHADOW, int(110 * f)))
+        c = self._card().translated(0, (1 - f) * -10)
+        p.setOpacity(f)
+        for k in range(6):                                   # a soft shadow
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.SHADOW, 9))
+            p.drawRoundedRect(c.adjusted(-k * 2, -k * 2 + 6, k * 2, k * 2 + 6), 12 + k * 2, 12 + k * 2)
+        p.setPen(QPen(_q(C.BORDER_B), 1)); p.setBrush(_q(C.PANEL)); p.drawRoundedRect(c, 12, 12)
+        theme.paint_icon(p, QRectF(c.left() + 18, c.top() + 20, 17, 17), "search", C.TEXT_DIM)
+        p.setPen(QPen(_q(C.BORDER), 1)); p.drawLine(QPointF(c.left(), c.top() + 54), QPointF(c.right(), c.top() + 54))
+        y = c.top() + 60
+        for i, (key, glyph, title, tip) in enumerate(self._shown):
+            r = QRectF(c.left() + 8, y, c.width() - 16, 38)
+            on = i == self._sel
+            if on:
+                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.PRI_GHO)); p.drawRoundedRect(r, 7, 7)
+            theme.paint_icon(p, QRectF(r.left() + 11, r.center().y() - 8, 16, 16), glyph, C.PRI if on else C.TEXT_MED)
+            p.setPen(_q(C.WHITE if on else C.TEXT)); p.setFont(F(9.5, QFont.Weight.Medium if on else None))
+            room = r.adjusted(40, 0, -12, 0)
+            used = min(p.fontMetrics().horizontalAdvance(title), int(room.width()))
+            p.drawText(room, Qt.AlignmentFlag.AlignVCenter, p.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, int(room.width())))
+            p.setPen(_q(C.TEXT_DIM)); p.setFont(F(8.5))
+            left = int(room.width()) - used - 20
+            if left > 40:
+                p.drawText(room, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                           p.fontMetrics().elidedText(tip, Qt.TextElideMode.ElideRight, left))
             y += 40
-        p.setPen(_q(C.TEXT_DIM)); p.setFont(F(7, mono=True))
-        p.drawText(QRectF(c.left(), c.bottom() - 26, c.width(), 20), Qt.AlignmentFlag.AlignCenter,
-                   "↑↓ navigate   ⏎ open   esc close")
+        p.setPen(_q(C.TEXT_DIM)); p.setFont(F(8))
+        p.drawText(QRectF(c.left(), c.bottom() - 27, c.width(), 22), Qt.AlignmentFlag.AlignCenter,
+                   "Arrow keys to move    Enter to open    Esc to close")
         p.end()

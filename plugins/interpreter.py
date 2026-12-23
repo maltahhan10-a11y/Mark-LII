@@ -82,7 +82,7 @@ class Subtitles(QWidget):
         p.fillPath(path, QColor(4, 12, 20, 215))
         p.setPen(QColor(acc.red(), acc.green(), acc.blue(), 140)); p.drawPath(path)
         p.setFont(F(8, mono=True)); p.setPen(acc)
-        p.drawText(r.adjusted(18, 10, -18, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, "◉ LIVE INTERPRETER · " + self.pair)
+        p.drawText(r.adjusted(18, 10, -18, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, "LIVE INTERPRETER · " + self.pair)
         opt = QTextOption(Qt.AlignmentFlag.AlignHCenter); opt.setWrapMode(QTextOption.WrapMode.WordWrap)
         p.setFont(F(13)); p.setPen(QColor(200, 220, 235, 170))
         p.drawText(r.adjusted(24, 30, -24, -62), self.src[-140:] or "Listening…", opt)
