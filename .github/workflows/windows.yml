@@ -38,3 +38,19 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: venv\Scripts\python -m pytest tests -n 4 -q -p no:cacheprovider --ignore=tests/test_windows.py
+      - name: Start it for real
+        # No microphone, camera or valid key here, so it cannot talk. It must
+        # still come up, say what is missing, and stay up.
+        if: always()
+        shell: pwsh
+        run: |
+          '{"gemini_api_key": "not-a-key", "face_unlock": "auto"}' | Set-Content config/api_keys.json -Encoding utf8NoBOM
+          cmd /c start.bat
+          Start-Sleep 40
+          $log = Get-Content "$env:LOCALAPPDATA/Jarvis/Jarvis.log" -Encoding utf8
+          $log | Select-Object -First 150
+          $up = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*main.py*' })
+          "Processes: $($up.Count)"
+          if (-not $up) { throw "Jarvis is not running" }
+          if ($log -match '^Traceback') { throw "An error reached the top" }
+          $up | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

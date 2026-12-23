@@ -94,7 +94,8 @@ def scan(root: Path, budget: float = 20.0):
                     if e.is_dir(follow_symlinks=False):
                         dirs.append(Path(e.path))
                     else:
-                        tree["size"] += e.stat(follow_symlinks=False).st_blocks * 512
+                        st = e.stat(follow_symlinks=False)
+                        tree["size"] += st.st_blocks * 512 if hasattr(st, "st_blocks") else st.st_size
                 except OSError:
                     pass
     except OSError:
@@ -199,7 +200,7 @@ def run(parameters, player=None):
     if not root.exists():
         return f"There's no folder at {root}."
     if action == "free":
-        u = shutil.disk_usage("/")
+        u = shutil.disk_usage(root.anchor)
         return f"{human(u.free)} free of {human(u.total)} ({u.free / u.total:.0%})."
     tree, big, complete = _run_scan(root)
     if action == "big_files":
@@ -209,7 +210,7 @@ def run(parameters, player=None):
     png = render_png(tree, Path.home() / "Pictures" / "JARVIS" / "Disk Map.png")
     threading.Thread(target=lambda: open_path(png), daemon=True).start()
     top = "; ".join(f"{k['name']} {human(k['size'])}" for k in tree["kids"][:5])
-    u = shutil.disk_usage("/")
+    u = shutil.disk_usage(root.anchor)
     return (f"{tree['name']} uses {human(tree['size'])}{'' if complete else ' (and counting -- it is big, this is a partial scan)'}. "
             f"Largest: {top}. {human(u.free)} free on the disk. The map is open and on the Holo Desk.")
 

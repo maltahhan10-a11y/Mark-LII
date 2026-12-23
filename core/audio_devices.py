@@ -25,6 +25,7 @@ WHY THIS IS CACHED
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 
@@ -431,7 +432,9 @@ def is_bluetooth(name: str) -> bool:
     """A Bluetooth headset. Using its microphone switches the whole headset into
     hands-free (call) mode: narrowband mic audio and degraded playback."""
     n = (name or "").lower()
-    return any(h in n for h in _BT_HINTS)
+    if sys.platform == "win32" and any(w in n for w in ("realtek", "usb", "high definition", "conexant")):
+        return False                     # Windows says "Headset" for a wired one too
+    return any(h in n for h in _BT_HINTS) or "hands-free" in n
 
 
 def is_headphones(name: str) -> bool:
@@ -448,6 +451,19 @@ def default_name(kind: str) -> str:
         return ""
 
 
+def _pc_mic(sd):
+    """The laptop's own microphone, through the host API that was measured to work."""
+    want = str(_chosen_api.get("input") or "").lower()
+    apis = [str(a.get("name", "")).lower() for a in sd.query_hostapis()]
+    for i, d in enumerate(sd.query_devices()):
+        n = str(d.get("name", "")).lower()
+        if (d.get("max_input_channels", 0) > 0 and (not want or want in apis[d["hostapi"]])
+                and n.startswith(("microphone array", "internal microphone", "built-in microphone"))
+                and not is_bluetooth(n)):
+            return i, str(d["name"])
+    return None
+
+
 def builtin_mic():
     """(index, name) of the Mac's own microphone array, or None.
 
@@ -456,6 +472,8 @@ def builtin_mic():
     """
     try:
         import sounddevice as sd
+        if sys.platform == "win32":
+            return _pc_mic(sd)
         for i, d in enumerate(sd.query_devices()):
             n = str(d.get("name", "")).lower()
             if d.get("max_input_channels", 0) > 0 and (

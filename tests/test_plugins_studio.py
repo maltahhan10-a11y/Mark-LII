@@ -71,6 +71,7 @@ def test_slides_plan_is_cleaned_and_builds_html_and_pptx(out, monkeypatch):
 def test_diagrams_render_offline_and_report_syntax_errors(out):
     dg = _load("diagrams")
     res = dg.make('flowchart TD\n A["Sun"] --> B["Leaf"]\n B --> C["Sugar"]', "Leaf", "jarvis")
+    assert "error" not in res, res["error"]
     assert res["png"].exists() and res["pdf"].exists() and res["png"].with_suffix(".svg").exists()
     assert "Parse error" in dg.make("flowchart TD\n A[oops --> B", "Bad", "jarvis")["error"]
 
