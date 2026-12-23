@@ -23,21 +23,18 @@ MAX_AGENT_DEPENDENCIES = 32
 _SAFE_DEPENDENCY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-\[\],<>=!~]*$")
 # Planning is reasoning about structure; writing is code. Routed apart so
 # each gets the model suited to it. See core/models.py.
-MODEL_PLANNER    = models.for_task("text")
-MODEL_WRITER     = models.for_task("code")
+MODEL_PLANNER    = "text"
+MODEL_WRITER     = "code"
 
 def _get_api_key() -> str:
     with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
         return json.load(f)["gemini_api_key"]
 
 
-def _get_model(model_name: str):
-    from google import genai
-    _c = genai.Client(api_key=_get_api_key())
-
+def _get_model(task: str):
     class _W:
         def generate_content(self, contents):
-            return _c.models.generate_content(model=model_name, contents=contents)
+            return models.call(task, contents)
 
     return _W()
 

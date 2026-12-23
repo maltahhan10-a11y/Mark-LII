@@ -100,6 +100,16 @@ def raise_above_menubar(widget, level: int = _NS_LEVEL_OVERLAY) -> bool:
     panel, which is what it did before.
     """
     import platform
+    if platform.system() == "Windows":
+        # Above the taskbar and other always-on-top windows, without taking
+        # the keyboard from whatever the user is typing in.
+        try:
+            import ctypes
+            swp = ctypes.WinDLL("user32").SetWindowPos
+            swp.argtypes = (ctypes.c_void_p, ctypes.c_void_p) + (ctypes.c_int,) * 4 + (ctypes.c_uint,)
+            return bool(swp(int(widget.winId()), -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010))
+        except Exception:
+            return False
     if platform.system() != "Darwin":
         return False
     try:

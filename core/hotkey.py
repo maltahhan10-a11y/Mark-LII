@@ -10,6 +10,7 @@ keyboard on the machine, so the tap only recognises and hands off.
 """
 from __future__ import annotations
 
+import sys
 import threading
 
 try:
@@ -187,3 +188,8 @@ class HotkeyHub:
         self.active = True
         print(f"[Hotkey] {len(self._specs)} global hotkeys ready")
         Quartz.CFRunLoopRun()
+
+
+if sys.platform == "win32":
+    # Same two classes, on RegisterHotKey instead of an event tap.
+    from core.win.hotkeys import GlobalHotkey, HotkeyHub  # noqa: E402,F401,F811

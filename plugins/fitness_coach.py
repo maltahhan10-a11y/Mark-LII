@@ -128,13 +128,16 @@ def _session(ctx, ex: str, target: int, stop: threading.Event) -> None:
     import mediapipe as mp
     from mediapipe.tasks.python import BaseOptions, vision
     from core.gestures import camera_lease
-    from actions.screen_processor import _get_camera_index, _cv2_backend
+    from actions.screen_processor import _get_camera_index
+    from core.camera import open_camera
     run = S["run"]
     try:
         opts = vision.PoseLandmarkerOptions(base_options=BaseOptions(model_asset_path=str(_ensure_model())),
                                             running_mode=vision.RunningMode.VIDEO, num_poses=1)
         with camera_lease(), vision.PoseLandmarker.create_from_options(opts) as det:
-            cap = cv2.VideoCapture(_get_camera_index(), _cv2_backend())
+            cap = open_camera(_get_camera_index())
+            if cap is None:
+                raise RuntimeError("the camera could not be opened")
             t0 = time.monotonic()
             while not stop.is_set() and cap.isOpened():
                 ok, frame = cap.read()

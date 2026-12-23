@@ -1,7 +1,6 @@
 PyQt6
 sounddevice
 google-genai>=2.8.0
-google-generativeai
 pillow
 requests
 beautifulsoup4
@@ -29,9 +28,16 @@ cryptography
 python-multipart
 comtypes; sys_platform == "win32"
 pycaw; sys_platform == "win32"
-win10toast; sys_platform == "win32"
 pywinauto; sys_platform == "win32"
 pywin32; sys_platform == "win32"
+# Radios (Wi-Fi, Bluetooth) and "what is playing", through Windows itself.
+winrt-runtime; sys_platform == "win32"
+winrt-Windows.Foundation; sys_platform == "win32"
+winrt-Windows.Devices.Radios; sys_platform == "win32"
+winrt-Windows.Media.Control; sys_platform == "win32"
+# Subscribed calendars (calendar_ics_urls) where there is no Apple Calendar.
+icalendar; sys_platform == "win32"
+recurring-ical-events; sys_platform == "win32"
 qrcode[pil]
 httpx
 pyobjc-framework-LocalAuthentication; sys_platform == 'darwin'

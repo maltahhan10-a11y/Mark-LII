@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import io
 import json
 import re
@@ -37,7 +36,7 @@ except ImportError:
 
 from google import genai
 from google.genai import types as gtypes
-from core import models
+from core import live_config, models
 
 def _base_dir() -> Path:
     if getattr(sys, "frozen", False):
@@ -74,9 +73,9 @@ def _get_api_key() -> str:
 
 
 def _get_os() -> str:
-    return _load_config().get("os_system", "windows").lower()
+    from config import get_os
+    return get_os()
 
-_LIVE_MODEL         = models.for_task("live")
 _CHANNELS           = 1
 _RECEIVE_SAMPLE_RATE = 24_000
 _CHUNK_SIZE         = 1_024
@@ -111,21 +110,56 @@ def _compress(img_bytes: bytes, source_format: str = "PNG") -> tuple[bytes, str]
         print(f"[Vision] ⚠️  Image compress failed: {e}")
         return img_bytes, f"image/{source_format.lower()}"
 
-def _capture_screen() -> tuple[bytes, str]:
+_shooter = threading.local()          # mss keeps a handle per thread; opening one costs more than a shot
 
+
+def watched_area() -> tuple[int, int, int, int] | None:
+    """The monitor the user is working on, on Windows. None: the primary screen."""
+    if sys.platform != "win32":
+        return None
+    import os
+
+    from core.win import capture, windows
+    w = windows.foreground()
+    if w is None or w.pid == os.getpid():            # our own window says nothing about where they work
+        w = next((x for x in windows.top_level() if x.pid != os.getpid()), None)
+    return capture.monitor_of(w.hwnd if w else None)
+
+
+def _raw_screen(area=None) -> tuple[tuple[int, int], object]:
+    """((width, height), BGRA pixels) of `area` or the primary screen."""
+    if sys.platform == "win32":
+        from core.win import capture
+        f = capture.grab(area)
+        return f.size, f.pixels
     if not _MSS:
         raise RuntimeError("mss is not installed. Run: pip install mss")
+    sct = getattr(_shooter, "sct", None)
+    if sct is None:
+        sct = _shooter.sct = getattr(mss, "MSS", mss.mss)()
+    monitors = sct.monitors          # [0] = all combined, [1..n] = real screens
+    try:
+        shot = sct.grab(monitors[1] if len(monitors) > 1 else monitors[0])
+    except Exception:
+        _shooter.sct = None          # displays were changed: start over next time
+        raise
+    return shot.size, np.frombuffer(shot.raw, np.uint8).reshape(shot.height, shot.width, 4)
 
-    with getattr(mss, "MSS", mss.mss)() as sct:
-        monitors = sct.monitors          # [0] = all combined, [1..n] = real screens
-        target   = monitors[1] if len(monitors) > 1 else monitors[0]
-        shot     = sct.grab(target)
+
+def thumbnail(area=None) -> "np.ndarray":
+    """Every eighth pixel, for spotting change. Costs the capture and nothing else."""
+    _size, px = _raw_screen(area)
+    return px[4::8, 4::8, 1].copy()
+
+
+def _capture_screen() -> tuple[bytes, str]:
+    size, px = _raw_screen(watched_area())
 
     if _PIL:
         # Raw pixels straight to the downscaled JPEG: the old path encoded a
         # full Retina PNG only to decode it again (52 ms -> 27 ms per shot).
         try:
-            img = PIL.Image.frombuffer("RGB", shot.size, shot.bgra, "raw", "BGRX", 0, 1)
+            img = PIL.Image.frombuffer("RGB", tuple(size), px.tobytes(), "raw", "BGRX", 0, 1)
             if img.width >= 2 * _IMG_MAX_W:
                 img = img.reduce(2)
             img.thumbnail((_IMG_MAX_W, _IMG_MAX_H), PIL.Image.BILINEAR)
@@ -134,28 +168,26 @@ def _capture_screen() -> tuple[bytes, str]:
             return buf.getvalue(), "image/jpeg"
         except Exception as e:
             print(f"[Vision] direct capture failed ({e}); using PNG path")
-    return _compress(mss.tools.to_png(shot.rgb, shot.size), "PNG")
+    return _compress(mss.tools.to_png(px[:, :, 2::-1].tobytes(), tuple(size)), "PNG")
 
 
 def _cv2_backend() -> int:
     """Return the best OpenCV camera backend for the current OS."""
     if not _CV2:
         return 0
-    os_name = _get_os()
-    if os_name == "windows":
-        return cv2.CAP_DSHOW    
-    if os_name == "mac":
-        return cv2.CAP_AVFOUNDATION  
-    return cv2.CAP_ANY
+    from core.camera import backend
+    return backend()
 
 
 def _probe_camera(index: int, backend: int, warmup: int = 5) -> bool:
 
     if not _CV2:
         return False
-    cap = cv2.VideoCapture(index, backend)
-    if not cap.isOpened():
-        cap.release()
+    from core.camera import open_camera
+    cap = open_camera(index)
+    if cap is None or not cap.isOpened():
+        if cap is not None:
+            cap.release()
         return False
     for _ in range(warmup):
         cap.read()
@@ -206,11 +238,11 @@ def _capture_camera() -> tuple[bytes, str]:
 
 
 def _capture_camera_frame() -> tuple[bytes, str]:
+    from core.camera import open_camera
     index   = _get_camera_index()
-    backend = _cv2_backend()
-    cap     = cv2.VideoCapture(index, backend)
+    cap     = open_camera(index)
 
-    if not cap.isOpened():
+    if cap is None or not cap.isOpened():
         raise RuntimeError(f"Camera index {index} could not be opened.")
 
     for _ in range(10):
@@ -305,7 +337,7 @@ class _VisionSession:
             try:
                 print("[Vision] 🔌 Connecting...")
                 async with client.aio.live.connect(
-                    model=_LIVE_MODEL, config=config
+                    model=live_config.current(), config=config
                 ) as session:
                     self._session = session
                     self._ready_evt.set()
@@ -336,16 +368,8 @@ class _VisionSession:
                 print("[Vision] ⚠️  No session — dropping image")
                 continue
             try:
-                b64 = base64.b64encode(image_bytes).decode("ascii")
-                await self._session.send_client_content(
-                    turns={
-                        "parts": [
-                            {"inline_data": {"mime_type": mime_type, "data": b64}},
-                            {"text": user_text},
-                        ]
-                    },
-                    turn_complete=True,
-                )
+                await live_config.send_text(self._session, live_config.current(), user_text,
+                                            image=image_bytes, mime=mime_type)
                 print(f"[Vision] 📤 Sent {len(image_bytes):,} bytes — '{user_text[:60]}'")
             except Exception as e:
                 print(f"[Vision] ⚠️  Send error: {e}")

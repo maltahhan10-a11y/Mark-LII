@@ -8,6 +8,7 @@ speech), so nothing here blocks or polls.
 from __future__ import annotations
 
 from core import scheduler as sch
+from core.timefmt import strf
 from core.scheduler import clock_text, fmt_duration, parse_clock
 
 
@@ -29,7 +30,7 @@ def _describe(it, now: float) -> str:
         ph = it.data.get("phase", "work").replace("_", " ")
         return f"focus ({ph}, cycle {it.data.get('done', 0) + (ph == 'work')} of {it.data.get('cycles')}): {fmt_duration(it.remaining(now))} left"
     rep = f", {it.repeat}" if it.repeat else ""
-    return f"{it.label} ({it.kind}) at {sch.datetime.fromtimestamp(it.due).strftime('%a %-I:%M %p')}{rep}"
+    return f"{it.label} ({it.kind}) at {strf(sch.datetime.fromtimestamp(it.due), '%a %-I:%M %p')}{rep}"
 
 
 def timer(parameters: dict | None = None, player=None) -> str:
@@ -53,7 +54,7 @@ def timer(parameters: dict | None = None, player=None) -> str:
         it = s.add_alarm(*hm, label or "Alarm", p.get("repeat", ""))
         when = sch.datetime.fromtimestamp(it.due)
         rep = f", repeating {it.repeat}" if it.repeat else ""
-        return f"Alarm set for {when.strftime('%-I:%M %p on %A')}{rep} -- {fmt_duration(it.due - now)} from now."
+        return f"Alarm set for {strf(when, '%-I:%M %p on %A')}{rep} -- {fmt_duration(it.due - now)} from now."
 
     if action == "list":
         its = s.items()

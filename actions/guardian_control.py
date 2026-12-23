@@ -33,11 +33,19 @@ def guardian_control(parameters: dict, player=None, source: str = "local") -> st
             return guardian.learn_owner(say=lambda t: _speak(t))
         except Exception as exc:
             return f"I couldn't use the camera: {exc}"
+    if action in ("connect_telegram", "telegram", "connect_phone"):
+        from core import telegram
+
+        def show(code: str) -> None:
+            if player is not None:
+                player.write_log(f"SYS: Send {code} to your Telegram bot to connect it.")
+                player.notify("Connect Telegram", f"Send {code} to your bot.", key="telegram", timeout=120)
+        return telegram.pair(show)
     if action in ("lock", "lock_screen"):
         return guardian.lock_screen(params.get("reason") or f"asked ({source})")
     if action in ("unlock", "allow", "let_them_in", "open"):
         if not guardian.state.locked:
-            return "The Mac isn't locked."
+            return f"The {guardian.MACHINE} isn't locked."
         return guardian.unlock_screen(f"owner ({source})")
     if action in ("deny", "keep_locked"):
         if not guardian.state.locked:

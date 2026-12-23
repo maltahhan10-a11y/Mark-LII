@@ -75,6 +75,8 @@ _LEFT_W  = 148
 _RIGHT_W = 320
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
+from config import OWNER_CHECK  # noqa: E402
+from core.timefmt import strf  # noqa: E402
 
 
 class C:
@@ -2771,7 +2773,7 @@ class MemoryOverlay(_HudOverlay):
             ilay.setContentsMargins(8, 8, 8, 8); ilay.setSpacing(10)
             for iso, day in days:
                 try:
-                    when = datetime.strptime(iso, "%Y-%m-%d").strftime("%A %-d %B %Y")
+                    when = strf(datetime.strptime(iso, "%Y-%m-%d"), "%A %-d %B %Y")
                 except ValueError:
                     when = iso
                 eps = "".join(f"<br><span style='color:{C.TEXT_DIM}'>{e.get('time', '')}</span> "
@@ -2867,7 +2869,7 @@ class RemoteKeyOverlay(QWidget):
 
         self._update_qr(auto_login_url)
 
-        lay.addWidget(_lbl("Scan with your iPhone camera — then approve the pairing here (Touch ID)", 8, color=C.TEXT_DIM))
+        lay.addWidget(_lbl(f"Scan with your phone's camera — then approve the pairing here ({OWNER_CHECK})", 8, color=C.TEXT_DIM))
 
         sep2 = QFrame(); sep2.setFrameShape(QFrame.Shape.HLine)
         sep2.setStyleSheet(f"color: {C.BORDER}; margin: 1px 0;")
@@ -3897,7 +3899,8 @@ class MainWindow(QMainWindow):
     def _palette_entries(self) -> list[tuple]:
         glyphs = {k: g for _grp, items in __import__("hub_nav").GROUPS for k, g, _l in items}
         out = [(key, glyphs.get(key, "◦"), label.title(), desc) for key, label, desc in self.SECTIONS]
-        out += [(f"act:{k}", g, t, h) for k, g, t, h in self._ACTIONS]
+        from core.shortcuts import hint
+        out += [(f"act:{k}", g, t, hint(h)) for k, g, t, h in self._ACTIONS]
         # Every example phrase from the Skills tab: type "timer" in ⌘K, run it.
         from hub_skills import CATALOGUE
         out += [(f"say:{ex}", glyph, ex, name) for _t, name, glyph, _c, _b, exs in CATALOGUE for ex in exs]
@@ -4950,18 +4953,13 @@ class MainWindow(QMainWindow):
                 cam_idx = int(cfg.get("camera_index", 0))
             except Exception:
                 pass
-            try:
-                backend = cv2.CAP_DSHOW if _OS == "Windows" else cv2.CAP_ANY
-            except AttributeError:
-                backend = 0
             # The gesture engine holds the webcam for the life of the process;
             # borrow it for the duration of the stream and hand it straight back.
             lease = camera_lease()
             lease.__enter__()
-            cap = cv2.VideoCapture(cam_idx, backend)
-            if not cap.isOpened():
-                cap = cv2.VideoCapture(0)
-            if not cap.isOpened():
+            from core.camera import open_camera
+            cap = open_camera(cam_idx) or open_camera(0)
+            if cap is None:
                 return
             # warm-up frames
             for _ in range(5):

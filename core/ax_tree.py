@@ -10,12 +10,15 @@ hundred milliseconds, bounded by a time budget.
 Chromium/Electron apps (Teams, Chrome, Slack, VS Code) hide their web
 content from accessibility until asked; `AXManualAccessibility` asks.
 
+On Windows the same picture comes from UI Automation (core/win/uia.py).
+
 snapshot() never raises: with no permission, no pyobjc, or an app that
 exposes nothing, it returns an empty Snapshot and the operator carries on
 from pixels alone.
 """
 from __future__ import annotations
 
+import sys
 import time
 from dataclasses import dataclass, field
 
@@ -113,6 +116,10 @@ def _clean(s) -> str:
 
 
 def frontmost() -> tuple[int, str]:
+    if sys.platform == "win32":
+        from core.win import windows
+        w = windows.foreground()
+        return (w.pid, windows.app_name(w)) if w else (0, "")
     if not _OK:
         return 0, ""
     app = NSWorkspace.sharedWorkspace().frontmostApplication()
@@ -122,6 +129,9 @@ def frontmost() -> tuple[int, str]:
 def snapshot(budget_s: float = 0.45, max_elements: int = 110, screen: tuple[int, int] | None = None) -> Snapshot:
     """Interactive elements and visible text of the frontmost app's focused window."""
     snap = Snapshot()
+    if sys.platform == "win32":
+        from core.win import uia                             # UI Automation, same roles and frames
+        return uia.snapshot(budget_s, max_elements, snap)
     if not _OK:
         return snap
     t0 = time.perf_counter()

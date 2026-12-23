@@ -17,6 +17,7 @@ starts its feed in showEvent and stops it in hideEvent.
 """
 from __future__ import annotations
 
+import sys
 import time
 from collections import deque
 
@@ -94,6 +95,7 @@ class ScreenView(QWidget):
         self._tmr.timeout.connect(self._grab)
         self._seen_sig.connect(self._on_seen)
         self._win_id: int | None = None
+        self._hidden_from_capture = False
         self._grab_ms = 0.0
 
     # -- feeds ---------------------------------------------------------------
@@ -142,6 +144,10 @@ class ScreenView(QWidget):
             return
         t0 = time.perf_counter()
         img = None
+        if sys.platform == "win32" and not self._hidden_from_capture:
+            # The hub leaves itself out of captures, or it would film itself.
+            from core.win import windows
+            self._hidden_from_capture = windows.not_captured(int(self.window().winId()))
         try:
             import Quartz
             wid = self._window_number() or 0

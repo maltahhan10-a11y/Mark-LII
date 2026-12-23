@@ -226,13 +226,10 @@ def _gemini_headlines(n: int = 5) -> tuple[list[str], str]:
     Returns (headline_list, raw_text_for_display).
     """
     import re
-    from google import genai
 
-    client = genai.Client(api_key=_get_api_key())
-    response = client.models.generate_content(
-        model=models.for_task("search"),
-        contents=f"Current world news: {n} headlines. Numbered list, titles only.",
-        config={"tools": [{"google_search": {}}]},
+    response = models.call(
+        "search", f"Current world news: {n} headlines. Numbered list, titles only.",
+        {"tools": [{"google_search": {}}]}, level="MINIMAL",
     )
 
     raw = ""

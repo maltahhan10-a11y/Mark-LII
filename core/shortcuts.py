@@ -10,6 +10,8 @@ Config keys (all optional; missing means default):
 """
 from __future__ import annotations
 
+import sys
+
 from core.hotkey import KEYCODES, parse
 
 # (id, label, default combo, group). Defaults sit on Control+Option so they
@@ -34,6 +36,9 @@ ACTIONS: tuple[tuple[str, str, str, str], ...] = (
 )
 IDS = tuple(a[0] for a in ACTIONS)
 DEFAULTS = {a[0]: a[2] for a in ACTIONS}
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    DEFAULTS["ask"] = "ctrl+alt+space"               # Alt+Space opens the window menu there
 LABELS = {a[0]: a[1] for a in ACTIONS}
 
 MUTE_MODES = (("toggle", "Toggle", "Press once to mute, again to unmute"),
@@ -51,7 +56,25 @@ _MOD_NAME = {"Control": "ctrl", "Alternate": "alt", "Shift": "shift", "Command":
 _GLYPH = {"ctrl": "⌃", "alt": "⌥", "shift": "⇧", "cmd": "⌘"}
 _KEY_GLYPH = {"space": "Space", "return": "↩", "tab": "⇥", "escape": "⎋", "delete": "⌫",
               "left": "←", "right": "→", "up": "↑", "down": "↓", "minus": "-", "equal": "="}
+# On a PC keys are written out, and "delete" is the key marked Backspace.
+_WIN_MOD = {"ctrl": "Ctrl", "alt": "Alt", "shift": "Shift", "cmd": "Win"}
+_WIN_KEY = {"return": "Enter", "escape": "Esc", "delete": "Backspace", "minus": "-", "equal": "="}
 _FKEYS = {f"f{i}" for i in range(1, 13)}
+
+
+_WIN_RESERVED = {"alt+tab", "alt+f4", "alt+space", "alt+escape", "ctrl+escape", "ctrl+shift+escape", "f12",
+                 "cmd+l", "cmd+d", "cmd+e", "cmd+r", "cmd+tab", "cmd+space", "cmd+v", "cmd+i"}
+
+
+def hint(glyphs: str) -> str:
+    """A Mac shortcut hint ('⌘⇧M') as this machine writes it ('Ctrl+Shift+M').
+    In-window shortcuts use Command on a Mac and Ctrl on a PC."""
+    if not WINDOWS or not glyphs:
+        return glyphs
+    names = {"⌘": "Ctrl", "⌃": "Ctrl", "⌥": "Alt", "⇧": "Shift"}
+    mods = [names[ch] for ch in glyphs if ch in names]
+    key = "".join(ch for ch in glyphs if ch not in names)
+    return "+".join(dict.fromkeys(mods + [{"⌫": "Backspace", "space": "Space"}.get(key, key)]))
 
 
 def normalise(combo: str) -> str:
@@ -71,6 +94,8 @@ def pretty(combo: str) -> str:
     if not c:
         return ""
     *mods, key = c.split("+")
+    if WINDOWS:
+        return "+".join([_WIN_MOD[m] for m in mods] + [_WIN_KEY.get(key, key.capitalize())])
     return "".join(_GLYPH[m] for m in mods) + _KEY_GLYPH.get(key, key.upper())
 
 
@@ -83,9 +108,13 @@ def validate(combo: str) -> str:
         return "Not a key JARVIS can bind."
     *mods, key = c.split("+")
     if not mods and key not in _FKEYS:
-        return "Add a modifier (⌃ ⌥ ⇧ ⌘) so normal typing is never captured."
+        return f"Add a modifier ({'Ctrl, Alt, Shift or Win' if WINDOWS else '⌃ ⌥ ⇧ ⌘'}) so normal typing is never captured."
     if mods == ["shift"] and key not in _FKEYS:
-        return "Shift alone just types capitals -- add ⌃, ⌥ or ⌘."
+        return f"Shift alone just types capitals -- add {'Ctrl, Alt or Win' if WINDOWS else '⌃, ⌥ or ⌘'}."
+    if WINDOWS:
+        if c in _WIN_RESERVED or (mods == ["ctrl"] and key in "cvxzaswfnpt"):
+            return "That one is reserved by Windows / every app."
+        return ""
     if c in ("cmd+c", "cmd+v", "cmd+x", "cmd+z", "cmd+a", "cmd+q", "cmd+w", "cmd+tab", "cmd+space"):
         return "That one is reserved by macOS / every app."
     return ""

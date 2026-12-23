@@ -29,6 +29,9 @@ def _on_battery() -> bool:
 
 
 def _low_power() -> bool:
+    if sys.platform == "win32":
+        from core.win import system
+        return system.battery_saver()
     if sys.platform != "darwin":
         return False
     try:
@@ -44,6 +47,9 @@ def _low_power() -> bool:
 
 def _screen_off() -> bool:
     """Locked, or the main display asleep."""
+    if sys.platform == "win32":
+        from core.win import system
+        return system.is_locked() is True
     if sys.platform != "darwin":
         return False
     try:

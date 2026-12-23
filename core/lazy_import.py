@@ -16,7 +16,13 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import sys
 import threading
+
+if sys.platform == "win32":
+    # Same calls, straight to SendInput (see core/win/pag.py).
+    from core.win import pag as _pag
+    sys.modules.setdefault("pyautogui", _pag)
 
 
 def available(module: str) -> bool:

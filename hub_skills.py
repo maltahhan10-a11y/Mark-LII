@@ -14,6 +14,7 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
+from core.shortcuts import DEFAULTS, pretty
 from hub_cards import FlowLayout, GlassCard, button, label, line_edit, qc, rgba, scroll_qss
 from hub_fonts import F
 
@@ -33,7 +34,7 @@ CATALOGUE: tuple[tuple[str, str, str, str, str, tuple[str, ...]], ...] = (
      ("Make a note: chemistry test on Friday", "Find my note about the trip")),
     ("todoist_control", "Todoist", "✓", "Everyday", "Tasks with due dates and priorities in Todoist.",
      ("Add 'buy milk' to Todoist for tonight",)),
-    ("highlight", "Ask about a selection", "✎", "Everyday", "Highlight text anywhere, then ask. Or press ⌥Space.",
+    ("highlight", "Ask about a selection", "✎", "Everyday", "Highlight text anywhere, then ask. Or press " + pretty(DEFAULTS["ask"]) + ".",
      ("Explain what I highlighted", "Summarise the selected text")),
 
     ("open_app", "Open apps", "⧉", "Computer", "Launch any app by name.", ("Open Spotify", "Open Visual Studio Code")),
@@ -98,7 +99,7 @@ CATALOGUE: tuple[tuple[str, str, str, str, str, tuple[str, ...]], ...] = (
      ("What did we do yesterday?", "What did we work on on October 5th?", "When did we work on the essay?")),
     ("face_id", "Face ID", "☺", "Personal", "Recognises you (and people you enrol) at the camera.",
      ("Who am I?", "Scan nearby faces")),
-    ("guardian", "Guardian", "🛡", "Personal", "Locks the Mac when someone else sits down.",
+    ("guardian", "Guardian", "🛡", "Personal", "Locks the computer when someone else sits down.",
      ("Lock my Mac", "Who's at my computer?")),
     ("voice_lock", "Voice lock", "🎙", "Personal", "Only your voice gets through to JARVIS.",
      ("Learn my voice", "Turn off voice lock")),

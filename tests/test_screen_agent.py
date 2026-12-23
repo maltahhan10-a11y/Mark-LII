@@ -6,6 +6,7 @@ where it should (done, ask, irreversible, stop, cap), and nothing that
 sends, buys or deletes is clicked without the user having said yes.
 """
 import sys
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -30,6 +31,14 @@ class _Fake:
             self.prompts.append(prompt)
             return self.replies.pop(0) if self.replies else '{"action": "fail", "text": "out of script"}'
         monkeypatch.setattr(sa, "_ask", ask)
+        # The takeover reads its reply as it is written: a few characters at a time here.
+        monkeypatch.setattr(sa, "_stream", lambda task, data, mime, prompt, level: (
+            lambda t: (t[i:i + 7] for i in range(0, len(t), 7)))(ask(task, data, mime, prompt)))
+        monkeypatch.setattr(sa, "_controls", lambda: self.snap)
+        monkeypatch.setattr(sa, "_unreachable", lambda: "")
+        monkeypatch.setattr(sa, "_WIN", False)
+        monkeypatch.setattr(sa, "pyautogui", types.SimpleNamespace())
+        self.snap = None
 
         monkeypatch.setattr(cc, "_click", lambda x=None, y=None, button="left", clicks=1:
                             self.did.append(("click", x, y, button, clicks)) or "ok")
@@ -44,6 +53,7 @@ class _Fake:
 
 
 def test_grid_points_map_onto_the_logical_screen(monkeypatch):
+    monkeypatch.setattr(sa, "_view", None)
     monkeypatch.setattr(sa, "_screen_size", lambda: (1440, 900))
     assert sa.to_screen(0, 0) == (0, 0)
     assert sa.to_screen(500, 500) == (720, 450)
@@ -116,8 +126,8 @@ def test_stop_cuts_the_loop_off(monkeypatch):
     ])
     orig = sa._execute
 
-    def execute_then_stop(step):
-        r = orig(step)
+    def execute_then_stop(step, snap=None):
+        r = orig(step, snap)
         sa.stop()
         return r
     monkeypatch.setattr(sa, "_execute", execute_then_stop)
@@ -171,3 +181,87 @@ def test_screen_find_uses_the_grid_too(monkeypatch):
     assert cc._screen_find("the button") == (720, 899)
     monkeypatch.setattr(sa, "_ask", lambda *a, **k: "NOT_FOUND")
     assert cc._screen_find("the button") is None
+
+
+# ── several steps in one reply ──────────────────────────────────────────────
+
+def _snapshot(*labels):
+    from core.ax_tree import Element, Snapshot
+    return Snapshot(app="App", window="Window", elements=[
+        Element(i, "AXButton", label, 100.0 * i, 50.0, 40.0, 20.0) for i, label in enumerate(labels, 1)])
+
+
+def test_a_plan_runs_in_one_look(monkeypatch):
+    f = _Fake(monkeypatch, [
+        '{"thought": "search box", "action": "click", "id": 1}\n'
+        '{"thought": "query", "action": "type", "text": "cats {and} \\"dogs\\"", "enter": true}\n',
+        '{"thought": "results", "action": "done", "text": "Searched."}',
+    ])
+    f.snap = _snapshot("Search")
+    assert sa.do("search for cats").startswith("Done.")
+    assert f.did == [("click", 120, 60, "left", 1), ("type", 'cats {and} "dogs"'), ("press", "enter")]
+    assert len(f.prompts) == 2 and "[1] button 'Search'" in f.prompts[0]
+
+
+def test_steps_start_before_the_reply_ends():
+    seen = []
+
+    def slow():
+        yield '[{"action": "press", '
+        yield '"key": "a"}, '
+        seen.append("still writing")
+        yield '{"action": "press", "key": "b"}]'
+    steps = sa.steps_in(slow())
+    assert next(steps)["key"] == "a" and seen == []
+    assert next(steps)["key"] == "b"
+
+
+def test_a_wrapped_plan_is_unwrapped():
+    text = '```json\n{"actions": [{"action": "press", "key": "a"}, {"action": "done"}]}\n```'
+    assert [s["action"] for s in sa.steps_in([text])] == ["press", "done"]
+
+
+def test_done_in_the_same_breath_is_checked_first(monkeypatch):
+    f = _Fake(monkeypatch, [
+        '{"thought": "save", "action": "hotkey", "keys": "ctrl+s"}{"action": "done", "text": "Saved."}',
+        '{"thought": "a dialog is open", "action": "press", "key": "enter"}',
+        '{"thought": "saved", "action": "done", "text": "Saved for real."}',
+    ])
+    assert sa.do("save it") == "Done. Saved for real."
+    assert len(f.did) == 2
+
+
+def test_the_label_on_the_button_counts_not_only_the_thought(monkeypatch):
+    f = _Fake(monkeypatch, ['{"thought": "carry on", "action": "click", "id": 2}'])
+    f.snap = _snapshot("Cancel", "Delete everything")
+    out = sa.do("tidy up")
+    assert out.startswith("[NEEDS_USER]") and "Delete everything" in out and f.did == []
+
+
+def test_a_plan_is_dropped_when_the_screen_changes_under_it(monkeypatch):
+    f = _Fake(monkeypatch, [
+        '{"action": "click", "x": 1, "y": 1}{"action": "click", "x": 500, "y": 500}',
+        '{"action": "done", "text": "ok"}',
+    ])
+    import numpy as np
+    monkeypatch.setattr(sa, "STEP_SETTLE_S", 0.1)
+    monkeypatch.setattr(sa, "_thumb", lambda: np.full((9, 9), 200 if f.did else 0, np.uint8))
+    assert sa.do("x").startswith("Done.")
+    assert len(f.did) == 1 and "plan was dropped" in f.prompts[1]
+
+
+def test_two_steps_without_effect_bring_in_the_stronger_model(monkeypatch):
+    f = _Fake(monkeypatch, ['{"action": "click", "x": 1, "y": 1}'] * 2 + ['{"action": "done", "text": "ok"}'])
+    import numpy as np
+    used, inner = [], sa._stream
+    monkeypatch.setattr(sa, "_stream", lambda task, *a: used.append(task) or inner(task, *a))
+    monkeypatch.setattr(sa, "STEP_SETTLE_S", 0.06)
+    monkeypatch.setattr(sa, "_thumb", lambda: np.zeros((9, 9), np.uint8))
+    sa.do("x")
+    assert used == ["operate", "operate", "operate_hard"] and "nothing on screen changed" in f.prompts[-1]
+
+
+def test_points_follow_the_watched_monitor(monkeypatch):
+    monkeypatch.setattr(sa, "_view", (-1920, 200, 1920, 1080))
+    assert sa.to_screen(0, 0) == (-1920, 200)
+    assert sa.to_screen(500, 500) == (-960, 740)

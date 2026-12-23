@@ -25,6 +25,14 @@ the password so nobody has to.
 While the machine is locked, the local microphone is ignored and every tool
 except this one is refused; a stranger who sat down cannot talk their way
 in, and the phone is the only way back.
+
+On Windows the same rules hold with Windows' own parts. Face ID
+(core/face_unlock.py) takes the place of Touch ID and opens Jarvis at start-up.
+No program may type into the Windows lock screen, so the lock is a curtain of
+our own (core/win/curtain.py) that a face or the phone can lift; closing it any
+other way, or answering DENY, locks Windows itself. `guardian_lock: "windows"`
+in the config uses the Windows lock from the start, and then only signing in
+at the PC opens it. Telegram and the dashboard take the place of iMessage.
 """
 from __future__ import annotations
 
@@ -39,9 +47,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from config import MACHINE
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 KEYCHAIN_SERVICE = "MarkLII"
+_WIN = sys.platform == "win32"
 
 SCAN_SECONDS = 20.0          # how long the start-up scan waits for the owner
 SCAN_EVERY = 2.5             # seconds between looks
@@ -124,8 +135,14 @@ class State:
     reason: str = ""
     asked_at: float = 0.0            # when the owner was asked on the phone
     owner_score: float = 0.0         # best match against the owner on the last look
+    checking: bool = False           # Face ID is still deciding whether to open (Windows)
     log: Callable[[str], None] = field(default=lambda m: print(f"[Guardian] {m}"))
     notify: Callable[[dict], None] | None = None   # dashboard push
+
+    @property
+    def held(self) -> bool:
+        """Nobody has been let in yet: no microphone, no tools."""
+        return self.locked or self.checking
 
 
 state = State()
@@ -143,18 +160,9 @@ def _say(msg: str) -> None:
 
 def _owner_score(engine, embedding) -> float:
     """How closely this face matches any stored view of the owner."""
-    import numpy as np
-    from actions import face_id as fid
-
-    cv2 = engine["cv2"]
-    people = fid._load_faces()
-    best = 0.0
-    for name in owner_faces():
-        for sample in people.get(name, []):
-            known = np.array(sample, dtype=np.float32).reshape(1, -1)
-            best = max(best, float(engine["recognizer"].match(
-                embedding, known, cv2.FaceRecognizerSF_FR_COSINE)))
-    return best
+    from core import face_unlock
+    views = face_unlock.owner_views()
+    return 0.0 if views is None else max(0.0, face_unlock.score(embedding, views))
 
 
 def look() -> tuple[list[str], bytes | None]:
@@ -198,7 +206,10 @@ def owner_present(names: list[str]) -> bool:
 # ── locking and unlocking ───────────────────────────────────────────────────
 
 def screen_is_locked() -> bool | None:
-    """What macOS says: True locked, False not, None if it cannot be asked."""
+    """What the system says: True locked, False not, None if it cannot be asked."""
+    if _WIN:
+        from core.win import system
+        return True if _curtain_up() else system.is_locked()
     if sys.platform != "darwin":
         return None
     try:
@@ -224,6 +235,8 @@ _CGSESSION = ("/System/Library/CoreServices/Menu Extras/User.menu/Contents/"
 
 def _try_lock() -> bool:
     """Lock the screen by whichever means this Mac honours, and verify."""
+    if _WIN:
+        return _lock_windows()
     attempts = (
         ["osascript", "-e",
          'tell application "System Events" to keystroke "q" using {command down, control down}'],
@@ -245,7 +258,7 @@ def lock_screen(reason: str = "") -> str:
     with _lock:
         state.locked = True
         state.reason = reason
-    hard = _try_lock() if sys.platform == "darwin" else False
+    hard = _try_lock() if sys.platform == "darwin" or _WIN else False
     if hard:
         _say(f"locked ({reason or 'requested'})")
         _watch_for_keyboard_unlock()
@@ -254,7 +267,7 @@ def lock_screen(reason: str = "") -> str:
         # setting is off). The guardian still holds: the microphone is dropped
         # and every tool refuses until the owner clears it from the phone.
         _say(f"could not lock the screen -- holding Jarvis instead ({reason or 'requested'}). "
-             "Grant Accessibility permission, or turn on 'require password immediately'.")
+             + ("" if _WIN else "Grant Accessibility permission, or turn on 'require password immediately'."))
     _push({"type": "guardian", "state": "locked", "reason": reason, "hard": hard})
     return "Locked." if hard else "I couldn't lock the screen, but I'm holding everything until you clear me."
 
@@ -262,6 +275,9 @@ def lock_screen(reason: str = "") -> str:
 def _watch_for_keyboard_unlock() -> None:
     """The owner typing their password at the Mac is as good as ALLOW."""
     def _run():
+        if _WIN:
+            _watch_windows_sign_in()
+            return
         while True:
             time.sleep(3.0)
             with _lock:
@@ -276,6 +292,134 @@ def _watch_for_keyboard_unlock() -> None:
                 _push({"type": "guardian", "state": "unlocked", "by": "keyboard"})
                 return
     threading.Thread(target=_run, daemon=True, name="guardian-watch").start()
+
+
+# ── the lock on Windows ─────────────────────────────────────────────────────
+
+_curtain = None                      # core.win.curtain.Curtain while it is drawn
+_face_busy = threading.Lock()        # one Face ID attempt at a time
+_failed_faces = 0
+MAX_FAILED_FACES = 5                 # then the PC goes to the Windows lock screen
+
+
+def _curtain_up() -> bool:
+    c = _curtain
+    return c is not None and c.up
+
+
+def _curtain_say(text: str) -> None:
+    if _curtain_up():
+        _curtain.say(text)
+
+
+def _lock_windows() -> bool:
+    """Draw the curtain, or lock Windows itself when that is what the owner
+    chose or the curtain would not come up."""
+    global _curtain, _failed_faces
+    if _curtain_up():
+        return True
+    _failed_faces = 0
+    if str(_cfg().get("guardian_lock") or "curtain").lower() != "windows":
+        try:
+            from core.win.curtain import Curtain
+            c = Curtain(on_face=_face_button, on_broken=_curtain_broken)
+            if c.close_over("Look at the camera, or answer on your phone."):
+                _curtain = c
+                return True
+        except Exception as exc:
+            _say(f"the lock window did not open ({exc}); locking Windows instead")
+    return _windows_lock_screen()
+
+
+def _windows_lock_screen() -> bool:
+    from core.win import system
+    return bool(system.is_locked() or (system.lock_workstation()
+                                       and system.wait_until(system.is_locked, 6.0)))
+
+
+def _curtain_broken(why: str) -> None:
+    global _curtain
+    _curtain = None
+    with _lock:
+        if not state.locked:
+            return
+    _say(f"{why}; Windows is locked")
+    _windows_lock_screen()
+
+
+def escalate() -> None:
+    """From the curtain to the real lock screen, which no phone can open."""
+    global _curtain
+    c = _curtain
+    if _windows_lock_screen() and c is not None:
+        _curtain = None
+        c.lift()
+
+
+def _face_button() -> None:
+    """'Unlock with Face ID' was pressed on the curtain."""
+    global _failed_faces
+    from core import face_unlock
+    if not _face_busy.acquire(blocking=False):
+        return
+    try:
+        _curtain_say("Look at the camera.")
+        got = face_unlock.authenticate(f"Unlock {MACHINE}", timeout=25.0, say=_curtain_say)
+        if got.ok:
+            unlock_screen("owner (Face ID)")
+            return
+        _failed_faces += 1
+        _say(f"Face ID did not match: {got.detail}")
+        if _failed_faces >= MAX_FAILED_FACES:
+            escalate()
+        elif got.method:
+            _curtain_say("That didn't match. Try again, answer on your phone, or use Windows sign-in.")
+        else:
+            _curtain_say("Face ID isn't set up here. Answer on your phone, or use Windows sign-in.")
+    finally:
+        _face_busy.release()
+
+
+def _watch_windows_sign_in() -> None:
+    """Signing in to Windows is as good as ALLOW. It only counts after the real
+    lock screen has been seen: a curtain that vanished is not a sign-in."""
+    from core.win import system
+    was_locked = False
+    while True:
+        time.sleep(1.0)
+        with _lock:
+            if not state.locked:
+                return
+        if _curtain_up():
+            continue
+        now = system.is_locked()
+        if now:
+            was_locked = True
+        elif now is False and was_locked:
+            _cleared("Windows sign-in")
+            return
+
+
+def _cleared(who: str) -> None:
+    with _lock:
+        state.locked = False
+        state.verified = True
+        state.reason = ""
+    _say(f"unlocked by {who}")
+    _push({"type": "guardian", "state": "unlocked", "by": who})
+
+
+def _unlock_windows(who: str) -> str:
+    global _curtain
+    from core.win import system
+    if system.is_locked():
+        return ("Windows itself is locked, and Windows lets nobody unlock that from outside. "
+                "Sign in at the PC with your face, fingerprint or PIN.")
+    c, _curtain = _curtain, None
+    _cleared(who)                    # before the curtain lifts, so its end is not read as a break-in
+    if c is not None:
+        c.lift()
+    return "Unlocked."
 
 
 def keychain_password() -> str:
@@ -299,6 +443,8 @@ def has_password() -> bool:
 
 def unlock_screen(who: str = "owner") -> str:
     """Wake the display and type the password. Needs Accessibility permission."""
+    if _WIN:
+        return _unlock_windows(who)
     pw = keychain_password()
     if not pw:
         return ("No password is stored, so I can't unlock the Mac. Put it in the "
@@ -341,7 +487,17 @@ def _push(msg: dict) -> None:
 
 
 def notify_owner(text: str, image: bytes | None = None) -> bool:
-    """iMessage the owner's phone. Returns whether a message was sent."""
+    """Message the owner's phone. Returns whether a message was sent."""
+    from core import telegram
+    if telegram.configured():
+        try:
+            return telegram.send(text, image, ask="ALLOW" in text)
+        except Exception as exc:
+            _say(str(exc))
+            return False
+    if sys.platform != "darwin":
+        _say("no way to message your phone yet -- say 'connect my Telegram'")
+        return False
     phone = owner_phone()
     if not phone:
         _say("no owner phone configured (owner_phone in config, or contact 'me')")
@@ -381,7 +537,13 @@ def _send_file(to: str, path: Path) -> None:
 
 
 def _owner_reply_since(t0: float) -> str | None:
-    """The owner's most recent iMessage newer than `t0`, if any."""
+    """The owner's most recent message newer than `t0`, if any."""
+    from core import telegram
+    if telegram.configured():
+        try:
+            return telegram.reply_since(t0)
+        except Exception:
+            return None
     phone = owner_phone()
     if not phone:
         return None
@@ -419,7 +581,7 @@ def wait_for_decision(timeout: float | None = None) -> str:
     touch = {"ok": False}
     try:
         from core import touch_id
-        if touch_id.available() and not screen_is_locked():
+        if not _WIN and touch_id.available() and not screen_is_locked():
             def _t():
                 touch["ok"] = touch_id.verify("unlock JARVIS", timeout=timeout)
             threading.Thread(target=_t, daemon=True, name="guardian-touchid").start()
@@ -452,13 +614,29 @@ def wait_for_decision(timeout: float | None = None) -> str:
 
 
 def _owner_in_view() -> bool:
+    if _WIN and not _curtain_up():
+        return False                 # Windows' own lock screen looks for the face itself
     try:
         names, _ = look()
     except Exception:
         return False
     if names:
         state.last_seen = ", ".join(names)
-    return owner_present(names)
+    if not owner_present(names):
+        return False
+    if not _WIN:
+        return True
+    # A look says it resembles the owner. Opening the PC takes the full check.
+    from core import face_unlock
+    if not _face_busy.acquire(blocking=False):
+        return False
+    try:
+        got = face_unlock.authenticate(f"Unlock {MACHINE}", timeout=15.0, say=_curtain_say)
+        if not got.ok:
+            _curtain_say("Look at the camera, or answer on your phone.")
+        return got.ok
+    finally:
+        _face_busy.release()
 
 
 def learn_owner(seconds: float = 8.0, say: Callable[[str], None] | None = None) -> str:
@@ -475,18 +653,23 @@ def learn_owner(seconds: float = 8.0, say: Callable[[str], None] | None = None) 
         return "Set owner_name in the config first."
     cues = ["Look at the camera.", "Turn your head a little to the left.",
             "And to the right.", "Tilt your chin up, then down.", "Lean back a bit."]
+    from core import face_unlock
+    if _WIN:
+        refused = face_unlock.may_enrol()
+        if refused:
+            return refused
     people = fid._load_faces()
     samples = []
     t0 = time.time()
     i = 0
-    while time.time() - t0 < seconds:
+    # One camera session for the whole enrolment, not one per view.
+    for frame in face_unlock.frames(time.monotonic() + seconds):
         if say and i < len(cues) and time.time() - t0 >= i * seconds / len(cues):
-            say(cues[i])
+            threading.Thread(target=say, args=(cues[i],), daemon=True).start()
             i += 1
-        for frame in fid._capture_many(1):
-            faces = fid._detect(engine, frame)
-            if faces:
-                samples.append(fid._embed(engine, frame, faces[0]).flatten().tolist())
+        faces = fid._detect(engine, frame)
+        if faces:
+            samples.append(fid._embed(engine, frame, faces[0]).flatten().tolist())
         time.sleep(0.25)
     if not samples:
         return "I never got a clear look at your face."
@@ -523,6 +706,12 @@ def startup_check(player=None, scan_seconds: float | None = None) -> str:
     """
     if not enabled():
         return "guardian disabled"
+    if _WIN:
+        try:
+            opened = _open_with_face(player, scan_seconds)
+        finally:
+            state.checking = False
+        return opened or _ask_the_owner(player)
     if not owner_faces():
         _say("no owner face enrolled -- say 'remember my face' first; not locking")
         return "no owner enrolled"
@@ -564,15 +753,67 @@ def startup_check(player=None, scan_seconds: float | None = None) -> str:
         _say(f"note: that face scored {state.owner_score:.2f} against your stored views -- "
              "if it was you, say 'learn my face' for a better enrolment")
     lock_screen(f"owner not seen at start-up; saw {who}")
+    return _ask(player, who, image if seen else None)
+
+
+def _open_with_face(player=None, scan_seconds: float | None = None) -> str:
+    """Face ID at start-up. An outcome, or '' once the PC has been locked."""
+    from core import face_unlock
+    how = face_unlock.method()
+    if not how:
+        _say("Face ID is not set up -- say 'learn my face' first; not locking")
+        return "no owner enrolled"
+    seconds = scan_seconds if scan_seconds is not None else float(_cfg().get("guardian_scan_seconds", SCAN_SECONDS))
+
+    def show(text: str) -> None:
+        _say(text)
+        if player is not None:
+            try:
+                player.notify("Face ID", text, key="faceid", timeout=8)
+            except Exception:
+                pass
+    show("Confirm with Windows Hello." if how == "hello" else "Look at the camera.")
+    got = face_unlock.authenticate("Open Jarvis", timeout=seconds, unlocking=False, say=show)
+    if not got.ok and got.detail == "camera unavailable":
+        # No picture is no evidence about who is here. Windows Hello can still
+        # ask; without it the owner is not locked out over an unplugged camera.
+        from core.win import hello
+        if not hello.available():
+            _say("the camera never delivered a frame -- not locking")
+            return "camera unavailable"
+        got = face_unlock.Result(hello.verify("Open Jarvis", timeout=seconds), "hello", "not confirmed")
+    if got.ok:
+        with _lock:
+            state.verified = True
+        _say(f"owner verified ({got.method}{', ' + got.detail if got.detail else ''})")
+        _push({"type": "guardian", "state": "verified"})
+        return "verified"
+    _say(f"Face ID: {got.detail}")
+    lock_screen(f"Face ID did not see the owner ({got.detail})")
+    return ""
+
+
+def _ask_the_owner(player=None) -> str:
+    image, names = None, []
+    try:
+        names, image = look()
+    except Exception:
+        pass
+    state.last_seen = ", ".join(names) or "nobody"
+    return _ask(player, state.last_seen, image if names else None)
+
+
+def _ask(player, who: str, image: bytes | None) -> str:
+    """The machine is locked: tell the owner and act on the answer."""
     if player is not None:
         try:
-            player.write_log(f"SYS: Guardian locked the Mac — saw {who}.")
+            player.write_log(f"SYS: Guardian locked the {MACHINE} — saw {who}.")
         except Exception:
             pass
     asked = notify_owner(
         f"MARK LII: I started up and didn't see you. The camera saw {who}. "
-        f"The Mac is locked. Reply ALLOW to let them in, or DENY to keep it locked.",
-        image if seen else None,
+        f"The {MACHINE} is locked. Reply ALLOW to let them in, or DENY to keep it locked.",
+        image,
     )
     _push({"type": "guardian", "state": "asking", "saw": who})
     if not asked:
@@ -582,11 +823,12 @@ def startup_check(player=None, scan_seconds: float | None = None) -> str:
     if decision == "allow":
         with _lock:
             still_locked = state.locked
-        if still_locked:
-            unlock_screen("owner (phone)")
-        notify_owner("Unlocked. I'll keep an eye on things.")
+        said = unlock_screen("owner (phone)") if still_locked else "Unlocked."
+        notify_owner("Unlocked. I'll keep an eye on things." if said == "Unlocked." else said)
         return "allowed by owner"
     if decision == "deny":
+        if _WIN:
+            escalate()
         notify_owner("Understood, staying locked.")
         return "denied by owner"
     _watch_for_owner_face()
@@ -601,6 +843,10 @@ def start(player=None, notify=None, log=None) -> threading.Thread | None:
         state.notify = notify
     if not enabled():
         return None
+    if _WIN:
+        # "Opening Jarvis" means passing Face ID: until then nothing listens.
+        from core import face_unlock
+        state.checking = bool(face_unlock.method())
     t = threading.Thread(target=startup_check, args=(player,), daemon=True,
                          name="markii-guardian")
     t.start()
@@ -613,9 +859,16 @@ def status() -> str:
         f"{'Locked' if state.locked else 'Unlocked'}.",
         f"Owner {'verified this session' if state.verified else 'not yet seen'}.",
         f"Owner faces: {faces}.",
-        f"Phone: {'configured' if owner_phone() else 'not configured'}.",
-        f"Unlock password: {'in Keychain' if has_password() else 'not stored'}.",
     ]
+    if _WIN:
+        from core import face_unlock, telegram
+        parts += [face_unlock.describe(),
+                  f"Phone: {'Telegram connected' if telegram.configured() else 'not connected'}.",
+                  "Lock: " + ("Windows' own lock screen." if str(_cfg().get("guardian_lock")).lower() == "windows"
+                              else "Jarvis's, which Face ID or your phone can open.")]
+    else:
+        parts += [f"Phone: {'configured' if owner_phone() else 'not configured'}.",
+                  f"Unlock password: {'in Keychain' if has_password() else 'not stored'}."]
     if state.last_seen:
         parts.append(f"Last seen: {state.last_seen}.")
     return " ".join(parts)

@@ -1,0 +1,35 @@
+name: Windows
+
+on:
+  push:
+    branches: ["claude/**", "main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt pytest pytest-xdist
+      - name: Real Windows calls
+        run: python -m pytest tests/test_windows.py -v -rs -p no:cacheprovider
+      - name: Everything else
+        if: always()
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest tests -n 4 -q -p no:cacheprovider --ignore=tests/test_windows.py

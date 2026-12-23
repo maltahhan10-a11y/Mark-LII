@@ -25,7 +25,7 @@ import sounddevice as sd
 from google import genai
 from google.genai import types as gtypes
 
-from core import audio_devices, models
+from core import audio_devices, live_config, models
 
 SEND_RATE = 16_000       # what Live wants from a microphone
 RECV_RATE = 24_000       # what Live returns
@@ -115,14 +115,13 @@ async def _session(prompt, mic, spk, box, stop, timeout, log) -> None:
             pass          # a dropped frame is better than a stalled call
 
     async with client.aio.live.connect(
-            model=models.for_task("live"), config=config) as session:
+            model=live_config.current(), config=config) as session:
         log("Connected — Jarvis is on the call.")
 
         # Speak first. The callee said "hello?" into silence, and a synthetic
         # voice that waits to be prompted sounds like a dead line.
-        await session.send_client_content(
-            turns={"parts": [{"text": "The call has been answered. Greet them now."}]},
-            turn_complete=True)
+        await live_config.send_text(session, live_config.current(),
+                                    "The call has been answered. Greet them now.")
 
         stream = sd.InputStream(samplerate=SEND_RATE, channels=1, dtype="int16",
                                 blocksize=CHUNK, device=mic, callback=on_audio)

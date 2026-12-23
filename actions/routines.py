@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 from core import scheduler as sch
+from core.timefmt import strf
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STORE = BASE_DIR / "config" / "routines.json"
@@ -157,4 +158,4 @@ def _schedule(k: str, p: dict) -> str:
     if not hm:
         return "Give me a time like 07:30 to schedule it."
     it = sch.get().add_routine(k, *hm, p.get("repeat") or "daily")
-    return f"It will run {it.repeat} at {sch.datetime.fromtimestamp(it.due).strftime('%-I:%M %p')}."
+    return f"It will run {it.repeat} at {strf(sch.datetime.fromtimestamp(it.due), '%-I:%M %p')}."

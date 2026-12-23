@@ -13,6 +13,7 @@ when no card is showing.
 from __future__ import annotations
 
 import math
+import sys
 import time
 
 from PyQt6.QtCore import QObject, QPointF, QRect, QRectF, Qt, QTimer
@@ -37,7 +38,11 @@ def _C():
 
 
 def chime(name: str = "Glass") -> None:
-    """A macOS system sound, fire-and-forget."""
+    """A system sound, fire-and-forget."""
+    if sys.platform == "win32":
+        from core.win import system
+        system.chime(name)
+        return
     try:
         from AppKit import NSSound
         s = NSSound.soundNamed_(name)

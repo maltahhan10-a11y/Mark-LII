@@ -110,13 +110,16 @@ class LocalMouth:
 
     @property
     def available(self) -> bool:
-        return sys.platform == "darwin"
+        return sys.platform in ("darwin", "win32")
 
     def say(self, text: str, blocking: bool = False) -> bool:
         """Speak. Interrupts whatever was being said, as an assistant should."""
         if not (self.available and text and text.strip()):
             return False
         self.stop()
+        if sys.platform == "win32":
+            from core.win import speech
+            return speech.say(text.strip(), self.rate, blocking=blocking)
         try:
             self._proc = subprocess.Popen(
                 ["say", "-v", self.voice, "-r", str(self.rate), text.strip()],
@@ -131,6 +134,12 @@ class LocalMouth:
         """Render to a file -- for the phone relay, which needs bytes."""
         if not self.available:
             return None
+        if sys.platform == "win32":
+            try:
+                from core.win import speech
+                return path if speech.to_wav(text, path) else None
+            except Exception:
+                return None
         aiff = Path(tempfile.mkstemp(suffix=".aiff")[1])
         try:
             subprocess.run(["say", "-v", self.voice, "-r", str(self.rate),
@@ -146,6 +155,9 @@ class LocalMouth:
             aiff.unlink(missing_ok=True)
 
     def speaking(self) -> bool:
+        if sys.platform == "win32":
+            from core.win import speech
+            return speech.speaking()
         return self._proc is not None and self._proc.poll() is None
 
     def stop(self) -> None:

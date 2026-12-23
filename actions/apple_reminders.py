@@ -11,6 +11,7 @@
 # string; `apple_reminders()` at the bottom routes on parameters["action"].
 
 import platform
+import sys
 from datetime import datetime
 
 from actions.apple_native import _escape_applescript, _run_applescript
@@ -352,3 +353,8 @@ def apple_reminders(parameters: dict, player=None) -> str:
     if action == "lists":
         return reminders_lists()
     return f"Unknown reminders action '{action}'. Available: {', '.join(ACTIONS)}"
+
+
+if sys.platform == "win32":
+    from core.win.todo import (  # noqa: E402,F401,F811
+        reminders_add, reminders_complete, reminders_delete, reminders_lists, reminders_open, reminders_search)

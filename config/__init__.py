@@ -18,9 +18,24 @@ def get_config() -> dict:
         return {}
 
 def get_os() -> str:
-    """Returns: 'windows' | 'mac' | 'linux'"""
-    return get_config().get("os_system", _platform_os()).lower()
+    """Returns: 'windows' | 'mac' | 'linux'
+
+    The machine itself decides. The config's `os_system` used to win, so a
+    config copied over from a Mac made a PC run AppleScript."""
+    return _platform_os()
 
 def is_windows() -> bool: return get_os() == "windows"
 def is_mac()     -> bool: return get_os() == "mac"
 def is_linux()   -> bool: return get_os() == "linux"
+
+# How this machine and its "it's you" prompt are called in what the user reads.
+MACHINE = "PC" if is_windows() else "Mac"
+OWNER_CHECK = "Windows Hello" if is_windows() else "Touch ID"
+
+
+def for_this_machine(text: str) -> str:
+    """Wording written for a Mac, as it should read here."""
+    if not is_windows():
+        return text
+    import re
+    return re.sub(r"\bM(?:ac|AC)\b", "PC", text.replace("Touch ID", OWNER_CHECK))

@@ -35,12 +35,16 @@ _CORE: list[tuple[str, str]] = [
     ("youtube_transcript_api", "youtube-transcript-api"),
 ]
 
-# Windows-only (pywinauto, pycaw, win10toast, comtypes)
+# Windows-only
 _WINDOWS: list[tuple[str, str]] = [
     ("comtypes",   "comtypes"),
     ("pycaw",      "pycaw"),
-    ("win10toast", "win10toast"),
     ("pywinauto",  "pywinauto"),
+    ("win32api",   "pywin32"),
+    ("winrt.windows.devices.radios", "winrt-Windows.Devices.Radios"),
+    ("winrt.windows.media.control",  "winrt-Windows.Media.Control"),
+    ("icalendar",  "icalendar"),
+    ("recurring_ical_events", "recurring-ical-events"),
 ]
 
 # STT engine packages
@@ -62,7 +66,10 @@ _TTS: dict[str, list[tuple[str, str]]] = {
 
 def _available(module: str) -> bool:
     """Return True if the module can be imported (no actual import)."""
-    return importlib.util.find_spec(module) is not None
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):                # a missing parent package
+        return False
 
 
 def _pip(package: str, log: Callable | None = None) -> bool:

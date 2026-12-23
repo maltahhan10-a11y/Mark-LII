@@ -6,6 +6,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 _CNW: dict = (
     {"creationflags": subprocess.CREATE_NO_WINDOW}
@@ -52,20 +53,12 @@ def _write_notify_script(task_name: str, message: str, os_name: str) -> Path:
 message = {msg_literal}
 notified = False
 
+sys.path.insert(0, {str(_base_dir())!r})
 try:
-    from plyer import notification
-    notification.notify(title="J.A.R.V.I.S Reminder", message=message, timeout=15)
-    notified = True
+    from core.win import system
+    notified = system.toast("J.A.R.V.I.S Reminder", message)
 except Exception:
     pass
-
-if not notified:
-    try:
-        from win10toast import ToastNotifier
-        ToastNotifier().show_toast("J.A.R.V.I.S Reminder", message, duration=15, threaded=False)
-        notified = True
-    except Exception:
-        pass
 
 if not notified:
     try:
@@ -160,8 +153,8 @@ def _schedule_windows(target_dt: datetime, task_name: str,
         '    <Enabled>true</Enabled>\n'
         '  </TimeTrigger></Triggers>\n'
         '  <Actions><Exec>\n'
-        f'    <Command>{python_exe}</Command>\n'
-        f'    <Arguments>"{script_path}"</Arguments>\n'
+        f'    <Command>{escape(str(python_exe))}</Command>\n'
+        f'    <Arguments>"{escape(str(script_path))}"</Arguments>\n'
         '  </Exec></Actions>\n'
         '  <Settings>\n'
         '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n'
@@ -182,7 +175,7 @@ def _schedule_windows(target_dt: datetime, task_name: str,
 
     result = subprocess.run(
         ["schtasks", "/Create", "/TN", task_name, "/XML", str(xml_path), "/F"],
-        capture_output=True, text=True, **_CNW,
+        capture_output=True, text=True, errors="replace", **_CNW,
     )
 
     try:

@@ -139,16 +139,11 @@ def _get_transcript(video_id: str) -> str | None:
 
 
 def _summarize_with_gemini(transcript: str, video_url: str) -> str:
-    from google import genai as _genai
-    from google.genai import types
-
-    _client = _genai.Client(api_key=_get_api_key())
     max_chars = 80000
     truncated = transcript[:max_chars] + ("..." if len(transcript) > max_chars else "")
-    response  = _client.models.generate_content(
-        model=models.for_task("text"),
-        contents=f"Please summarize this YouTube video transcript:\n\n{truncated}",
-        config=types.GenerateContentConfig(
+    response  = models.call(
+        "text", f"Please summarize this YouTube video transcript:\n\n{truncated}",
+        dict(
             system_instruction=(
                 "You are JARVIS, an AI assistant. "
                 "Summarize YouTube video transcripts clearly and concisely. "

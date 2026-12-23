@@ -844,25 +844,17 @@ class GestureEngine:
             return self._grab_frame, self._grab_seq
 
     def _open_camera(self, cv2):
-        try:
-            backend = cv2.CAP_AVFOUNDATION
-        except AttributeError:
-            backend = 0
-        cap = cv2.VideoCapture(self._camera_index, backend)
-        if not cap.isOpened():
-            cap = cv2.VideoCapture(self._camera_index)
-        if not cap.isOpened():
+        from core.camera import open_camera, permission_hint
+        # Ask for 30 explicitly. The Mac's camera delivers 30 fps at 720p but
+        # reports 15 until asked, and a request for 60 drops it back to 15.
+        cap = open_camera(self._camera_index, size=CAPTURE_SIZE, fps=CAPTURE_FPS)
+        if cap is None:
             self.last_error = f"camera {self._camera_index} unavailable"
             print(
                 f"[Gestures] Camera {self._camera_index} could not be opened. "
-                "Grant Camera permission in System Settings > Privacy & Security."
+                + permission_hint()
             )
             return None
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAPTURE_SIZE[0])
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAPTURE_SIZE[1])
-        # Ask for 30 explicitly. The Mac's camera delivers 30 fps at 720p but
-        # reports 15 until asked, and a request for 60 drops it back to 15.
-        cap.set(cv2.CAP_PROP_FPS, CAPTURE_FPS)
         self.last_error = None
         return cap
 

@@ -14,6 +14,7 @@ from PyQt6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, p
 from PyQt6.QtGui import QColor, QKeyEvent, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QLineEdit, QWidget
 
+from core.shortcuts import hint
 from hub_fonts import F
 
 
@@ -128,7 +129,7 @@ class NavRail(QWidget):
             self._hover = h
             self.setCursor(Qt.CursorShape.PointingHandCursor if h else Qt.CursorShape.ArrowCursor)
             label = next((l for _k, k, _g, l, _r in self._rows() if k == h), "")
-            self.setToolTip({"__toggle": "Collapse / expand  (⌘\\)", "__palette": "Command palette  (⌘K)"}.get(h, label if self._w < 120 else ""))
+            self.setToolTip({"__toggle": f"Collapse / expand  ({hint('⌘\\')})", "__palette": f"Command palette  ({hint('⌘K')})"}.get(h, label if self._w < 120 else ""))
             self.update()
 
     def leaveEvent(self, e):
@@ -173,7 +174,7 @@ class NavRail(QWidget):
             p.setFont(F(8.5, mono=True)); p.setPen(_q(C.TEXT_MED))
             p.drawText(pill.adjusted(12, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, "Search")
             p.setPen(_q(C.PRI_DIM))
-            p.drawText(pill.adjusted(0, 0, -10, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "⌘K")
+            p.drawText(pill.adjusted(0, 0, -10, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, hint("⌘K"))
 
         for kind, key, glyph, label, r in self._rows():
             if r.bottom() > H - (64 if wide else 40):

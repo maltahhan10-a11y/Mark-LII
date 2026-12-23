@@ -100,9 +100,6 @@ def _execute_generated_code(code: str, player=None) -> str:
 
 def _ask_gemini_for_desktop_action(task: str) -> str:
 
-    from google import genai as _genai
-    _client = _genai.Client(api_key=_get_api_key())
-
     desktop = str(_get_desktop())
 
     os_specific = ""
@@ -139,9 +136,7 @@ Output ONLY the Python code. No explanation, no markdown, no backticks.
 Task: {task}"""
 
     try:
-        response = _client.models.generate_content(
-            model=models.for_task("code"), contents=prompt
-        )
+        response = models.call("code", prompt)
         code = response.text.strip()
         if code.startswith("```"):
             lines = code.split("\n")

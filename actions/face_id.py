@@ -21,7 +21,6 @@ beats a guess.
 from __future__ import annotations
 
 import json
-import platform
 import time
 import urllib.request
 from pathlib import Path
@@ -55,8 +54,6 @@ _engine: dict | None = None
 
 
 def _check_ready() -> str | None:
-    if platform.system() != "Darwin" and not MODEL_DIR.exists():
-        pass          # nothing platform-specific here; the camera is the limit
     try:
         import cv2  # noqa: F401
         import numpy  # noqa: F401
@@ -119,7 +116,7 @@ def _load(log=None):
 
 def _capture(warmup: int = 8):
     """One frame from the webcam, borrowed from the gesture engine."""
-    import cv2
+    from core.camera import open_camera
 
     try:
         from core.gestures import camera_lease
@@ -135,14 +132,8 @@ def _capture(warmup: int = 8):
         index = 0
 
     with camera_lease():
-        try:
-            backend = cv2.CAP_AVFOUNDATION if platform.system() == "Darwin" else cv2.CAP_ANY
-        except AttributeError:
-            backend = 0
-        cap = cv2.VideoCapture(index, backend)
-        if not cap.isOpened():
-            cap = cv2.VideoCapture(index)
-        if not cap.isOpened():
+        cap = open_camera(index)
+        if cap is None:
             return None
         for _ in range(warmup):
             cap.read()
@@ -197,7 +188,7 @@ def _capture_many(count: int = 3, gap: float = 0.12) -> list:
     frames = _borrow_frames(count, gap)
     if frames:
         return frames
-    import cv2
+    from core.camera import open_camera
 
     try:
         from core.gestures import camera_lease
@@ -214,14 +205,8 @@ def _capture_many(count: int = 3, gap: float = 0.12) -> list:
 
     frames = []
     with camera_lease():
-        try:
-            backend = cv2.CAP_AVFOUNDATION if platform.system() == "Darwin" else cv2.CAP_ANY
-        except AttributeError:
-            backend = 0
-        cap = cv2.VideoCapture(index, backend)
-        if not cap.isOpened():
-            cap = cv2.VideoCapture(index)
-        if not cap.isOpened():
+        cap = open_camera(index)
+        if cap is None:
             return []
         for _ in range(8):
             cap.read()                 # let exposure settle
@@ -277,20 +262,41 @@ def _save_faces(people: dict) -> None:
     FACES_PATH.write_text(json.dumps(people, indent=2), encoding="utf-8")
 
 
+_known: tuple[object, list[str], object] = (None, [], None)
+
+
+def _known_faces():
+    """(name of each row, unit rows) for everyone enrolled. The file is read
+    again only when it changes; it used to be parsed for every face seen."""
+    global _known
+    import numpy as np
+    try:
+        st = FACES_PATH.stat()
+        stamp = (str(FACES_PATH), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return [], None
+    if _known[0] != stamp:
+        names, rows = [], []
+        for name, samples in _load_faces().items():
+            for sample in samples:
+                r = np.asarray(sample, dtype=np.float32).ravel()
+                names.append(name)
+                rows.append(r / (np.linalg.norm(r) or 1.0))
+        _known = (stamp, names, np.stack(rows) if rows else None)
+    return _known[1], _known[2]
+
+
 def _identify(engine, embedding) -> tuple[str | None, float]:
     """Closest enrolled person, and the score. None if nobody is close enough."""
     import numpy as np
 
-    cv2 = engine["cv2"]
-    best_name, best_score = None, 0.0
-    for name, samples in _load_faces().items():
-        for sample in samples:
-            known = np.array(sample, dtype=np.float32).reshape(1, -1)
-            score = float(engine["recognizer"].match(
-                embedding, known, cv2.FaceRecognizerSF_FR_COSINE
-            ))
-            if score > best_score:
-                best_name, best_score = name, score
+    names, table = _known_faces()
+    if not names:
+        return None, 0.0
+    e = np.asarray(embedding, dtype=np.float32).ravel()
+    scores = table @ (e / (np.linalg.norm(e) or 1.0))      # cosine against every stored view at once
+    best = int(np.argmax(scores))
+    best_name, best_score = names[best], float(scores[best])
     if best_score >= MATCH_THRESHOLD:
         return best_name, best_score
     return None, best_score

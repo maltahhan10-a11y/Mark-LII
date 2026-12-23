@@ -28,6 +28,8 @@ import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from core.timefmt import strf
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 JOURNAL_DIR = BASE_DIR / "memory" / "journal"
 DAY_CHARS = 480
@@ -169,13 +171,13 @@ def recall(when: str, today: date | None = None, root: Path | None = None, budge
         if not day:
             continue
         found += 1
-        head = f"{d:%A %-d %B %Y}: {day.get('summary') or ''}".strip()
+        head = f"{strf(d, '%A %-d %B %Y')}: {day.get('summary') or ''}".strip()
         if detailed:
             eps = "; ".join(f"{e['time']} {e['summary']}" for e in day.get("episodes", [])[-8:])
             head += f"\nThrough the day: {eps}" if eps else ""
         out.append(head)
     if not found:
-        span = f"{days[0]:%-d %B %Y}" if len(days) == 1 else f"{days[0]:%-d %b} to {days[-1]:%-d %b %Y}"
+        span = f"{strf(days[0], '%-d %B %Y')}" if len(days) == 1 else f"{strf(days[0], '%-d %b')} to {strf(days[-1], '%-d %b %Y')}"
         return f"Nothing in the journal for {span} -- we may not have talked then."
     text = "\n".join(out)
     return text if len(text) <= budget else text[:budget].rsplit(" ", 1)[0] + "…"
@@ -213,7 +215,7 @@ def recent(n: int = 7, root: Path | None = None, today: date | None = None) -> s
         d = today - timedelta(days=i)
         day = get_day(d, root)
         if day and day.get("summary"):
-            lines.append(f"{d:%a %-d %b}: {day['summary']}")
+            lines.append(f"{strf(d, '%a %-d %b')}: {day['summary']}")
     return "\n".join(lines) if lines else "The journal is empty so far."
 
 

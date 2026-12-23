@@ -53,7 +53,8 @@ SETTLE_SECONDS = 1.2       # between "go" and the first kept frame
 def say(text: str, log: Callable[[str], None] | None = None) -> None:
     """Read `text` out loud, blocking until it has been said.
 
-    macOS `say` is used because it needs no model, no network and no audio
+    macOS `say` (the Windows voice on a PC) is used because it needs no model,
+    no network and no audio
     plumbing of our own, and its latency is nil. Everywhere else the text is
     printed, which is what the CLI wants anyway.
     """
@@ -65,6 +66,13 @@ def say(text: str, log: Callable[[str], None] | None = None) -> None:
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            timeout=30)
             return
+        except Exception:
+            pass
+    if sys.platform == "win32":
+        try:
+            from core.win import speech
+            if speech.say(text, blocking=True, timeout=30):
+                return
         except Exception:
             pass
     if log is None:
@@ -130,22 +138,13 @@ class CameraSource:
         return self._thread is not None and self._thread.is_alive()
 
     def open(self) -> bool:
-        import cv2
-
+        from core.camera import open_camera
         from core.gestures import ensure_model  # noqa: F401  (downloads it)
 
-        try:
-            backend = cv2.CAP_AVFOUNDATION if sys.platform == "darwin" else cv2.CAP_ANY
-        except AttributeError:
-            backend = 0
-        cap = cv2.VideoCapture(self.camera_index, backend)
-        if not cap.isOpened():
-            cap = cv2.VideoCapture(self.camera_index)
-        if not cap.isOpened():
+        cap = open_camera(self.camera_index, size=(1280, 720))
+        if cap is None:
             self.error = f"camera {self.camera_index} would not open"
             return False
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
         self._cap = cap
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="gesture-enroll-cam",

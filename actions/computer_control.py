@@ -59,7 +59,8 @@ def _platform_os() -> str:
     )
 
 def _get_os() -> str:
-    return _load_config().get("os_system", _platform_os()).lower()
+    # The machine, not the config: a config copied from a Mac says "mac".
+    return _platform_os()
 
 
 def _get_api_key() -> str:
@@ -162,8 +163,19 @@ def _user_profile() -> dict:
         pass
     return {}
 
+_WIN = platform.system() == "Windows"
+
+
+def _winput():
+    from core.win import input as winput
+    return winput
+
+
 def _type(text: str, interval: float = 0.03) -> str:
     _require_pyautogui()
+    if _WIN:
+        _winput().type_text(text)
+        return f"Typed: {text[:60]}{'…' if len(text) > 60 else ''}"
     time.sleep(0.3)
     pyautogui.typewrite(text, interval=interval)
     return f"Typed: {text[:60]}{'…' if len(text) > 60 else ''}"
@@ -173,7 +185,10 @@ def _smart_type(text: str, clear_first: bool = True) -> str:
     _require_pyautogui()
     if clear_first:
         _clear_field()
-        time.sleep(0.1)
+        time.sleep(0.02 if _WIN else 0.1)
+
+    if _WIN:
+        return _clipboard_paste(text) if len(text) > 200 else _type(text)
 
     if len(text) > 20 and _PYPERCLIP:
         pyperclip.copy(text)
@@ -209,6 +224,9 @@ def _press(key: str) -> str:
 
 def _scroll(direction: str = "down", amount: int = 3) -> str:
     _require_pyautogui()
+    if _WIN:
+        _winput().scroll(direction, amount)          # whole wheel notches
+        return f"Scrolled {direction} ×{amount}"
     vertical   = direction in ("up", "down")
     clicks     = amount if direction in ("up", "right") else -amount
     pyautogui.scroll(clicks) if vertical else pyautogui.hscroll(clicks)
@@ -223,6 +241,9 @@ def _move(x: int, y: int, duration: float = 0.3) -> str:
 
 def _drag(x1: int, y1: int, x2: int, y2: int, duration: float = 0.5) -> str:
     _require_pyautogui()
+    if _WIN:
+        _winput().drag(x1, y1, x2, y2, min(duration, 0.35))
+        return f"Dragged ({x1},{y1}) → ({x2},{y2})"
     pyautogui.moveTo(x1, y1, duration=0.2)
     pyautogui.dragTo(x2, y2, duration=duration, button="left")
     return f"Dragged ({x1},{y1}) → ({x2},{y2})"
@@ -237,6 +258,12 @@ def _clipboard_get() -> str:
 
 
 def _clipboard_paste(text: str) -> str:
+    if _WIN:
+        from core.selection import mark_own_clipboard
+        from core.win import clipboard
+        mark_own_clipboard(2.0)
+        clipboard.paste(text)                        # and the user's own clipboard comes back
+        return f"Pasted: {text[:60]}{'…' if len(text) > 60 else ''}"
     if _PYPERCLIP:
         pyperclip.copy(text)
         time.sleep(0.1)
@@ -259,7 +286,7 @@ def _clear_field() -> str:
     _require_pyautogui()
     select_key = "command" if _get_os() == "mac" else "ctrl"
     pyautogui.hotkey(select_key, "a")
-    time.sleep(0.1)
+    time.sleep(0.02 if _WIN else 0.1)
     pyautogui.press("delete")
     return "Field cleared"
 
@@ -267,16 +294,11 @@ def _focus_window(title: str) -> str:
     os_name = _get_os()
 
     if os_name == "windows":
-        try:
-            script = f'(New-Object -ComObject WScript.Shell).AppActivate("{title}")'
-            subprocess.run(
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                capture_output=True, timeout=5, **_WIN_HIDE,
-            )
-            time.sleep(0.3)
-            return f"Focused window: {title}"
-        except Exception as e:
-            return f"focus_window (Windows) failed: {e}"
+        from core.win import windows
+        w = windows.find(title)
+        if w is None:
+            return f"No open window matches '{title}'."
+        return f"Focused window: {w.title}" if windows.focus(w.hwnd) else f"Windows would not bring '{w.title}' forward."
 
     if os_name == "mac":
         script = (

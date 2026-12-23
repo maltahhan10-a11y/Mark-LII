@@ -138,17 +138,10 @@ def _banner(cv2, frame, lines, recording=False):
 
 
 def _open_camera(cv2, index: int):
-    try:
-        backend = cv2.CAP_AVFOUNDATION if sys.platform == "darwin" else cv2.CAP_ANY
-    except AttributeError:
-        backend = 0
-    cap = cv2.VideoCapture(index, backend)
-    if not cap.isOpened():
-        cap = cv2.VideoCapture(index)
-    if not cap.isOpened():
+    from core.camera import open_camera
+    cap = open_camera(index, size=(1280, 720))
+    if cap is None:
         return None
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
     return cap
 
 

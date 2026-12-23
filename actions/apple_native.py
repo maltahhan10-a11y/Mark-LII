@@ -7,6 +7,7 @@
 
 import subprocess
 import platform
+import sys
 from datetime import datetime, timedelta
 
 
@@ -452,3 +453,10 @@ def apple_native(parameters: dict, player=None) -> str:
             f"Unknown apple_native action: '{action}'. "
             f"Valid actions: {valid}."
         )
+
+
+if sys.platform == "win32":
+    # Outlook, or Jarvis's own calendar and an IMAP account.
+    from core.win.office import (  # noqa: E402,F401,F811
+        calendar_create_event, calendar_get_events, calendar_search, mail_get_recent, mail_list_mailboxes,
+        mail_search, mail_send, mail_send_draft, mail_unread_count)

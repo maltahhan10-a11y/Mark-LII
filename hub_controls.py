@@ -31,6 +31,11 @@ _QT_KEYS = {Qt.Key.Key_Space.value: "space", Qt.Key.Key_Period.value: ".", Qt.Ke
             Qt.Key.Key_Up.value: "up", Qt.Key.Key_Down.value: "down"}
 
 
+# The same punctuation by Windows virtual key.
+_BY_VK = {0xBA: ";", 0xBB: "equal", 0xBC: ",", 0xBD: "minus", 0xBE: ".", 0xBF: "/", 0xC0: "`",
+          0xDB: "[", 0xDC: "\\", 0xDD: "]", 0xDE: "'"}
+
+
 def combo_from_event(e) -> str | None:
     """A Qt key event -> 'ctrl+alt+o'. None for a bare modifier press.
 
@@ -49,10 +54,15 @@ def combo_from_event(e) -> str | None:
     else:
         key = _QT_KEYS.get(k)
     if key is None and hasattr(e, "nativeVirtualKey") and e.nativeVirtualKey():
-        key = _BY_CODE.get(int(e.nativeVirtualKey()))    # punctuation Qt names oddly under ⌥
+        table = _BY_VK if sc.WINDOWS else _BY_CODE
+        key = table.get(int(e.nativeVirtualKey()))    # punctuation Qt names oddly under ⌥
     if key is None:
         return None
     m = e.modifiers()
+    if sc.WINDOWS:
+        order = ((Qt.KeyboardModifier.ControlModifier, "ctrl"), (Qt.KeyboardModifier.AltModifier, "alt"),
+                 (Qt.KeyboardModifier.ShiftModifier, "shift"), (Qt.KeyboardModifier.MetaModifier, "cmd"))
+        return "+".join([name for flag, name in order if m & flag] + [key])
     mods = [name for flag, name in ((Qt.KeyboardModifier.MetaModifier, "ctrl"), (Qt.KeyboardModifier.AltModifier, "alt"),
                                      (Qt.KeyboardModifier.ShiftModifier, "shift"), (Qt.KeyboardModifier.ControlModifier, "cmd"))
             if m & flag]

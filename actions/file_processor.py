@@ -33,14 +33,9 @@ def _get_api_key() -> str:
 
 
 def _gemini_client():
-    from google import genai
-    _c = genai.Client(api_key=_get_api_key())
-
     class _W:
         def generate_content(self, contents):
-            return _c.models.generate_content(
-                model=models.for_task("vision"), contents=contents
-            )
+            return models.call("vision", contents)
 
     return _W()
 

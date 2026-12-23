@@ -661,11 +661,20 @@ def shutdown_computer():
     else:
         subprocess.run(["systemctl", "poweroff"], capture_output=True)
 
+volume_silence = volume_unmute = volume_mute          # a toggle where there is nothing better
+
+if _OS == "Windows":
+    from core.win.settings import (  # noqa: E402,F811
+        brightness_down, brightness_get, brightness_set, brightness_up, close_app, dark_mode, lock_screen,
+        maximize_window, minimize_window, open_file_explorer, open_system_settings, open_task_manager,
+        pause_video, sleep_display, take_screenshot, toggle_wifi, volume_down, volume_get, volume_mute,
+        volume_set, volume_silence, volume_unmute, volume_up)
+
 ACTION_MAP: dict[str, callable] = {
     "volume_up":           volume_up,
     "volume_down":         volume_down,
-    "mute":                volume_mute,
-    "unmute":              volume_mute,
+    "mute":                volume_silence,
+    "unmute":              volume_unmute,
     "toggle_mute":         volume_mute,
     "brightness_up":       brightness_up,
     "brightness_down":     brightness_down,

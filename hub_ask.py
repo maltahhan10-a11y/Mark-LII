@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 import threading
+import sys
 import time
 
 from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
@@ -401,6 +402,9 @@ class OrbAskPanel(QWidget):
         self.show(); self.raise_()
         if not peek:
             self.activateWindow()
+            if sys.platform == "win32":
+                from core.win import windows
+                windows.focus(int(self.winId()))             # Windows ignores activateWindow() from the background
             try:
                 from AppKit import NSApp
                 NSApp.activateIgnoringOtherApps_(True)       # take the keyboard so the line can be typed into

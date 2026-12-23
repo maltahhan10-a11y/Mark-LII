@@ -114,7 +114,7 @@ def test_the_spoken_tool_only_unlocks_a_locked_mac(monkeypatch):
     calls = []
     monkeypatch.setattr(g, "unlock_screen", lambda who="": calls.append(who) or "Unlocked.")
     g.state.locked = False
-    assert gc.guardian_control({"action": "unlock"}) == "The Mac isn't locked."
+    assert gc.guardian_control({"action": "unlock"}) == f"The {g.MACHINE} isn't locked."
     assert calls == []
     g.state.locked = True
     assert gc.guardian_control({"action": "unlock"}, source="phone") == "Unlocked."

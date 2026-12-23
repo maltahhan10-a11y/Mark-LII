@@ -154,7 +154,11 @@ def _patch_config(**fields) -> None:
         except Exception:
             data = {}
     data.update(fields)
-    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    # Written beside the file and swapped in, so a crash halfway through can
+    # never leave an empty config with every key gone.
+    part = CONFIG_FILE.with_suffix(".part")
+    part.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    part.replace(CONFIG_FILE)
 
 
 def get_input_device() -> str:

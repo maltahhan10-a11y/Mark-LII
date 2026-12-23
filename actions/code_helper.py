@@ -479,10 +479,8 @@ def _screen_debug_action(description, file_path, player, speak=None) -> str:
             print(f"[Code] ⚠️ Could not read file: {err}")
 
     try:
-        from google import genai
+        from core import models
         from google.genai import types
-
-        client = genai.Client(api_key=_get_api_key())
 
         image_bytes  = screenshot_path.read_bytes()
         image_base64 = _image_to_base64(screenshot_path)
@@ -510,10 +508,7 @@ Be specific and actionable. If you see an error message, quote it exactly."""
             analysis_prompt,
         ]
 
-        response = client.models.generate_content(
-            model="gemini-flash-latest",
-            contents=contents,
-        )
+        response = models.call("vision", contents)
 
         analysis = response.text.strip()
         print(f"[Code] ✅ Screen analysis complete")

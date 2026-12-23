@@ -15,6 +15,7 @@ import io
 import json
 import os
 import re
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -117,6 +118,9 @@ def grab_screen(max_w: int = 1800):
     """The main display as a PIL image, minus every window this process owns
     (the hub would otherwise be the thing it imported)."""
     import PIL.Image
+    if sys.platform == "win32":
+        from core.win import windows
+        return _shrunk(windows.without_us(_plain_grab), max_w)
     try:
         import Quartz
         me = os.getpid()
@@ -132,9 +136,19 @@ def grab_screen(max_w: int = 1800):
         data = Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(cg))
         img = PIL.Image.frombuffer("RGBA", (w, h), bytes(data), "raw", "BGRA", bpr, 1).convert("RGB")
     except Exception:
-        from actions.screen_processor import _capture_screen
-        data, _mime = _capture_screen()
-        img = PIL.Image.open(io.BytesIO(data)).convert("RGB")
+        img = _plain_grab()
+    return _shrunk(img, max_w)
+
+
+def _plain_grab():
+    import PIL.Image
+    from actions.screen_processor import _capture_screen
+    data, _mime = _capture_screen()
+    return PIL.Image.open(io.BytesIO(data)).convert("RGB")
+
+
+def _shrunk(img, max_w: int):
+    import PIL.Image
     if img.width > max_w:
         img = img.resize((max_w, int(img.height * max_w / img.width)), PIL.Image.LANCZOS)
     return img

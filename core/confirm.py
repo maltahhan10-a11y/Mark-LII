@@ -35,6 +35,7 @@ WHAT BELONGS HERE AND WHAT DOES NOT
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -105,7 +106,7 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
         return f"Could not ask for confirmation: {e}. Nothing was done."
 
     _log(f"SYS: Awaiting confirmation — {title}")
-    _ask_touch_id(key, title)
+    _ask_owner(key, title)
     return (
         f"[CONFIRMATION_PENDING] I have put a confirmation on screen for: {title}. "
         f"Say ONE short sentence in the user's own language telling them you need "
@@ -113,25 +114,34 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
     )
 
 
-def _ask_touch_id(key: str, title: str) -> None:
-    """Put the fingerprint prompt up next to the banner. Whichever the owner
-    answers first wins; a cancelled prompt just leaves the banner."""
+def _ask_owner(key: str, title: str) -> None:
+    """Put the system's own "it's you" prompt up next to the banner: Touch ID
+    on a Mac, Windows Hello on a PC. Whichever the owner answers first wins; a
+    cancelled prompt just leaves the banner.
+
+    Never the webcam check from core/face_unlock.py. That one notices a face in
+    front of the screen, and being there is not the same as agreeing."""
     try:
-        from core import touch_id
+        if sys.platform == "win32":
+            from core.win import hello as checker
+            label = "Windows Hello"
+        else:
+            from core import touch_id as checker
+            label = "Touch ID"
     except Exception:
-        return
-    if not touch_id.available():
         return
 
     def _run():
-        ok = touch_id.verify(f"{title}", timeout=TIMEOUT_SECONDS)
+        if not checker.available():
+            return
+        ok = checker.verify(f"{title}", timeout=TIMEOUT_SECONDS)
         with _lock:
             still = _pending is not None and _pending.key == key
         if ok and still:
-            _log("SYS: Confirmed with Touch ID")
+            _log(f"SYS: Confirmed with {label}")
             resolve(True)
 
-    threading.Thread(target=_run, daemon=True, name=f"touchid-{key}").start()
+    threading.Thread(target=_run, daemon=True, name=f"confirm-id-{key}").start()
 
 
 def resolve(accepted: bool) -> None:

@@ -5,6 +5,7 @@
 
 import subprocess
 import platform
+import sys
 
 
 _OS = platform.system()
@@ -318,3 +319,9 @@ def apple_notes(parameters: dict, player=None) -> str:
             "Valid actions: list_notes, read_note, search_notes, create_note, "
             "append_note, list_folders."
         )
+
+
+if sys.platform == "win32":
+    # On a PC the notes are files; everything above keeps its name and answers.
+    from core.win.notes import (  # noqa: E402,F401,F811
+        append_note, create_note, list_folders, list_notes, read_note, search_notes)

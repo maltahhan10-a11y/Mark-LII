@@ -14,8 +14,8 @@ failing the user's request. `call()` does that walk for you.
 Everything is overridable from config/api_keys.json without touching code:
 
     "models": {
-        "code":  "gemini-3.7-flash",
-        "image": ["imagen-4.0-generate-001", "gemini-3-pro-image-preview"]
+        "code":  "gemini-helium",
+        "image": ["gemini-nano-banana-3", "gemini-3-pro-image"]
     }
 
 A string or a list both work; a list is treated as the candidate order.
@@ -32,52 +32,71 @@ CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 
 
 # ── the registry ────────────────────────────────────────────────────────────
-# Ordered by preference. Pro models are deliberately absent from the default
-# lists: they answer 404 or 429 on a standard key, and burning a failed call
-# before reaching one that works costs seconds on every single request.
+# Ordered by preference. A model the key cannot use is tried once and then
+# skipped (see _dead below), so a paid-only name in front is cheap.
 _REGISTRY: dict[str, tuple[str, ...]] = {
-    # Conversation, summaries, rewriting — the default for anything textual.
-    "text":   ("gemini-3.6-flash", "gemini-flash-latest"),
+    # Conversation, summaries, rewriting: the default for anything textual.
+    "text":   ("gemini-helium", "gemini-3.6-flash", "gemini-flash-latest"),
 
     # Writing and repairing code: Blender build scripts, dev_agent, code_helper.
-    # Given the largest, most capable candidate first — a truncated or wrong
-    # script costs a whole retry cycle, which is far more expensive than the
-    # slightly slower model.
     # A long chain on purpose. Writing a build script is the one task with no
-    # graceful degradation -- if every candidate 503s the user gets nothing at
-    # all -- and flash models return "high demand" often enough that three
-    # candidates were observed exhausting themselves inside a minute. Every
-    # name here was checked against models.list() on this account.
-    "code":   ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.7-flash",
-               "gemini-flash-latest"),
+    # graceful degradation, so if every candidate 503s the user gets nothing.
+    # neon is the stronger model but needs a paid key; without one it answers
+    # 403/404 once, is remembered as unavailable, and costs nothing after that.
+    "code":   ("gemini-4-neon", "gemini-helium", "gemini-4-hydrogen",
+               "gemini-3.6-flash", "gemini-flash-latest"),
 
-    # Text -> picture. Imagen is deliberately absent: it was deprecated and
-    # shut down on 2026-08-17, so listing it as a fallback would just burn a
-    # failed call before reaching something that works. These are called
-    # through generate_content, not generate_images, and return the picture as
-    # an inline_data part.
-    "image":  ("gemini-3.1-flash-image", "gemini-3-pro-image-preview",
-               "gemini-2.5-flash-image"),
+    # Text -> picture, through generate_content; the picture comes back as an
+    # inline_data part. Imagen is absent because it has been shut down.
+    "image":  ("gemini-nano-banana-3", "gemini-nano-banana-2.1", "gemini-3-pro-image",
+               "gemini-3.1-flash-lite-image"),
 
     # Looking at pixels: screenshots, renders, camera frames, PDFs.
-    # Order is measured, not assumed (2026-09-14, this account): 3.6-flash
-    # answers a screenshot in ~2s; gemini-flash-latest was returning 503
-    # *after 26-47 seconds*, which is worse than useless as a first choice
-    # because every caller pays that wait before falling through.
-    "vision": ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-latest"),
+    "vision": ("gemini-helium", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"),
 
-    # Short, high-volume, low-stakes classification — "is this a click or a
-    # scroll?". The lite model answers these correctly and answers them fast,
-    # and this is where most of the latency win lives.
-    "fast":   ("gemini-flash-lite-latest", "gemini-3.6-flash", "gemini-flash-latest"),
+    # Driving the computer. `operate` takes the ordinary step and has to be
+    # quick; `operate_hard` is what the screen agent moves to when it is stuck.
+    "operate":      ("gemini-3.5-flash-lite", "gemini-helium", "gemini-3.6-flash", "gemini-flash-latest"),
+    "operate_hard": ("gemini-4-neon", "gemini-helium", "gemini-3.6-flash", "gemini-flash-latest"),
+
+    # Short, high-volume, low-stakes classification: "is this a click or a
+    # scroll?". The lite model answers these correctly and fast.
+    "fast":   ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-helium"),
 
     # Grounded web answers.
-    "search": ("gemini-3.6-flash", "gemini-flash-latest"),
+    "search": ("gemini-helium", "gemini-3.6-flash", "gemini-flash-latest"),
 
-    # The realtime voice session. Not used through call() — main.py hands this
-    # straight to client.aio.live.connect().
-    "live":   ("models/gemini-2.5-flash-native-audio-preview-12-2025",),
+    # The realtime voice session. Not used through call(): main.py connects to
+    # these in order and keeps the first one the key is allowed to use.
+    # gemini-live-1 needs a paid key, gemini-4-live also works on the free
+    # tier, and the 2.5 preview is retired on 2027-03-31.
+    "live":   ("gemini-live-1", "gemini-4-live", "gemini-3.8-live",
+               "gemini-2.5-flash-native-audio-preview-12-2025"),
 }
+
+# The thinking levels each family accepts. Asking for one it does not know is
+# a 400, so shape() rounds up to the nearest level that exists.
+_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH")
+_LOWEST_LEVEL = (("gemini-4-", "LOW"),)
+
+
+def thinking(model: str, level: str) -> dict | None:
+    """The `thinking_config` for `model` at (about) `level`, or None to omit it.
+
+    Current models take a level, the 2.5 family took a token budget.
+    """
+    name = str(model or "").removeprefix("models/")
+    level = str(level or "").upper()
+    if level not in _LEVELS:
+        return None
+    if name.startswith(("gemini-2.", "gemini-1.")):
+        return {"thinking_budget": 0} if level == "MINIMAL" and "pro" not in name else None
+    for prefix, lowest in _LOWEST_LEVEL:
+        if name.startswith(prefix) and _LEVELS.index(level) < _LEVELS.index(lowest):
+            level = lowest
+    if level == "XHIGH" and name.startswith(("gemini-3", "gemini-4-carbon")):
+        level = "HIGH"
+    return {"thinking_level": level}
 
 DEFAULT_TASK = "text"
 
@@ -209,66 +228,165 @@ def client(api_key: str = ""):
 # A spike is worth waiting out; a 404 or an exhausted allowance is not.
 _TRANSIENT = ("503", "UNAVAILABLE", "overloaded", "500", "INTERNAL")
 _QUOTA = "429"
+_GONE = ("404", "NOT_FOUND", "403", "PERMISSION_DENIED")
+
+# (model, key) pairs that answered "not for you", with the time to ask again.
+_dead: dict[tuple[str, str], float] = {}
+_DEAD_FOR_S = 6 * 3600.0
+_QUOTA_REST_S = 45.0
 
 
-def call(task: str, contents, config_overrides: dict | None = None,
-         api_key: str = "", retries: int = 1):
-    """Run `contents` against the best available model for `task`.
+def _rest(model: str, key: str, seconds: float) -> None:
+    _dead[(model, key)] = time.monotonic() + seconds
 
-    Walks the candidate list on failure, so a retired model id degrades to the
-    next one instead of surfacing as an error. Returns the raw genai response;
-    raises RuntimeError only when every candidate has failed.
+
+def _resting(model: str, key: str) -> bool:
+    until = _dead.get((model, key))
+    if until is None:
+        return False
+    if time.monotonic() >= until:
+        _dead.pop((model, key), None)
+        return False
+    return True
+
+
+def _routes(task: str, api_key: str = "") -> list[tuple[str, str, int]]:
+    """(model, key, key number) in the order to try them.
+
+    Model is the outer loop: a better model on a spare key beats a worse model
+    on the primary one. Pairs known to be unusable go last, not away, so that a
+    changed plan or a wrong guess can never leave a task with nothing to try.
     """
     keys = [api_key.strip()] if api_key and api_key.strip() else api_keys()
     if not keys:
         raise RuntimeError("No Gemini API key is configured.")
-    failures: list[str] = []
+    routes = [(m, k, n) for m in candidates(task) for n, k in enumerate(keys, 1)]
+    return sorted(routes, key=lambda r: _resting(r[0], r[1]))
 
-    # Model is the outer loop: a better model on a spare key beats a worse
-    # model on the primary one.
-    for model in candidates(task):
-        for key_index, key in enumerate(keys):
-            cl = client(key)
-            for attempt in range(max(1, retries) + 1):
-                try:
-                    return cl.models.generate_content(
-                        model=model, contents=contents,
-                        config=config_overrides or None,
-                    )
-                except Exception as exc:
-                    text = str(exc)
-                    # Not every model accepts every knob. `thinking_config`
-                    # in particular is rejected outright by the lite and 3.6
-                    # models with a bare 400, which used to look exactly like
-                    # a broken model and sent the whole call down the fallback
-                    # chain -- turning a 2-second screen read into forty. If
-                    # an option is refused, drop the options and ask again
-                    # before giving up on the model.
-                    if ("400" in text or "INVALID_ARGUMENT" in text) and config_overrides:
-                        try:
-                            return cl.models.generate_content(
-                                model=model, contents=contents, config=None)
-                        except Exception as exc2:
-                            text = str(exc2)
-                    # An exhausted quota is a property of the key, so move to
-                    # the next key rather than sleeping and retrying this one.
-                    if _QUOTA in text or "RESOURCE_EXHAUSTED" in text:
-                        failures.append(f"{model}/key{key_index + 1}: quota")
-                        break
-                    if any(t in text for t in _TRANSIENT) and attempt < retries:
-                        time.sleep(1.5 * (attempt + 1))
-                        continue
-                    failures.append(
-                        f"{model}/key{key_index + 1}: {text.splitlines()[0][:90]}"
-                    )
+
+def _shape(model: str, overrides: dict | None, level: str | None) -> dict | None:
+    cfg = dict(overrides or {})
+    if level is None:
+        # Callers that predate levels ask for "no thinking" as a budget of 0.
+        given = cfg.get("thinking_config")
+        if isinstance(given, dict) and given.get("thinking_budget") == 0:
+            level = "MINIMAL"
+    if level is not None:
+        cfg.pop("thinking_config", None)
+        think = thinking(model, level)
+        if think:
+            cfg["thinking_config"] = think
+    return cfg or None
+
+
+def _refused_option(text: str) -> bool:
+    return "400" in text or "INVALID_ARGUMENT" in text
+
+
+def _without_thinking(cfg: dict | None) -> dict | None:
+    """Drop only the knob models disagree about. The system instruction, tools
+    and output format are part of the question and must survive the retry."""
+    left = {k: v for k, v in (cfg or {}).items() if k != "thinking_config"}
+    return left or None
+
+
+def call(task: str, contents, config_overrides: dict | None = None,
+         api_key: str = "", retries: int = 1, level: str | None = None):
+    """Run `contents` against the best available model for `task`.
+
+    Walks the candidate list on failure, so a retired model id degrades to the
+    next one instead of surfacing as an error. `level` is a thinking level
+    (MINIMAL to HIGH) translated for whichever model answers. Returns the raw
+    genai response; raises RuntimeError only when every candidate has failed.
+    """
+    failures: list[str] = []
+    for model, key, number in _routes(task, api_key):
+        cl = client(key)
+        cfg = _shape(model, config_overrides, level)
+        attempt = 0
+        while True:
+            try:
+                return cl.models.generate_content(model=model, contents=contents, config=cfg)
+            except Exception as exc:
+                text = str(exc)
+                if _refused_option(text) and cfg and "thinking_config" in cfg:
+                    cfg = _without_thinking(cfg)
+                    continue
+                if _QUOTA in text or "RESOURCE_EXHAUSTED" in text:
+                    _rest(model, key, _QUOTA_REST_S)
+                    failures.append(f"{model}/key{number}: quota")
                     break
+                if any(t in text for t in _GONE):
+                    _rest(model, key, _DEAD_FOR_S)
+                elif any(t in text for t in _TRANSIENT) and attempt < retries:
+                    attempt += 1
+                    time.sleep(1.5 * attempt)
+                    continue
+                failures.append(f"{model}/key{number}: {(text.splitlines() or ['no detail'])[0][:90]}")
+                break
 
     raise RuntimeError(
-        f"Every model for task '{_normalise(task)}' failed — " + "; ".join(failures)
+        f"Every model for task '{_normalise(task)}' failed: " + "; ".join(failures)
     )
+
+
+def stream(task: str, contents, config_overrides: dict | None = None,
+           level: str | None = None):
+    """Like call(), but yields text as it is written.
+
+    The screen agent acts on the first complete step of a reply while the
+    model is still writing the rest. A failure before the first piece of text
+    moves on to the next model; after that it is raised, because the caller may
+    already have acted on what it was given.
+    """
+    failures: list[str] = []
+    for model, key, number in _routes(task):
+        cfg = _shape(model, config_overrides, level)
+        while True:
+            started = False
+            try:
+                for chunk in client(key).models.generate_content_stream(
+                        model=model, contents=contents, config=cfg):
+                    piece = getattr(chunk, "text", None)
+                    if piece:
+                        started = True
+                        yield piece
+                if started:
+                    return
+                failures.append(f"{model}/key{number}: empty reply")
+                break
+            except Exception as exc:
+                if started:
+                    raise
+                text = str(exc)
+                if _refused_option(text) and cfg and "thinking_config" in cfg:
+                    cfg = _without_thinking(cfg)
+                    continue
+                if _QUOTA in text or "RESOURCE_EXHAUSTED" in text:
+                    _rest(model, key, _QUOTA_REST_S)
+                elif any(t in text for t in _GONE):
+                    _rest(model, key, _DEAD_FOR_S)
+                failures.append(f"{model}/key{number}: {(text.splitlines() or ['no detail'])[0][:90]}")
+                break
+    raise RuntimeError(
+        f"Every model for task '{_normalise(task)}' failed: " + "; ".join(failures)
+    )
+
+
+def warm() -> None:
+    """Open the connection ahead of the first request, off the caller's thread.
+
+    The TLS handshake is the slowest avoidable part of a first answer.
+    """
+    def _go():
+        try:
+            next(iter(client().models.list(config={"page_size": 1})), None)
+        except Exception:
+            pass
+    threading.Thread(target=_go, daemon=True, name="models-warm").start()
 
 
 def describe() -> str:
     """A human-readable dump of the live routing table (for status/debug)."""
-    rows = [f"  {k:<7} -> {', '.join(candidates(k))}" for k in _REGISTRY]
+    rows = [f"  {k:<12} -> {', '.join(candidates(k))}" for k in _REGISTRY]
     return "Model routing:\n" + "\n".join(rows)

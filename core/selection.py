@@ -14,6 +14,7 @@ again restoring the clipboard afterwards.
 """
 from __future__ import annotations
 
+import sys
 import time
 
 try:
@@ -24,6 +25,7 @@ try:
 except Exception:
     _OK = False
 
+_WIN = sys.platform == "win32"
 _KEY_C, _KEY_V = 8, 9
 _primed: set[int] = set()
 _own_until = 0.0        # clipboard changes before this are JARVIS's own, not the user copying
@@ -41,6 +43,9 @@ def own_clipboard() -> bool:
 
 
 def front_app() -> tuple[int, str]:
+    if _WIN:
+        from core.ax_tree import frontmost
+        return frontmost()
     if not _OK:
         return 0, ""
     app = NSWorkspace.sharedWorkspace().frontmostApplication()
@@ -103,8 +108,40 @@ def _copy_selection(timeout: float = 0.35) -> str:
     return str(text)
 
 
+def _read_windows() -> tuple[str, str]:
+    from core.win import clipboard, uia
+    _pid, name = front_app()
+    text = uia.selected_text().strip()
+    if not text:
+        mark_own_clipboard(2.0)
+        try:
+            text = clipboard.copy_selection().strip()
+        except Exception as exc:
+            print(f"[Selection] copy failed: {exc}")
+    return text[:20000], name
+
+
+def _paste_windows(text: str, pid: int | None) -> bool:
+    from core.win import clipboard, windows
+    try:
+        if pid:
+            front = windows.foreground()
+            if front is None or front.pid != pid:
+                w = next((w for w in windows.top_level() if w.pid == pid), None)
+                if w is None or not windows.focus(w.hwnd):
+                    return False                      # better not at all than into the wrong window
+        mark_own_clipboard(2.0)
+        clipboard.paste(text)
+        return True
+    except Exception as exc:
+        print(f"[Selection] paste failed: {exc}")
+        return False
+
+
 def read_selection() -> tuple[str, str]:
     """(highlighted text, front app name). Empty text when nothing is selected."""
+    if _WIN:
+        return _read_windows()
     if not _OK:
         return "", ""
     pid, name = front_app()
@@ -116,6 +153,8 @@ def read_selection() -> tuple[str, str]:
 
 def paste_text(text: str, pid: int | None = None) -> bool:
     """Type `text` over the current selection in the app `pid` (or the front one)."""
+    if _WIN:
+        return bool(text) and _paste_windows(text, pid)
     if not _OK or not text:
         return False
     try:
