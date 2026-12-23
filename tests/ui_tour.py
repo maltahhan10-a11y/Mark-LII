@@ -18,6 +18,7 @@ OUT = Path(sys.argv[1])
 SIZE = (int(sys.argv[2]), int(sys.argv[3])) if len(sys.argv) > 3 else None
 OUT.mkdir(parents=True, exist_ok=True)
 errors: list[str] = []
+faulthandler.enable()                                    # so does a crash outside Python
 faulthandler.dump_traceback_later(100, exit=True)      # a page that hangs says where
 sys.excepthook = lambda *e: (errors.append(str(e[1])), traceback.print_exception(*e))
 

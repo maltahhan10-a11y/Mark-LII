@@ -49,11 +49,12 @@ jobs:
           Start-Sleep 5
           Start-Process "$app\runtime\Jarvis.exe"; Start-Sleep 4         # a second click must not start a second Jarvis
           Get-Content $log -Encoding utf8 | Select-Object -First 120
-          $up = @(Get-CimInstance Win32_Process -Filter "Name='Jarvis.exe'" | Where-Object { $_.CommandLine -notmatch 'curtain|-c ' })
+          $up = @(Get-CimInstance Win32_Process -Filter "Name='Jarvis.exe'" | Where-Object { $_.CommandLine -notmatch 'curtain|core\.geo_source|-c ' })
           "Jarvis processes: $($up.Count)"; $up | ForEach-Object { $_.CommandLine }
           if ($up.Count -ne 1) { throw "expected exactly one Jarvis" }
           if (-not (Select-String $log -Pattern '22 active, 0 rejected' -Quiet)) { throw "a plugin did not load" }
-          Stop-Process -Name Jarvis -Force
+          Stop-Process -Id $up[0].ProcessId -Force; Start-Sleep 3
+          if (Get-Process Jarvis -ErrorAction SilentlyContinue) { throw "a helper outlived Jarvis" }
       - name: Screen control, with the installed files
         shell: pwsh
         run: |
@@ -116,6 +117,18 @@ jobs:
           $env:QT_SCALE_FACTOR = "1.5"
           python -X utf8 tests/ui_tour.py shots/dark150 2>&1 | Select-String "CLIPPED|ERRORS|PAGE|File|REACTOR|PICTURE"
           exit 0
+      - name: The same tour again and again, in case a crash is a matter of luck
+        if: always()
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $env:TOUR_THEME = "dark"; $env:QT_SCALE_FACTOR = "1.5"; $bad = 0
+          foreach ($i in 1..6) {
+            $out = python -X utf8 tests/ui_tour.py shots/again 2>&1 | ForEach-Object { "$_" }
+            "round ${i}: exit $LASTEXITCODE"
+            if ($LASTEXITCODE -or -not ($out -match '^ERRORS \[\]')) { $bad++; $out | Select-Object -Last 60 }
+          }
+          if ($bad) { throw "$bad of 6 rounds did not finish" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

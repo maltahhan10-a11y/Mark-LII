@@ -42,6 +42,25 @@ def save_last_fix(lat: float, lon: float, acc: float) -> None:
         pass
 
 
+def _tie_to_us(proc: subprocess.Popen):
+    """Have Windows end `proc` with us, however we end. While it waits for its
+    answer it cannot notice that by itself. Keep the result: it is the tie."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import win32job
+        job = win32job.CreateJobObject(None, "")
+        what = win32job.JobObjectExtendedLimitInformation
+        info = win32job.QueryInformationJobObject(job, what)
+        info["BasicLimitInformation"]["LimitFlags"] = win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        win32job.SetInformationJobObject(job, what, info)
+        win32job.AssignProcessToJobObject(job, int(proc._handle))
+        return job
+    except Exception as exc:
+        print(f"[Geo] the location helper may outlive Jarvis for a while: {exc}")
+        return None
+
+
 class GeoLocator(QObject):
     fix = pyqtSignal(dict)            # {"lat", "lon", "acc"}
     status_changed = pyqtSignal(str)  # "granted" | "denied" | "unavailable" | "asking"
@@ -121,6 +140,7 @@ class GeoLocator(QObject):
             self._set("unavailable")
             return
         atexit.register(self._helper.kill)
+        self._job = _tie_to_us(self._helper)
         threading.Thread(target=self._listen, args=(self._helper,), daemon=True, name="geo").start()
 
     def _listen(self, helper: subprocess.Popen) -> None:
