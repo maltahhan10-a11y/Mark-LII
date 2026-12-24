@@ -37,7 +37,7 @@ jobs:
         if: always()
         env:
           QT_QPA_PLATFORM: offscreen
-        run: venv\Scripts\python -m pytest tests -n 4 -q --timeout 120 -p no:cacheprovider --ignore=tests/test_windows.py
+        run: venv\Scripts\python -m pytest tests -n 4 -q --timeout 250 -p no:cacheprovider --ignore=tests/test_windows.py
       - name: Start it for real
         # No microphone, camera or valid key here, so it cannot talk. It must
         # still come up, say what is missing, and stay up.

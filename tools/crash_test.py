@@ -4,7 +4,7 @@
 
 Nothing real can be touched. The project's code is copied to a temporary folder with made-up settings, and the
 copy runs inside macOS's own sandbox: no network, no Apple Events, no other programs, and no writing outside
-that folder. Clicks are Qt's, sent to JARVIS's own widgets, never to the screen.
+that folder. Elsewhere there is no such sandbox, so sockets and other programs are refused inside Python. Clicks are Qt's, sent to JARVIS's own widgets, never to the screen.
 
 --native uses real windows at 1% opacity so the WebGL pages (reactor, globe, Sketch Lab) are in the test too.
 Without it the pages are left out and Qt draws off screen, which is what the test suite runs.
@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-COPY = ("actions", "brain", "core", "dashboard", "memory", "orb3d", "plugins", "skills", "tests", "tools")
+COPY = ("actions", "assets", "brain", "core", "dashboard", "memory", "orb3d", "plugins", "skills", "tests", "tools")
 SKIP = shutil.ignore_patterns("__pycache__", "node_modules", "models", "*.gguf", "*.safetensors", "*.db", "*.db-*", "long_term.json", "journal.json", "journal", "*.mlmodelc")
 FAKE = {"gemini_api_key": "made-up", "os_system": "mac", "assistant_name": "JARVIS", "owner_name": "Test", "hud_style": "exploded", "graphics_mode": "auto",
         "local_only": False, "guardian_enabled": False, "ui_theme": "carbon"}
@@ -63,7 +63,7 @@ def launch(argv: list[str], native: bool, keep_json: str = "") -> int:
         if native:
             import PyQt6
             web = f'(allow process-exec (subpath "{Path(PyQt6.__file__).resolve().parent}"))'
-        env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "JARVIS_CRASH_CHILD": "1", "MARKLII_NO_LOCAL": "1", "PYTHONPATH": str(app), "PYTHONDONTWRITEBYTECODE": "1",
+        env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "LOCALAPPDATA": str(home), "APPDATA": str(home), "CFFIXED_USER_HOME": str(home), "JARVIS_CRASH_CHILD": "1", "MARKLII_NO_LOCAL": "1", "PYTHONPATH": str(app), "PYTHONDONTWRITEBYTECODE": "1",
                "PYTHONFAULTHANDLER": "1", "QTWEBENGINE_DISABLE_SANDBOX": "1"}
         out = tmp / "report.json"
         cmd = [sys.executable, str(app / "tools" / "crash_test.py"), *argv, "--json", str(out)]
@@ -96,8 +96,16 @@ def _quiet(trouble) -> None:
         if a and isinstance(a[0], (list, tuple)) and a[0] and str(a[0][0]).endswith("open"):      # "Show in Finder"
             return sp.CompletedProcess(a[0], 0, b"", b"")
         raise FileNotFoundError(2, "no other programs in the crash test", str(a[0] if a else ""))
+    if sys.platform != "darwin":
+        import socket
+
+        def no_network(*_a, **_k):
+            raise OSError("no network in the crash test")
+        socket.socket.connect = no_network
+        socket.getaddrinfo = no_network
     sp.Popen = sp.run = sp.call = sp.check_output = sp.check_call = no_program
     os.system = lambda *_a: 1
+    os.startfile = lambda *_a, **_k: None
     QDialog.exec = lambda self, *a: 0
     QMenu.exec = lambda self, *a: None
     QMenu.popup = lambda self, *a: None
@@ -168,6 +176,18 @@ def _press(page, trouble, say, pump, quick) -> int:
     return n
 
 
+def _page(win, key: str):
+    """What opening that section put in front: its own page, or the card laid over the hub."""
+    if hasattr(win, "panels"):
+        return win.panels.widget(key)
+    import ui
+    over = [w for w in win.centralWidget().findChildren(ui.QWidget)
+            if isinstance(w, (ui.MemoryOverlay, ui.PluginManagerOverlay, ui.AudioDeviceOverlay, ui.CustomizeOverlay, ui.RemoteKeyOverlay)) and w.isVisible()]
+    if key == "controls":
+        return win._quick_drawer
+    return over[-1] if over else win._hud_cam_stack.currentWidget()
+
+
 def child(a) -> int:
     import faulthandler
     faulthandler.enable()
@@ -207,7 +227,7 @@ def child(a) -> int:
         for k in keys:                                     # open each, click around, leave it open
             trouble.step = f"round {r + 1}: opening {k}"; print(trouble.step, flush=True)
             win._open_section(k); pump(long)
-            w = win.panels.widget(k)
+            w = _page(win, k)
             if w is not None and not a.no_click and r < 2:
                 clicks += _press(w, trouble, f"round {r + 1}: {k}", pump, .005)
         trouble.step = f"round {r + 1}: results arriving"
@@ -217,7 +237,7 @@ def child(a) -> int:
         for k in keys * 2:                                 # flick through them faster than they can settle
             trouble.step = f"round {r + 1}: switching to {k}"
             win._open_section(k); pump(.004)
-        for k in keys:
+        for k in keys if hasattr(win, "panels") else ():
             if k != "overview":
                 trouble.step = f"round {r + 1}: popping out {k}"
                 win._open_section(k); win.panels.pop_out(k); pump(.01)
@@ -233,17 +253,23 @@ def child(a) -> int:
         for k in keys:
             win._open_section(k)
         win._apply_hub("hide"); pump(.02)
-        win.panels._doze(time.monotonic() + 9999); pump(.05)
+        if hasattr(win, "panels"):
+            win.panels._doze(time.monotonic() + 9999)
+        pump(.05)
         win._apply_hub("show", "content"); pump(long)
         trouble.step = f"round {r + 1}: themes"
-        import hub_theme as T
-        for t in T.THEMES:
-            T.set_look(theme=t); pump(.004)
-        for s in (.9, 1.3, 1.0):
-            T.set_look(scale=s); pump(.004)
-        trouble.step = f"round {r + 1}: closing every tab"
-        for t in list(win.panels.tabs()):
-            win.panels.close(t["key"]); pump(.004)
+        if hasattr(win, "panels"):
+            import hub_theme as T
+            for t in T.THEMES:
+                T.set_look(theme=t); pump(.004)
+            for s in (.9, 1.3, 1.0):
+                T.set_look(scale=s); pump(.004)
+            trouble.step = f"round {r + 1}: closing every tab"
+            for t in list(win.panels.tabs()):
+                win.panels.close(t["key"]); pump(.004)
+        else:
+            for m in ("light", "dark", "light", "dark"):
+                win.set_theme(m, save=False); pump(.02)
         for size in ((640, 420), (1900, 1100), (1280, 800)):
             win.resize(*size); pump(.01)
         # A message from the phone after its page was closed: what took JARVIS down on 17 December.
@@ -272,7 +298,7 @@ def _late_message(win, pump) -> None:
     real, remote.get = remote.get, lambda: d
     try:
         win._open_section("remote"); pump(.02)
-        win.panels.close("remote"); pump(.02); gc.collect()
+        win.panels.close("remote") if hasattr(win, "panels") else win._close_section_overlays(); pump(.02); gc.collect()
         ts = [threading.Thread(target=d.changed) for _ in range(8)]
         for t in ts:
             t.start()

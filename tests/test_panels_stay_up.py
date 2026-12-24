@@ -175,11 +175,10 @@ def test_a_web_page_that_dies_is_loaded_again_a_few_times_only(monkeypatch, caug
 
 
 # ── the whole hub ───────────────────────────────────────────────────────────
-@pytest.mark.skipif(sys.platform != "darwin", reason="the copy is sealed off with macOS's sandbox-exec")
-def test_every_panel_opened_clicked_popped_out_and_closed(tmp_path):
+def test_every_panel_opened_clicked_and_closed(tmp_path):
     out = tmp_path / "r.json"
-    r = subprocess.run([sys.executable, str(ROOT / "tools" / "crash_test.py"), "--rounds", "1", "--json", str(out)], capture_output=True, text=True, timeout=240)
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "crash_test.py"), "--rounds", "1", "--json", str(out)], capture_output=True, text=True, timeout=240, encoding="utf-8", errors="replace")
     assert out.exists(), f"the app died (code {r.returncode}): {r.stdout[-600:]} {r.stderr[-2500:]}"
-    d = json.loads(out.read_text())
+    d = json.loads(out.read_text(encoding="utf-8"))
     assert d["panels"] >= 19 and d["clicks"] > 60
     assert not d["trouble"], d["trouble"]
