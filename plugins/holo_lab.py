@@ -11,6 +11,7 @@ Static parts are drawn once into pixmaps; a sampler thread runs only while
 one of these displays is open.
 """
 import json
+import tempfile
 import math
 import threading
 import time
@@ -43,10 +44,10 @@ def _a(c: QColor, a: float) -> QColor:
 # ── EARTH ─────────────────────────────────────────────────────────────────
 def land_points(step: float = 2.2) -> np.ndarray:
     """(n, 3) unit vectors of land, from the globe's TopoJSON (cached on disk)."""
-    cache = (D["ctx"].data_dir if D["ctx"] else Path("/tmp")) / f"land_{step}.npy"
+    cache = (D["ctx"].data_dir if D["ctx"] else Path(tempfile.gettempdir())) / f"land_{step}.npy"
     if cache.exists():
         return np.load(cache)
-    topo = json.loads(TOPO.read_text())
+    topo = json.loads(TOPO.read_text(encoding="utf-8"))
     sc, tr = topo["transform"]["scale"], topo["transform"]["translate"]
     arcs = []
     for arc in topo["arcs"]:

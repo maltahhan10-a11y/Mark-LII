@@ -2,7 +2,7 @@
 
     python -m tools.test_commands record     read 31 lines aloud, one at a time, where you normally sit
     python -m tools.test_commands run        replay them: words heard, skill chosen, time taken
-    python -m tools.test_commands run --fake the same with Mac voices, when there are no recordings yet
+    python -m tools.test_commands run --fake the same with a made-up voice, when there are no recordings yet
     python -m tools.test_commands memory     what every JARVIS process uses, and the memory pressure
     python -m tools.test_commands wake       how the wake phrases were judged lately
 
@@ -44,7 +44,7 @@ LINES = [
     ("Jarvis, what's on my screen", "look_screen"), ("Jarvis, how's my battery", "system_status"),
     ("Jarvis, text Ahmad that I'm on my way", "text_send"), ("Jarvis, what's the capital of Australia", "question"),
     ("Jarvis, who won the football last night", "web_answer"), ("Jarvis, take a screenshot", "screenshot"),
-    ("Jarvis, undo that", "undo"), ("Jarvis, lock my Mac", "lock_mac"),
+    ("Jarvis, undo that", "undo"), ("Jarvis, lock my Mac" if sys.platform == "darwin" else "Jarvis, lock my PC", "lock_mac"),
     ("Jarvis, open Notes and Calculator, then close Mail and Maps", "several")]
 
 
@@ -91,7 +91,7 @@ def record() -> None:
         x = np.concatenate(parts) if parts else np.zeros(1, np.int16)
         top = int(np.abs(x.astype(int)).max())
         if top > 32000:
-            print("       too loud: it clipped. Lower the input volume in System Settings and say it again.")
+            print("       too loud: it clipped. Lower the input volume in your sound settings and say it again.")
             continue
         if top < 900:
             print("       I could hardly hear that. Again?")
@@ -112,6 +112,19 @@ def _read(f: Path) -> np.ndarray:
         return np.frombuffer(w.readframes(w.getnframes()), np.int16)
 
 
+def _say(text: str, i: int, f: Path) -> None:
+    """A made-up speaker reads the line: the Mac's own voices, or Jarvis's local voice elsewhere."""
+    if sys.platform == "darwin":
+        voice = ("Daniel", "Samantha", "Karen", "Rishi")[i % 4]
+        subprocess.run(["say", "-v", voice, "-o", str(f), f"--data-format=LEI16@{RATE}", text], check=True)
+        return
+    from core import native
+    got = b"".join(b for _head, b in native.part("voice").stream("say", text=text))
+    x = np.frombuffer(got, np.int16).astype(np.float32)
+    at = np.arange(0, len(x), 24000 / RATE)
+    _write(f, np.interp(at, np.arange(len(x)), x).astype(np.int16))
+
+
 def clips(fake: bool) -> list[tuple[str, str, np.ndarray]]:
     folder = FOLDER / "fake" if fake else FOLDER
     if fake:
@@ -119,8 +132,7 @@ def clips(fake: bool) -> list[tuple[str, str, np.ndarray]]:
         for i, (text, _s) in enumerate(LINES):
             f = folder / f"{i + 1:02}.wav"
             if not f.exists():
-                voice = ("Daniel", "Samantha", "Karen", "Rishi")[i % 4]
-                subprocess.run(["say", "-v", voice, "-o", str(f), f"--data-format=LEI16@{RATE}", text], check=True)
+                _say(text, i, f)
     return [(t, s, _read(folder / f"{i + 1:02}.wav")) for i, (t, s) in enumerate(LINES) if (folder / f"{i + 1:02}.wav").exists()]
 
 

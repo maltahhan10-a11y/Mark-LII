@@ -3281,6 +3281,7 @@ class JarvisLive:
         last_level = -1.0
         from core.voice_bands import Bands
         bands = Bands(out.samplerate)
+        to_bands = getattr(self.ui, "set_voice_bands", None)      # only some reactors draw them
         hiccups_seen = 0
         try:
             while True:
@@ -3319,7 +3320,8 @@ class JarvisLive:
                     last_level = level
                     try:
                         self.ui.set_audio_level(level)
-                        self.ui.set_voice_bands(bands.read(out.playing) if speaking else None)
+                        if to_bands:
+                            to_bands(bands.read(out.playing) if speaking else None)
                     except Exception:
                         pass
 

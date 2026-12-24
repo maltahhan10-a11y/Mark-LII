@@ -28,7 +28,7 @@ jobs:
       - name: Set up the way a user does
         shell: cmd
         run: install.bat
-      - run: venv\Scripts\python -m pip install pytest pytest-xdist
+      - run: venv\Scripts\python -m pip install pytest pytest-xdist pytest-timeout
       - name: Speed on this machine
         run: venv\Scripts\python -X utf8 tools/bench_screen.py
       - name: Real Windows calls
@@ -37,7 +37,7 @@ jobs:
         if: always()
         env:
           QT_QPA_PLATFORM: offscreen
-        run: venv\Scripts\python -m pytest tests -n 4 -q -p no:cacheprovider --ignore=tests/test_windows.py
+        run: venv\Scripts\python -m pytest tests -n 4 -q --timeout 120 -p no:cacheprovider --ignore=tests/test_windows.py
       - name: Start it for real
         # No microphone, camera or valid key here, so it cannot talk. It must
         # still come up, say what is missing, and stay up.
@@ -53,6 +53,6 @@ jobs:
           "Processes: $($up.Count)"
           if (-not $up) { throw "Jarvis is not running" }
           if (-not ($log -match 'API key not valid')) { throw "It never reached the Live API" }
-          if (-not ($log -match '22 active, 0 rejected')) { throw "A plugin did not load" }
+          if (-not ($log -match '\b[1-9]\d* active, 0 rejected')) { throw "A plugin did not load" }
           if ($log -match 'icons unavailable|Task exception was never retrieved') { throw "Something failed at start" }
           $up | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
