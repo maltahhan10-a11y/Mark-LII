@@ -119,7 +119,13 @@ def main() -> int:
         path = []
         gui(lambda: orb.move(scr.right() - orb.width() - 520, orb.y()))
         eng._on_grip("one", True)
-        frames(8, lambda i: eng._on_drag(40 / (QApplication.primaryScreen().geometry().width() * 1.6), 0.0))
+        clock = [time.monotonic() - FRAME]
+
+        def swing(_):                                           # 1200 pixels a second by the clock, even where sleeps run long
+            now = time.monotonic()
+            eng._on_drag(1200 * (now - clock[0]) / (QApplication.primaryScreen().geometry().width() * 1.6), 0.0)
+            clock[0] = now
+        frames(8, swing)
         eng._on_grip("one", False)
         for _ in range(100):
             path.append(gui(orb.x))
