@@ -102,6 +102,10 @@ def main() -> int:
         frames(15, lambda i: eng._on_hand((0.8 * i / 15, -0.5 * i / 15, 0.0)))
         time.sleep(0.4)
         res["faces"] = pose()
+        limit = time.time() + 5                                 # the hand stays put: it has to get there, however slowly this is drawn
+        while orb._live3d and res["faces"].get("lookX", 0) <= 0.7 and time.time() < limit:
+            time.sleep(0.2)
+            res["faces"] = pose()
         shot()
         # pinch, move slowly, stop, let go
         x0 = gui(orb.x)
