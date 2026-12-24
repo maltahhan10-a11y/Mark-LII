@@ -42,6 +42,7 @@ AGENTS_W = 300          # the agent launcher
 AGENT_ROW = 64          # one agent sub-panel
 AGENT_PAD = 12
 GLOW_BAND = 64.0        # thickness of the light at the screen edge, in px
+GLOW_MS = 40            # 25 a second: a soft light needs no more, and it covers the whole screen
 GLOW_LAYERS = 5         # independent depth bands — each sweeps at a different rate
 
 # The orb is painted at ORB_SIZE and then scaled, so every dimension in this
@@ -278,7 +279,7 @@ class ScreenGlow(QWidget):
             self.show()
             raise_above_menubar(self)
         if active and not self._tmr.isActive():
-            self._tmr.start(28)      # ~36 fps for smoother depth animation
+            self._tmr.start(GLOW_MS)
 
     def set_audio_level(self, level: float) -> None:
         try:
@@ -301,7 +302,7 @@ class ScreenGlow(QWidget):
                 self.show()
                 raise_above_menubar(self)
             if not self._tmr.isActive():
-                self._tmr.start(28)
+                self._tmr.start(GLOW_MS)
 
     # -- animation -----------------------------------------------------------
 
@@ -313,7 +314,7 @@ class ScreenGlow(QWidget):
 
         spd_idx = 1 if self._speaking else 0
         for i in range(GLOW_LAYERS):
-            spd = self._layer_speeds[i][spd_idx]
+            spd = self._layer_speeds[i][spd_idx] * GLOW_MS / 28          # the speeds were tuned at 28 ms
             # Audio level accelerates each layer by a different multiplier so
             # the bands shear against each other, giving the aurora movement.
             boost = 1.0 + self._amp_disp * (0.8 + i * 0.35)

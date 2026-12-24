@@ -30,7 +30,7 @@ def guardian_control(parameters: dict, player=None, source: str = "local") -> st
     if action in ("learn", "learn_face", "enroll", "remember_me"):
         from core.gesture_enroll import say as _speak
         try:
-            return guardian.learn_owner(say=lambda t: _speak(t))
+            return guardian.learn_owner(say=lambda t: _speak(t), name=str(params.get("name") or ""))
         except Exception as exc:
             return f"I couldn't use the camera: {exc}"
     if action in ("connect_telegram", "telegram", "connect_phone"):

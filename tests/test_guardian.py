@@ -182,3 +182,62 @@ def test_owner_reply_ignores_our_own_echo(monkeypatch):
     assert g._owner_reply_since(time.time() - 60) == "allow"
     monkeypatch.setattr(imessage, "_get_latest_from", lambda c: f"[{stamp}] allow or deny?")
     assert g._owner_reply_since(time.time() - 60) is None
+
+
+# ── teaching it the owner's face the first time ─────────────────────────────
+
+def _camera_with_a_face(monkeypatch, cfg, saved):
+    import types
+    from actions import face_id as fid
+    from core import face_unlock
+    monkeypatch.setattr(g, "_WIN", False)
+    monkeypatch.setattr(g, "_cfg", lambda: cfg)
+    monkeypatch.setattr(fid, "_load", lambda: (object(), None))
+    monkeypatch.setattr(fid, "_load_faces", lambda: dict(saved))
+    monkeypatch.setattr(fid, "_save_faces", lambda people: (saved.clear(), saved.update(people)))
+    monkeypatch.setattr(fid, "_detect", lambda e, f: ["face"])
+    monkeypatch.setattr(fid, "_embed", lambda e, f, face: types.SimpleNamespace(flatten=lambda: types.SimpleNamespace(tolist=lambda: [0.1])))
+    monkeypatch.setattr(face_unlock, "frames", lambda until: iter(["frame"]))
+    monkeypatch.setattr(g, "_remember_owner", lambda name: cfg.update(owner_name=name))
+
+
+def test_a_new_owner_needs_no_config_file(monkeypatch):
+    cfg, saved = {}, {}
+    _camera_with_a_face(monkeypatch, cfg, saved)
+    assert "as Ada" in g.learn_owner(name="Ada")
+    assert cfg["owner_name"] == "Ada" and list(saved) == ["Ada"]
+
+    cfg.clear(); saved.clear()
+    monkeypatch.setattr(g, "_account_name", lambda: "Ada Lovelace")
+    g.learn_owner()
+    assert cfg["owner_name"] == "Ada Lovelace"
+
+
+def test_a_name_never_replaces_the_owner(monkeypatch):
+    cfg, saved = {"owner_name": "Ada"}, {}
+    _camera_with_a_face(monkeypatch, cfg, saved)
+    g.learn_owner(name="Mallory")
+    assert cfg["owner_name"] == "Ada" and list(saved) == ["Ada"]
+
+
+def test_a_failed_look_names_nobody(monkeypatch):
+    from actions import face_id as fid
+    cfg, saved = {}, {}
+    _camera_with_a_face(monkeypatch, cfg, saved)
+    monkeypatch.setattr(fid, "_detect", lambda e, f: [])
+    assert "never got a clear look" in g.learn_owner(name="Ada")
+    assert not cfg and not saved
+
+
+def test_remembering_the_owner_keeps_every_other_setting(monkeypatch, tmp_path):
+    import json
+    path = tmp_path / "config" / "api_keys.json"
+    monkeypatch.setattr(g, "CONFIG_PATH", path)
+    g._remember_owner("Ada")
+    assert json.loads(path.read_text("utf-8")) == {"owner_name": "Ada"}
+    path.write_text('{"gemini_api_key": "k", "theme": "dark"}', "utf-8")
+    g._remember_owner("Ada")
+    assert json.loads(path.read_text("utf-8")) == {"gemini_api_key": "k", "theme": "dark", "owner_name": "Ada"}
+    path.write_text("{half", "utf-8")
+    g._remember_owner("Ada")
+    assert path.read_text("utf-8") == "{half"

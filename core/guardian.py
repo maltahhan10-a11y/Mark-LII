@@ -639,7 +639,38 @@ def _owner_in_view() -> bool:
         _face_busy.release()
 
 
-def learn_owner(seconds: float = 8.0, say: Callable[[str], None] | None = None) -> str:
+def _account_name() -> str:
+    """The name on this computer's own account: 'Ada Lovelace', or 'ada'."""
+    if _WIN:
+        try:
+            import ctypes
+            buf, n = ctypes.create_unicode_buffer(256), ctypes.c_ulong(256)
+            if ctypes.windll.secur32.GetUserNameExW(3, buf, ctypes.byref(n)) and buf.value.strip():       # 3: the display name
+                return buf.value.strip()
+        except Exception:
+            pass
+    import getpass
+    try:
+        return getpass.getuser().strip().title()
+    except Exception:
+        return "Owner"
+
+
+def _remember_owner(name: str) -> None:
+    import json
+    try:                                    # read afresh: this file also holds the API key
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.exists() else {}
+    except Exception as exc:
+        _say(f"settings could not be read, so the owner's name was not saved: {exc}")
+        return
+    cfg["owner_name"] = name
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=4), encoding="utf-8")
+    tmp.replace(CONFIG_PATH)
+
+
+def learn_owner(seconds: float = 8.0, say: Callable[[str], None] | None = None, name: str = "") -> str:
     """Enrol the owner's face properly: many views, over a few seconds, at
     the angles a day at the desk actually produces. Four stills from one
     sitting is what makes a real owner read as a stranger in other light."""
@@ -648,9 +679,10 @@ def learn_owner(seconds: float = 8.0, say: Callable[[str], None] | None = None) 
     engine, err = fid._load()
     if err:
         return err
-    label = (owner_faces() or [owner_name()])[0]
-    if not label:
-        return "Set owner_name in the config first."
+    # Whose computer this is has to be known once. A name given now only counts
+    # while there is no owner: it can never rename, or replace, the one there is.
+    known = (owner_faces() or [owner_name()])[0]
+    label = known or " ".join(str(name or "").split())[:60] or _account_name()
     cues = ["Look at the camera.", "Turn your head a little to the left.",
             "And to the right.", "Tilt your chin up, then down.", "Lean back a bit."]
     from core import face_unlock
@@ -676,6 +708,8 @@ def learn_owner(seconds: float = 8.0, say: Callable[[str], None] | None = None) 
     people.setdefault(label, []).extend(samples)
     people[label] = people[label][-OWNER_SAMPLES:]
     fid._save_faces(people)
+    if not known:
+        _remember_owner(label)
     with _lock:
         state.verified = True
     return f"Learned {len(samples)} views of your face as {label} ({len(people[label])} stored)."

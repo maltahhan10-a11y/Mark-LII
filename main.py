@@ -945,6 +945,7 @@ TOOL_DECLARATIONS = [
             "properties": {
                 "action": {"type": "STRING", "description": "status | scan | learn | lock | unlock | deny | connect_telegram"},
                 "reason": {"type": "STRING", "description": "Why, for the log (lock)"},
+                "name": {"type": "STRING", "description": "The owner's own name, if they said it (learn, the first time)"},
             },
             "required": ["action"]
         }
