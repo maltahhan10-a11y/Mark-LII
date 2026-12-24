@@ -257,3 +257,37 @@ def test_a_dropped_frame_does_not_end_or_jump_the_resize():
     eng._hands = _pinch_pair(0.0, 0.0, 0.45, 0.0)
     eng._detect_resize()
     assert sizes and sizes[-1] > 1.0, "and keeps resizing without re-arming"
+
+
+# ── a fast palm the tracker loses for a moment ──────────────────────────────
+
+def _sweep(eng, xs, step=70.0, t=1000.0):
+    """Open palms at `xs`, None where the tracker found nothing."""
+    from core import gestures as g
+
+    def read(hand, lms, now, aspect, y_scale):
+        hand.x, hand.ext, hand.palm_open, hand.span = lms[0].x, (True,) * 4, True, 0.2
+    eng._read_hand = read
+    eng._pose_model = None
+    lm = type("L", (), {"y": 0.5, "z": 0.0})
+    for x in xs:
+        hands = []
+        if x is not None:
+            p = lm()
+            p.x = x
+            hands = [[p]]
+        eng._process(t, hands, 0.5625, 1.0)
+        t += step
+    return g
+
+
+def test_a_sweep_survives_a_lost_picture_but_not_a_real_absence():
+    fired = []
+    eng = GestureEngine(on_gesture=lambda n, m: fired.append((n, m.get("direction"))))
+    _sweep(eng, [0.2, 0.2, 0.3, 0.42, None, None, 0.68, 0.76])
+    assert fired == [("dismiss", "right")]
+
+    fired.clear()
+    eng = GestureEngine(on_gesture=lambda n, m: fired.append((n, m.get("direction"))))
+    _sweep(eng, [0.2, 0.2, 0.2, 0.2, None, None, None, None, None, 0.8, 0.8, 0.8, 0.8])
+    assert fired == []                         # one hand lowered, then another raised

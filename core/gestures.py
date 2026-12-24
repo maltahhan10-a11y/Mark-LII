@@ -154,6 +154,7 @@ TAP_MAX_MS = 400.0
 TAP_MAX_TRAVEL = 0.10
 SWIPE_WINDOW_MS = 600.0
 SWIPE_MIN_TRAVEL = 0.45
+SWIPE_GAP_MS = 220.0         # a palm lost for this long in mid-sweep is still the same one
 THRUST_WINDOW_MS = 450.0
 THRUST_GROWTH = 1.55
 
@@ -487,6 +488,8 @@ class GestureEngine:
         self._on_hand = on_hand
         self._hand_at: tuple[float, float, float] | None = None
         self._presence = (0, "")   # last (hand count, pose) actually reported
+
+        self._lost_sweep: tuple[float, list] = (-1e9, [])      # when the last hand went, and its path
 
         self._fist_on = 0          # consecutive frames with a fist visible
         self._fist_off = 0         # consecutive frames without one
@@ -950,7 +953,13 @@ class GestureEngine:
 
         for idx, lms in enumerate(landmarks[:2]):
             seen.add(idx)
-            hand = self._hands.setdefault(idx, _Hand())
+            if idx not in self._hands:
+                self._hands[idx] = _Hand()
+                # A fast palm drops out of the tracker for a picture or two.
+                # The sweep goes on where it left off, if it is the only hand.
+                if len(landmarks) == 1 and now - self._lost_sweep[0] < SWIPE_GAP_MS:
+                    self._hands[idx].open_hist = self._lost_sweep[1]
+            hand = self._hands[idx]
             self._read_hand(hand, [_P(lm, y_scale) for lm in lms], now, aspect, y_scale)
 
             # Geometry has had its say; now the learned layers get theirs.
@@ -972,9 +981,11 @@ class GestureEngine:
             self._detect_swipe(hand, now)
             self._detect_thrust(hand, now)
 
-        for idx in list(self._hands):
-            if idx not in seen:
-                del self._hands[idx]
+        gone = [self._hands.pop(idx) for idx in list(self._hands) if idx not in seen]
+        if gone and not self._hands:             # a fast hand is sometimes seen twice just before: the longer path is it
+            path = max((h.open_hist for h in gone), key=len)
+            if path:
+                self._lost_sweep = (now, path)
 
         self._detect_clap(now)
         self._detect_fist()

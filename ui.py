@@ -5120,6 +5120,10 @@ class MainWindow(QMainWindow):
             self._overlay.done.connect(self._on_setup_done)
         self._overlay.show()
         self._place_setup()
+        if getattr(self, "_key_refused", False):
+            self._overlay._error.setText("Google did not accept that key. Check that you copied all of it, or get a new one.")
+            self._overlay._error.setWordWrap(True)
+            self._overlay._key_input.setFocus()
 
     def _place_setup(self):
         """The setup card in the middle, above everything: the reactor's page is
@@ -5399,6 +5403,7 @@ class JarvisUI:
     def prompt_reconfig(self):
         """Thread-safe: show the API key setup overlay (e.g. after an auth error)."""
         self._win._ready = False
+        self._win._key_refused = True
         self._win._hub_sig.emit("show", "")
         self._win._reconfig_sig.emit()
 
