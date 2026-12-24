@@ -736,14 +736,16 @@ class FloatingOrb(QWidget):
         raise_above_menubar(self)
 
     # ── travel: held, thrown, bouncing ───────────────────────────────────
-    def nudge(self, dx: float, dy: float) -> None:
-        """Move by a pixel delta, clamped to the screen. Used by pinch-drag."""
+    def nudge(self, dx: float, dy: float, at: float | None = None) -> None:
+        """Move by a pixel delta, clamped to the screen. Used by pinch-drag.
+        `at` is when the hand moved, so that a throw keeps its speed even if
+        this thread was busy and hears of several moves at once."""
         if self.motion.mode != "held":
             self.motion.hold(self.x(), self.y())
-        self.motion.drag(dx, dy, time.monotonic())
+        self.motion.drag(dx, dy, at or time.monotonic())
         self._start_glide()
 
-    def grip(self, how: str, on: bool) -> None:
+    def grip(self, how: str, on: bool, at: float | None = None) -> None:
         """A hand (or two) took hold of the orb, or let it go."""
         if on:
             self._grip = how
@@ -754,7 +756,7 @@ class FloatingOrb(QWidget):
             self._js(f"window.orb && window.orb.grab({how!r})")
         else:
             if how == "one":
-                self.motion.let_go(time.monotonic(), throw=self._grip != "two")
+                self.motion.let_go(at or time.monotonic(), throw=self._grip != "two")
             elif self._open:
                 self._open = 0.0                       # it springs back together
                 self._js("window.orb && window.orb.pull(0)")

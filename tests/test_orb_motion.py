@@ -212,3 +212,14 @@ def test_a_wheel_or_a_painted_orb_never_opens():
         assert s._open == 0.0 and s._scale_to == ov.ORB_SCALE_MAX
     for bad in ("x", float("nan"), -1, 0):
         assert pull(bad) == ""
+
+
+def test_a_throw_survives_a_window_that_was_busy():
+    """Every move and the release arrive in one go, long after they happened:
+    what counts is when the hand made them."""
+    m = om.Motion()
+    m.hold(300, 300)
+    for i in range(8):
+        m.drag(40, 0, i / 30)
+    m.let_go(8 / 30)
+    assert m.mode == "free" and 900 < m.vx < 1500

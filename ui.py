@@ -2274,8 +2274,8 @@ class MainWindow(QMainWindow):
     _agent_done_sig = pyqtSignal(str, str)   # agent key, result
     _orb_sig        = pyqtSignal(str)        # show|hide|expand|minimize|toggle — orb
     _gesture_sig    = pyqtSignal(str, str)   # (gesture, detail) — from the camera thread
-    _drag_sig       = pyqtSignal(float, float)   # pinch-drag delta in pixels; whole numbers lost slow moves
-    _grip_sig       = pyqtSignal(str, bool)  # a hand took hold of the orb, or let go
+    _drag_sig       = pyqtSignal(float, float, float)   # and when; pinch-drag delta in pixels; whole numbers lost slow moves
+    _grip_sig       = pyqtSignal(str, bool, float)  # a hand took hold of the orb, or let go
     _twist_sig      = pyqtSignal(float)      # two pinched hands turning, radians
     _aim_sig        = pyqtSignal(object)     # where the hand is, or None
     _dial_sig       = pyqtSignal(str, int)   # (volume|brightness, +1/-1)
@@ -3465,8 +3465,8 @@ class MainWindow(QMainWindow):
             on_gesture=lambda name, meta: self._gesture_sig.emit(
                 name, str(meta.get("direction") or meta.get("via") or "")
             ),
-            on_drag=lambda dx, dy: self._drag_sig.emit(dx * _px, dy * _px),
-            on_grip=lambda how, on: self._grip_sig.emit(how, bool(on)),
+            on_drag=lambda dx, dy: self._drag_sig.emit(dx * _px, dy * _px, time.monotonic()),
+            on_grip=lambda how, on: self._grip_sig.emit(how, bool(on), time.monotonic()),
             on_twist=lambda turn: self._twist_sig.emit(float(turn)),
             on_hand=lambda at: self._aim_sig.emit(at),
             on_dial=lambda kind, direction: self._dial_sig.emit(kind, direction),
@@ -3622,10 +3622,10 @@ class MainWindow(QMainWindow):
         else:
             self._apply_hub("hide")
 
-    def _on_gesture_drag(self, dx: int, dy: int) -> None:
+    def _on_gesture_drag(self, dx: float, dy: float, at: float) -> None:
         if self._holo_active():
             return                                   # the desk reads pinches itself; the orb stays put
-        self.orb.nudge(dx, dy)
+        self.orb.nudge(dx, dy, at)
 
     def _reactors(self, call: str) -> None:
         """Run `call` on the floating orb's reactor, and the overview's if it shows."""
@@ -3633,10 +3633,10 @@ class MainWindow(QMainWindow):
         if self.hud.isVisible():
             self.hud._js(f"window.hub.{call}")
 
-    def _on_gesture_grip(self, how: str, on: bool) -> None:
+    def _on_gesture_grip(self, how: str, on: bool, at: float) -> None:
         if on and self._holo_active():
             return
-        self.orb.grip(how, on)
+        self.orb.grip(how, on, at)
         if self.hud.isVisible():
             self.hud._js(f"window.hub.grab({(how if on else '')!r})")
             if not on:
