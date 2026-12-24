@@ -45,7 +45,8 @@ def _offscreen(width=1470, height=956, dpr=2.0) -> None:
     cfg.write_text(json.dumps({"synchronousWindowSystemEvents": False, "windowFrameMargins": False, "screens": [{
         "name": "air", "x": 0, "y": 0, "width": width, "height": height,
         "logicalDpi": 72, "logicalBaseDpi": 72, "dpr": dpr}]}))
-    os.environ["QT_QPA_PLATFORM"] = f"offscreen:configfile={cfg}"
+    # Qt splits this at colons, so a Windows path (C:...) cannot be in it.
+    os.environ["QT_QPA_PLATFORM"] = "offscreen" if os.name == "nt" else f"offscreen:configfile={cfg}"
     os.environ.setdefault("MARKLII_NO_LOCAL", "1")
 
 

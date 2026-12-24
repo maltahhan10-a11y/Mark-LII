@@ -196,6 +196,7 @@ def child(a) -> int:
     sys.argv = ["jarvis-crash-test"]
     import ui_shots
     trouble = Trouble()
+    print("building the hub", flush=True)
     qapp, ui, win = ui_shots.build(a.native)
     from core import crash_guard
     crash_guard.catch()
