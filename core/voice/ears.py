@@ -79,6 +79,13 @@ def is_command(text: str) -> bool:
                                              "note_open", "youtube_play", "weather")
 
 
+def is_enough(text: str) -> bool:
+    """Whole as it stands, though a word could follow ("open my gym note"): worth half a second, not the full wait."""
+    from core.commands import direct
+    m = direct.match(text)
+    return m is not None and m.skill in ("open_app", "note_open", "timer_set", "alarm_set", "weather")
+
+
 class Vad:
     """Silero through sherpa-onnx: a decision every 32 ms, about 0.1 ms of work each."""
 
@@ -275,7 +282,7 @@ class Ears:
             return
         self._quiet += WINDOW
         whole = self._kept is not None and not unfinished(self._kept[0]) and (
-            re.search(r"[.?!]\W*$", self._kept[0]) or is_command(self._kept[0]))
+            re.search(r"[.?!]\W*$", self._kept[0]) or is_command(self._kept[0]) or is_enough(self._kept[0]))
         # The ending did not sound final, but the words are a whole sentence: half a second is enough.
         short = self._kept is not None and fragment(self._kept[0])
         if self._quiet >= (FRAGMENT_S if short else SECOND_LOOK_S if whole else LONGEST_QUIET_S) * RATE:

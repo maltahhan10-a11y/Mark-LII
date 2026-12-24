@@ -60,6 +60,16 @@ def test_a_whole_sentence_with_an_odd_ending_waits_half_a_second():
     assert len(got) == 1
 
 
+@pytest.mark.parametrize("said, wait", [("open my gym note", .4), ("add milk to my groceries note", 1.4)])
+def test_a_plain_request_without_a_full_stop_is_not_held_up(said, wait):
+    got = []
+    e = _ears(said, done=.1, got=got)
+    _run(e, (-.5, .8, -.3))
+    assert got == []
+    _run(e, (-wait,))
+    assert len(got) == 1
+
+
 def test_clicks_are_ignored():
     got = []
     e = _ears(got=got)

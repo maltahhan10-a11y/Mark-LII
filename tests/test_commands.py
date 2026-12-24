@@ -319,3 +319,40 @@ def test_undo_that_is_not_waited_on():
     from core.voice import ears
     assert not ears.unfinished("Jarvis, undo that.") and not ears.unfinished("close the window")
     assert ears.unfinished("Jarvis, open the") and ears.unfinished("remind me to")
+
+
+def test_an_old_list_of_programs_is_used_while_it_is_read_again(monkeypatch):
+    import threading
+    import time
+
+    from core.fast import apps
+    go, read = threading.Event(), []
+    monkeypatch.setattr(apps, "_apps", {"notes": "x"})
+    monkeypatch.setattr(apps, "_read_at", time.monotonic() - 9999)
+    monkeypatch.setattr(apps, "_read", lambda refresh=False: (go.wait(5), read.append(refresh)))
+    assert apps.installed() == {"notes": "x"} and apps.installed() == {"notes": "x"} and not read
+    go.set()
+    apps._again.join(5)
+    assert read == [True]
+
+
+def test_a_desk_that_qt_has_deleted_counts_as_closed():
+    from types import SimpleNamespace
+
+    from plugins import holo_lab
+
+    class Gone:
+        @property
+        def active(self):
+            raise RuntimeError("wrapped C/C++ object of type HoloDeskView has been deleted")
+    assert holo_lab._open(SimpleNamespace(win=SimpleNamespace(_camera_view=Gone()))) == set()
+
+
+@pytest.mark.parametrize("said, want", [
+    ("What's 17 times 23?", "17 times 23 is 391."), ("what is 15 percent of 240", "15 percent of 240 is 36."), ("What's 15% of 240?", "15 percent of 240 is 36."),
+    ("what's 1,250 minus 0.5", "1,250 minus 0.5 is 1,249.5."), ("how much is 10 divided by 3", "10 divided by 3 is about 3.3333."),
+    ("what's 5 divided by 0", "Nothing can be divided by 0."), ("what's two plus two", "2 plus 2 is 4."),
+    ("what's 7 days over 2 weeks", None), ("what's 24/7", None), ("what's 17x23", "17 times 23 is 391."), ("open 7 plus 2", None), ("what is the time", None)])
+def test_sums_are_worked_out_not_guessed(said, want):
+    from core.fast import sums
+    assert sums.answer(said) == want

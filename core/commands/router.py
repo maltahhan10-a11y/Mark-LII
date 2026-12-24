@@ -21,6 +21,7 @@ from core import turn_guard
 from core.commands import agent, answer, compound, context, direct, log, picker, prepare, recipes, registry, shortlist, words
 from core.commands.addressed import strip_name
 from core.commands.several import Outcome, Several, Waiting as _Waiting
+from core.fast import sums
 
 YES = re.compile(r"^\W*(?:yes|yeah|yep|yup|sure|do it|go ahead|go on|send it|confirm|confirmed|ok(?:ay)?|please do|correct|that's right|نعم|ايوه|evet)\b[\w\s',.]{0,20}$", re.I)
 NO = re.compile(r"^\W*(?:no|nope|nah|don't|do not|stop|cancel|never ?mind|leave it|wait|لا|hayır)\b[\w\s',.]{0,24}$", re.I)
@@ -154,6 +155,8 @@ class Router(Several):
             return s, m.args, lambda: self.run_skill(s, m.args, said, "direct")
         if recipes.find(said):
             return None, None, lambda: self._task(said, "")
+        if got := sums.answer(said):
+            return None, None, lambda: Outcome(got, "question", "direct")
         if how := plain_question(said):
             if how == "web":
                 return registry.get("web_answer"), None, lambda: self._look_up(registry.get("web_answer"), {"query": said}, said, "direct")

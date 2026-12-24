@@ -45,6 +45,7 @@ _lock = threading.Lock()
 _apps: dict[str, str] = {}                       # lower-case name -> path
 _names: dict[str, str] = {}                      # on Windows: the same name as it is written
 _read_at = 0.0
+_again: threading.Thread | None = None
 
 
 def _name(key: str, have: dict[str, str]) -> str:
@@ -52,6 +53,18 @@ def _name(key: str, have: dict[str, str]) -> str:
 
 
 def installed(refresh: bool = False) -> dict[str, str]:
+    """Every program by name. A list that has grown old is used as it is and read again behind the scenes:
+    this is asked while someone is speaking, and Windows can take a second over it."""
+    global _again
+    if _apps and not refresh:
+        if time.monotonic() - _read_at >= _REFRESH_S and not (_again and _again.is_alive()):
+            _again = threading.Thread(target=_read, args=(True,), daemon=True, name="app-list")
+            _again.start()
+        return _apps
+    return _read(refresh)
+
+
+def _read(refresh: bool = False) -> dict[str, str]:
     global _apps, _read_at
     with _lock:
         if _apps and not refresh and time.monotonic() - _read_at < _REFRESH_S:
@@ -59,7 +72,6 @@ def installed(refresh: bool = False) -> dict[str, str]:
         found: dict[str, str] = {}
         if WINDOWS:
             from core.win import apps as win
-            _names.clear()
             for name, ident in win.installed(fresh=refresh):
                 found.setdefault(name.lower(), ident)
                 _names.setdefault(name.lower(), name)

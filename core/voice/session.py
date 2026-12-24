@@ -217,6 +217,7 @@ class LocalSession:
                 print(f"[Local] {what}: {exc}")
         # Side by side: the model takes longest to load, and the first question should not wait for the voice as well.
         for what, go in (("voice", lambda: (native.part("voice").start(240), phrases.make(self.voice.voice))),
+                         ("commands", lambda: direct.match("open notes")),        # reads the lists of programs and notes
                          ("brain", lambda: (picker.backend().warm(), answer.warm()))):
             threading.Thread(target=one, args=(what, go), daemon=True, name=f"warm-{what}").start()
 

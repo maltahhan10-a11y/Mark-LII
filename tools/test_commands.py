@@ -138,7 +138,7 @@ def clips(fake: bool) -> list[tuple[str, str, np.ndarray]]:
 
 def run(fake: bool) -> int:
     from core import native, net
-    from core.commands import answer, context, log, picker, router, words
+    from core.commands import answer, context, direct, log, picker, router, words
     from core.voice import ears
     got = clips(fake)
     if not got:
@@ -149,6 +149,7 @@ def run(fake: bool) -> int:
     native.part("ears").start(200)
     native.part("ears").ask("words", words=words.vocabulary(), weight=float(next((a[9:] for a in sys.argv if a.startswith("--weight=")), 1)))
     try:                                             # as it is once JARVIS has been up a minute: loading is not what is measured
+        direct.match("open notes")
         picker.backend().warm()
         answer.warm()
     except Exception as exc:

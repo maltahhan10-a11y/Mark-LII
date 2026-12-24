@@ -268,9 +268,12 @@ def paint_orrery(p, r, col, now):
 # ── the sampler: only while something here is on the desk ────────────────
 def _open(ctx):
     view = getattr(ctx.win, "_camera_view", None) if ctx.win else None
-    if view is None or not getattr(view, "active", False):
+    try:
+        if view is None or not getattr(view, "active", False):
+            return set()
+        return {p.kind for p in view.panels if p.closing < 0}
+    except RuntimeError:                             # the window is closing and Qt has already deleted the desk
         return set()
-    return {p.kind for p in view.panels if p.closing < 0}
 
 
 def _loop(ctx, stop):
