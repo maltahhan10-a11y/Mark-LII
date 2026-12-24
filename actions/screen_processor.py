@@ -34,8 +34,7 @@ try:
 except ImportError:
     _PIL = False
 
-from google import genai
-from google.genai import types as gtypes
+from core.lazy_import import genai, genai_types as gtypes
 from core import live_config, models
 
 def _base_dir() -> Path:

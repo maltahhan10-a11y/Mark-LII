@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import platform as _platform
 import subprocess as _subprocess
 
@@ -118,8 +120,7 @@ from pathlib import Path
 
 import sounddevice as sd
 import numpy as np
-from google import genai
-from google.genai import types
+from core.lazy_import import genai, genai_types as types     # a third of the start-up time: loaded once the orb is up
 from ui import JarvisUI
 from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
@@ -3695,6 +3696,7 @@ def main():
         when_opened_again(ui.show_hub)
 
     def runner():
+        genai.Client                                          # load it now, behind the window
         ui.wait_for_api_key()
         jarvis = JarvisLive(ui)
         try:

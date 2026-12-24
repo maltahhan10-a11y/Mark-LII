@@ -22,8 +22,7 @@ import time
 
 import numpy as np
 import sounddevice as sd
-from google import genai
-from google.genai import types as gtypes
+from core.lazy_import import genai, genai_types as gtypes
 
 from core import audio_devices, live_config, models
 
