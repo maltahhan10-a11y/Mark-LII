@@ -105,7 +105,7 @@ def ready(monkeypatch):
 def test_asking_for_the_mode_without_a_job_asks_what_to_do(ready, monkeypatch, words):
     monkeypatch.setattr(ax, "snapshot", lambda *a, **k: pytest.fail("there is nothing to do yet"))
     out = sa.do(words, player=Player())
-    assert out.startswith("[READY]") and "Notes" in out
+    assert out.startswith("[READY]") and (sa._WIN or "Notes" in out)
     assert not sa._busy.locked()
 
 

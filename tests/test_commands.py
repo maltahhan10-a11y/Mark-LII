@@ -1,5 +1,6 @@
 """From a sentence to an action: skills, direct commands, routing, recipes. No model, no app is touched."""
 import json
+import os
 from datetime import date, datetime
 
 import pytest
@@ -297,7 +298,7 @@ def test_adding_to_a_note_never_rewrites_one_with_a_checklist(monkeypatch):
 
 def test_log_is_private_json_lines():
     log.write({"heard": "mute", "skill": "mute", "by": "direct", "ms": {"acted": 300}})
-    assert json.loads(log.FILE.read_text())["skill"] == "mute" and oct(log.FILE.stat().st_mode)[-3:] == "600"
+    assert json.loads(log.FILE.read_text())["skill"] == "mute" and (os.name == "nt" or oct(log.FILE.stat().st_mode)[-3:] == "600")
     assert log.timing()["direct"]["acted"]["typical"] == 300
 
 

@@ -119,8 +119,8 @@ def test_stop_reaps_process(server):
     server.stop()
     assert server.running is False
     assert server.health()["pid"] is None
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    import psutil
+    assert not psutil.pid_exists(pid)
 
 
 def test_timeout_then_stop(server):

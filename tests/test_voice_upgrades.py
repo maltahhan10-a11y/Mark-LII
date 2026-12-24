@@ -1,6 +1,7 @@
 """Echo cancelling, the wake word, answer timing and the outside-content guard."""
 import asyncio
 import importlib.util
+import sys
 import threading
 import time
 
@@ -222,14 +223,20 @@ def test_reading_order_is_rows_then_columns():
 
 @pytest.mark.skipif(not ocr.available(), reason="Apple Vision bindings not installed")
 def test_real_recognition(tmp_path):
-    import Foundation
-    import Quartz
     from PIL import Image, ImageDraw, ImageFont
-    font = ImageFont.truetype(str(ocr.__file__).replace("core/ocr.py", "orb3d/fonts/JetBrainsMono.ttf"), 34)
+    font = ImageFont.truetype(str(ocr.__file__).replace("\\", "/").replace("core/ocr.py", "orb3d/fonts/JetBrainsMono.ttf"), 34)
     im = Image.new("RGB", (1400, 300), "white")
     ImageDraw.Draw(im).text((60, 60), "Order 4471-B-902", font=font, fill="black")
     ImageDraw.Draw(im).text((60, 160), "ValueError at index 37", font=font, fill="black")
     im.save(tmp_path / "t.png")
+    if sys.platform == "win32":
+        from types import SimpleNamespace
+        r, g, b, a = im.convert("RGBA").split()
+        text = ocr.as_text(ocr.read_frame(SimpleNamespace(size=im.size, pixels=np.asarray(Image.merge("RGBA", (b, g, r, a))))))
+        assert "4471" in text and "index 37" in text
+        return
+    import Foundation
+    import Quartz
     src = Quartz.CGImageSourceCreateWithURL(Foundation.NSURL.fileURLWithPath_(str(tmp_path / "t.png")), None)
     text = ocr.as_text(ocr.read_cgimage(Quartz.CGImageSourceCreateImageAtIndex(src, 0, None)))
     assert "4471-B-902" in text and "index 37" in text

@@ -435,7 +435,7 @@ def test_the_login_item_opens_nothing_by_itself(capsys, monkeypatch, tmp_path):
     monkeypatch.setattr(keeper, "PLIST", tmp_path / "x.plist"); monkeypatch.setattr(keeper, "APP", tmp_path); monkeypatch.setattr(keeper, "LOGS", tmp_path)
     monkeypatch.setattr(keeper.subprocess, "run", lambda *a, **k: pytest.fail("it ran something"))
     monkeypatch.setattr(keeper.sys, "argv", ["keeper", "write"])
-    assert keeper.main() == 0 and "launchctl bootstrap" in capsys.readouterr().out
+    assert keeper.main() == 0 and ("At your next sign-in" if keeper.WINDOWS else "launchctl bootstrap") in capsys.readouterr().out
 
 
 # ── the desk ────────────────────────────────────────────────────────────────
@@ -456,7 +456,7 @@ def test_without_a_token_it_says_what_is_missing():
 
 
 def test_reports_attach_only_his_own_new_or_wanted_files(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("USERPROFILE", str(tmp_path))
     for f in ("Documents/report.pdf", "Documents/.secret/keys.txt", "Library/log.txt", "Desktop/old.pdf"):
         (tmp_path / f).parent.mkdir(parents=True, exist_ok=True); (tmp_path / f).write_text("x")
     import os
