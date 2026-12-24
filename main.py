@@ -3129,12 +3129,14 @@ class JarvisLive:
                             txt = _clean_transcript(sc.output_transcription.text)
                             if txt and txt != (out_buf[-1] if out_buf else ""):
                                 out_buf.append(txt)
+                                self.ui.live_transcript("ai", " ".join(out_buf))
                                 plugin_host.emit("transcript", "jarvis", txt)
 
                         if sc.input_transcription and sc.input_transcription.text:
                             txt = _clean_transcript(sc.input_transcription.text)
                             if txt:
                                 in_buf.append(txt)
+                                self.ui.live_transcript("you", " ".join(in_buf))
                                 plugin_host.emit("transcript", "user", txt)
                                 self._last_user_speech = time.monotonic()
                                 self._guard.user_spoke()
@@ -3154,6 +3156,8 @@ class JarvisLive:
                                 self._interrupted = False
                                 in_buf  = []
                                 out_buf = []
+                                self.ui.live_transcript("you", "")
+                                self.ui.live_transcript("ai", "")
                                 continue
 
                             full_in = " ".join(in_buf).strip()
@@ -3181,6 +3185,7 @@ class JarvisLive:
                                         "ts": datetime.now().isoformat(),
                                     }))
                             out_buf = []
+                            self.ui.live_transcript("ai", "")
 
                             # Vision injection: model finished tool-response turn → now send the image
                             if self._pending_vision and self.session:

@@ -41,6 +41,7 @@ DEFAULTS = {a[0]: a[2] for a in ACTIONS}
 WINDOWS = sys.platform == "win32"
 if WINDOWS:
     DEFAULTS["ask"] = "ctrl+alt+space"               # Alt+Space opens the window menu there
+    DEFAULTS["pet_chat"] = "ctrl+alt+shift+space"
 LABELS = {a[0]: a[1] for a in ACTIONS}
 
 MUTE_MODES = (("toggle", "Toggle", "Press once to mute, again to unmute"),
@@ -50,7 +51,8 @@ MUTE_MODES = (("toggle", "Toggle", "Press once to mute, again to unmute"),
 SWITCHES = {"hotkeys_enabled": True, "orb_enabled": True, "glow_enabled": True,
             "gestures_enabled": True, "start_muted": False, "welcome_back": True,
             "prefer_builtin_mic": True, "mic_autogain": True, "clipboard_panel": True,
-            "wake_word": False, "command_only": True, "reply_sounds": True}
+            "wake_word": False, "command_only": True, "reply_sounds": True,
+            "captions": True}
 # Settings that only take effect when the microphone is reopened.
 AUDIO_KEYS = ("prefer_builtin_mic", "mic_autogain", "barge_in", "wake_word", "voice_engine", "command_only", "reply_sounds")
 

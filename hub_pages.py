@@ -1,30 +1,26 @@
-"""The hub's plain panels: System, Logs, Files, Results, Controls.
+"""The hub's plain pages: Logs, Files and Results.
 
-Each is built when its tab opens, reads what it needs while it is on screen and
-is deleted when the tab closes.
+Each is built when it is first opened and reads what it needs only while it is on screen.
 """
 from __future__ import annotations
 
 import json
 import os
-import platform
-import subprocess
-import threading
+import sys
 import time
-from collections import deque
 from pathlib import Path
 
-import psutil
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QListWidget, QListWidgetItem, QPlainTextEdit, QTextBrowser, QVBoxLayout, QWidget
 
 import hub_icons
 import hub_theme as T
-from hub_cards import FlowLayout, Page, Segments, Switch, button, label, line_edit, row, scroll_qss
+from hub_cards import FlowLayout, Page, Segments, button, label, line_edit, row, scroll_qss
 from hub_fonts import F, fit
 
-LOGS = Path.home() / "Library" / "Logs"
+WINDOWS = sys.platform == "win32"
+LOGS = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Jarvis" if WINDOWS else Path.home() / "Library" / "Logs"
 
 _ICONS = {"image": "file-image", "video": "file-video", "audio": "file-audio", "pdf": "file-text", "word": "file-text",
           "excel": "file-spreadsheet", "code": "file-code", "archive": "file-archive", "pptx": "presentation", "text": "file-text",
@@ -57,186 +53,6 @@ def file_size(path: Path) -> str:
     return f"{n:.1f} GB"
 
 
-# ── System ──────────────────────────────────────────────────────────────────
-class SystemPage(QWidget):
-    """The Mac's vitals, what JARVIS itself is using, and which services are connected."""
-    CARDS = (("cpu", "Processor", 100, "%"), ("mem", "Memory", 100, "%"), ("gpu", "Graphics", 100, "%"),
-             ("net", "Network", 10, "MB/s"), ("tmp", "Temperature", 100, "°C"), ("own", "JARVIS memory", 4096, "MB"))
-    _own = pyqtSignal(float, float)
-    _parts_sig = pyqtSignal(object)
-
-    def __init__(self, metrics, links, answer_time, panels, parent=None):
-        super().__init__(parent)
-        self._m, self._links, self._answer, self._panels = metrics, links, answer_time, panels
-        self._hist: dict[str, deque] = {k: deque(maxlen=90) for k, *_ in self.CARDS}
-        self._now: dict[str, float] = {}
-        self._own_cpu, self._reading = 0.0, False
-        self._own.connect(self._take_own)
-        self._parts: dict = {}
-        self._parts_sig.connect(self._take_parts)
-        self._tmr = QTimer(self); self._tmr.timeout.connect(self._step)
-        self._slow = QTimer(self); self._slow.timeout.connect(self._read_own)
-
-    def showEvent(self, e):
-        super().showEvent(e)
-        self._step(); self._read_own()
-        self._tmr.start(1000); self._slow.start(5000)
-
-    def hideEvent(self, e):
-        super().hideEvent(e)
-        self._tmr.stop(); self._slow.stop()
-
-    def _read_own(self) -> None:
-        """Memory and CPU of JARVIS and its helper processes, off the GUI thread."""
-        if self._reading:
-            return
-        self._reading = True
-
-        def go():
-            mem = cpu = 0.0
-            try:
-                me = psutil.Process()
-                for pr in [me] + me.children(recursive=True):
-                    try:
-                        mem += pr.memory_info().rss / 1048576
-                        cpu += pr.cpu_percent(None)
-                    except psutil.Error:
-                        pass
-            finally:
-                try:
-                    self._parts_sig.emit(self._read_parts())
-                    self._own.emit(mem, cpu)
-                except RuntimeError:                     # the tab was closed meanwhile
-                    pass
-        threading.Thread(target=go, daemon=True, name="own-usage").start()
-
-    @staticmethod
-    def _read_parts() -> dict:
-        """Which of JARVIS's parts are up, today's Gemini requests, memory pressure, and how long commands take."""
-        try:
-            from core import budget, memory_watch, services
-            from core.commands import log
-            t = log.timing().get("direct", {}).get("acted", {})
-            return {"parts": services.status(), "gemini": budget.summary(), "pressure": memory_watch.NAMES[memory_watch.pressure()],
-                    "acted": t.get("typical"), "slow": t.get("slow")}
-        except Exception as exc:
-            print(f"[System] {exc}")
-            return {}
-
-    def _take_parts(self, d) -> None:
-        self._parts = d
-
-    def _take_own(self, mem: float, cpu: float) -> None:
-        self._reading = False
-        self._now["own"], self._own_cpu = mem, cpu
-        self._hist["own"].append(mem)
-
-    def _step(self) -> None:
-        s = self._m.snapshot()
-        for k in ("cpu", "mem", "gpu", "net", "tmp"):
-            self._now[k] = float(s.get(k, -1))
-            self._hist[k].append(max(0.0, self._now[k]))
-        self.update()
-
-    def _value(self, key: str, unit: str) -> tuple[str, str]:
-        v = self._now.get(key, -1)
-        if v < 0:
-            return "—", ""
-        if key == "net" and v < 1:
-            return f"{v * 1024:.0f}", "KB/s"
-        return (f"{v:.1f}" if key == "net" else f"{v:,.0f}"), unit
-
-    def paintEvent(self, _):
-        c, rad = T.C, T.radius("m")
-        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        W, H, m = self.width(), self.height(), T.pad(28)
-        p.fillRect(self.rect(), QColor(c.BG))
-        p.setFont(F(15, 600)); p.setPen(QColor(c.TEXT)); p.drawText(QRectF(m, m - 6, W - 2 * m, 30), Qt.AlignmentFlag.AlignVCenter, "System")
-        up = time.time() - psutil.boot_time()
-        bits = [platform.node().split(".")[0], f"up {int(up // 86400)} d {int(up % 86400 // 3600)} h" if up > 86400 else f"up {int(up // 3600)} h {int(up % 3600 // 60)} min"]
-        wait = self._answer()
-        if wait:
-            bits.append(f"answers in {wait:.1f} s")
-        p.setFont(F(8.5)); p.setPen(QColor(c.TEXT_MED)); p.drawText(QRectF(m, m + 24, W - 2 * m, 20), Qt.AlignmentFlag.AlignVCenter, "  ·  ".join(bits))
-        top, gap = m + 60, T.pad(14)
-        side = 250 if W > 860 else 0
-        cols = 3 if W - side > 660 else 2
-        cw = (W - 2 * m - side - (gap if side else 0) - gap * (cols - 1)) / cols
-        rows = (len(self.CARDS) + cols - 1) // cols
-        ch = min(208.0, max(104.0, (H - top - m - gap * (rows - 1)) / rows))
-        for i, (key, name, vmax, unit) in enumerate(self.CARDS):
-            r = QRectF(m + (i % cols) * (cw + gap), top + (i // cols) * (ch + gap), cw, ch)
-            p.setPen(QPen(QColor(c.BORDER), 1)); p.setBrush(QColor(c.PANEL)); p.drawRoundedRect(r, rad, rad)
-            v = self._now.get(key, -1)
-            warn = key in ("cpu", "mem", "gpu", "tmp") and v > 88
-            p.setFont(F(8.5, 500)); p.setPen(QColor(c.TEXT_MED)); p.drawText(r.adjusted(16, 12, -16, 0), Qt.AlignmentFlag.AlignTop, name)
-            num, u = self._value(key, unit)
-            p.setFont(F(19, 600)); p.setPen(QColor(c.RED if warn else c.TEXT if v >= 0 else c.TEXT_DIM))
-            nr = r.adjusted(16, 32, -16, 0); p.drawText(nr, Qt.AlignmentFlag.AlignTop, num)
-            nw = p.fontMetrics().horizontalAdvance(num)
-            p.setFont(F(8.5)); p.setPen(QColor(c.TEXT_DIM)); p.drawText(nr.adjusted(nw + 5, 11, 0, 0), Qt.AlignmentFlag.AlignTop, u)
-            if key == "own" and v >= 0:
-                p.drawText(nr.adjusted(0, 11, 0, 0), Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight, f"{self._own_cpu:.0f}% CPU")
-            if v < 0:
-                p.drawText(nr.adjusted(0, 34, 0, 0), Qt.AlignmentFlag.AlignTop, "Not reported by this Mac")
-                continue
-            self._spark(p, QRectF(r.left() + 16, r.top() + 72, cw - 32, ch - 88), list(self._hist[key]), vmax, QColor(c.RED if warn else c.PRI))
-        if side:
-            self._paint_side(p, QRectF(W - m - side, top, side, rows * ch + (rows - 1) * gap), rad)
-        p.end()
-
-    @staticmethod
-    def _spark(p, r, hist, vmax, col) -> None:
-        if len(hist) < 2 or r.height() < 10:
-            return
-        top = max(max(hist) * 1.15, vmax * .2, 1e-6)
-        path = QPainterPath()
-        for j, v in enumerate(hist):
-            pt = QPointF(r.left() + r.width() * j / (len(hist) - 1), r.bottom() - r.height() * min(1.0, v / top))
-            path.moveTo(pt) if j == 0 else path.lineTo(pt)
-        fill = QPainterPath(path); fill.lineTo(r.bottomRight()); fill.lineTo(r.bottomLeft()); fill.closeSubpath()
-        g = QLinearGradient(0, r.top(), 0, r.bottom()); a, b = QColor(col), QColor(col); a.setAlpha(46); b.setAlpha(0)
-        g.setColorAt(0, a); g.setColorAt(1, b)
-        p.setPen(Qt.PenStyle.NoPen); p.setBrush(g); p.drawPath(fill)
-        p.setPen(QPen(col, 1.5)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawPath(path)
-
-    def _paint_side(self, p, r, rad) -> None:
-        c = T.C
-        p.setPen(QPen(QColor(c.BORDER), 1)); p.setBrush(QColor(c.PANEL)); p.drawRoundedRect(r, rad, rad)
-        y, x, w = r.top() + 14, r.left() + 16, r.width() - 32
-
-        def head(text):
-            nonlocal y
-            p.setFont(F(8.5, 500)); p.setPen(QColor(c.TEXT_MED)); p.drawText(QRectF(x, y, w, 18), Qt.AlignmentFlag.AlignVCenter, text); y += 26
-
-        def line(name, value, dot):
-            nonlocal y
-            if y > r.bottom() - 22:
-                return
-            p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(dot)); p.drawEllipse(QRectF(x, y + 7, 6, 6))
-            p.setFont(F(8.5)); p.setPen(QColor(c.TEXT)); p.drawText(QRectF(x + 14, y, w - 14, 20), Qt.AlignmentFlag.AlignVCenter, name)
-            p.setPen(QColor(c.TEXT_DIM)); p.drawText(QRectF(x, y, w, 20), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, value); y += 23
-        if self._parts:
-            head("JARVIS's parts")
-            names = {"ears": "Hearing", "voice": "Speaking", "brain": "Thinking", "hands": "Scripts"}
-            for k, h in self._parts["parts"].items():
-                line(names[k], f"{h.get('mb', 0):.0f} MB" if h.get("ok") else "Not running", c.GREEN if h.get("ok") else c.BORDER_B)
-            pr = self._parts["pressure"]
-            line("Memory pressure", pr.capitalize(), {"green": c.GREEN, "yellow": c.ACC2}.get(pr, c.RED))
-            g = self._parts["gemini"]
-            line("Gemini today", f"{g['lite']['used'] + g['flash']['used']} of {g['lite']['limit'] + g['flash']['limit']}", c.PRI)
-            if self._parts["acted"] is not None:
-                line("Commands done in", f"{self._parts['acted'] / 1000:.1f} s, slow {self._parts['slow'] / 1000:.1f} s", c.PRI)
-            y += 10
-        head("Connections")
-        for name, status in self._links():
-            line(name, status, {"Connected": c.GREEN, "Slow": c.ACC2, "Error": c.RED}.get(status, c.BORDER_B))
-        y += 10
-        head("Open panels")
-        for t in self._panels():
-            line(t["label"], "Asleep" if t["asleep"] else "In front" if t["front"] else "Paused", c.BORDER_B if t["asleep"] else c.PRI if t["front"] else c.TEXT_DIM)
-
-
 # ── Logs ────────────────────────────────────────────────────────────────────
 class LogsPage(QWidget):
     """The log files themselves, live, with a filter."""
@@ -253,9 +69,10 @@ class LogsPage(QWidget):
         h.addWidget(label("Logs", 15, weight=600)); h.addSpacing(8)
         seg = Segments([("activity", "Activity")] + [(k, n) for k, n, _p in self.FILES], "activity"); seg.picked.connect(self._pick)
         h.addWidget(seg); h.addStretch()
-        self._find = line_edit("Filter", 30); self._find.setFixedWidth(200); self._find.textChanged.connect(lambda _t: self._fill(True))
-        h.addWidget(self._find)
-        b = button("Show in Finder", "ghost", icon="folder-open"); b.clicked.connect(self._reveal)
+        v.addLayout(h); h = QHBoxLayout(); h.setSpacing(8)
+        self._find = line_edit("Filter", 30); self._find.textChanged.connect(lambda _t: self._fill(True))
+        h.addWidget(self._find, 1)
+        b = button("Show in folder" if WINDOWS else "Show in Finder", "ghost", icon="folder-open"); b.clicked.connect(self._reveal)
         h.addWidget(b)
         v.addLayout(h)
         self._text = QPlainTextEdit(); self._text.setReadOnly(True); fit(self._text, 8.5, mono=True)
@@ -306,7 +123,8 @@ class LogsPage(QWidget):
 
     def _reveal(self) -> None:
         p = self._path() or self.FILES[0][2]
-        subprocess.Popen(["open", "-R", str(p)] if p.exists() else ["open", str(LOGS)])
+        from core import opener
+        opener.reveal(p) if p.exists() else opener.open_path(LOGS)
 
 
 # ── Files ───────────────────────────────────────────────────────────────────
@@ -434,7 +252,7 @@ class ResultsPage(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True); self.setObjectName("Results")
         T.css(self, lambda: f"QWidget#Results {{ background: {T.C.BG}; }}")
         h = QHBoxLayout(self); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
-        self._list = QListWidget(); self._list.setFixedWidth(250); fit(self._list, 9)
+        self._list = QListWidget(); self._list.setWordWrap(True); fit(self._list, 9)
         T.css(self._list, lambda: f"QListWidget {{ background: {T.C.PANEL}; border: none; border-right: 1px solid {T.C.BORDER}; padding: 10px 8px; outline: 0; }}"
                                   f"QListWidget::item {{ color: {T.C.TEXT_MED}; padding: 9px 10px; border-radius: {T.radius('s')}px; }}"
                                   f"QListWidget::item:hover {{ background: {T.C.PANEL2}; }}"
@@ -452,6 +270,10 @@ class ResultsPage(QWidget):
         v.addWidget(self._text, 1)
         h.addWidget(side, 1)
         self.refresh()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._list.setFixedWidth(max(140, min(250, int(self.width() * .34))))
 
     def refresh(self) -> None:
         newest, reading = self._list.currentRow() <= 0, self._at
@@ -488,44 +310,3 @@ class ResultsPage(QWidget):
         if 0 <= i < len(self._results):
             from PyQt6.QtWidgets import QApplication
             QApplication.clipboard().setText(self._results[-1 - i][1])
-
-
-# ── Controls ────────────────────────────────────────────────────────────────
-class ControlsPage(Page):
-    """Switches for right now. Everything that is a preference lives in Settings."""
-
-    def __init__(self, win, parent=None):
-        super().__init__("Controls", "Switches for what JARVIS is doing right now.", parent=parent)
-        self._win = win
-        self.section("Modes")
-        self._switch("Meeting mode", "Microphone off, no sounds or cards, graphics turned down.", lambda: win._meeting, win.set_meeting_mode)
-        self._switch("Pet mode", "The orb stays quiet on the desktop. Click it to type.", lambda: win._pet, win.set_pet_mode)
-        self._switch("Focus session", "25 minutes on, 5 off, with the countdown round the orb.", win._focus_on, lambda _on: win._toggle_focus())
-        self._switch("Gestures", "The camera watches for hand gestures.", lambda: win._gesture_engine is not None, lambda on: win._toggle_gestures(on))
-        self.section("Graphics")
-        g = Segments([("auto", "Automatic"), ("full", "Full"), ("eco", "Low power")], win._power.mode); g.picked.connect(win._set_graphics)
-        self.add(row("How hard the graphics work", "Automatic turns them down on battery and in Low Power Mode.", g))
-        self.section("Starting up")
-        self._switch("Open at login", "", win._check_autostart, lambda _on: win._toggle_autostart())
-        from memory.config_manager import get_brief_enabled, save_brief_enabled
-        self._switch("Morning brief", "Calendar, weather and news when JARVIS first starts each day.", get_brief_enabled, save_brief_enabled)
-        b = button("Create"); b.clicked.connect(win._create_desktop_shortcut)
-        self.add(row("Desktop shortcut", "", b))
-        self.section("Window")
-        b = button("Full screen", icon="maximize"); b.clicked.connect(win._toggle_fullscreen)
-        self.add(row("Hub window", "F11 does the same.", b))
-        b = button("Quit JARVIS", "danger"); b.clicked.connect(win._quit_everything)
-        self.add(row("Quit", "Closing the hub only hides it; this stops JARVIS.", b))
-        self.finish()
-
-    def _switch(self, title, detail, read, write) -> None:
-        try:
-            on = bool(read())
-        except Exception:
-            on = False
-        s = Switch(on, title); s.toggled.connect(lambda v: write(v))
-        self.add(row(title, detail, s))
-
-
-def open_path(p) -> None:
-    subprocess.Popen(["open", os.fspath(p)])

@@ -140,6 +140,7 @@ const reticle = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), new THREE.Shad
     }`})));
 reticle.position.z = .9; reticle.renderOrder = 25; reticle.visible = false; scene.add(reticle);
 let handsSeen = 0, poseHeld = false;
+let pet = false, petK = 0, blinkAt = 2.5, blinkT = -1;
 
 
 const ENERGY = {speaking: .85, listening: .55, thinking: .8, processing: .8, sleeping: .06, initialising: .5};
@@ -173,6 +174,8 @@ const api = {
   grab(how) { if (how === gripped) return; if (!how) { waveT = Math.min(waveT, .35); S.grip.v += 1.6; } gripped = how; roll.from = null; hold(); wake(); },
   twist(a) { roll.to += lim(a, .6); wake(); },
   pull(k) { S.pull.to = lim(k); wake(); },
+  // the desktop pet: it bobs, breathes and blinks, and lookAt() has it watch the pointer
+  setPet(on) { pet = !!on; if (pet) { waveT = 0; energy = 1.2; } wake(); },
   // how fast its window is travelling, in orb widths a second
   travel(vx, vy) { S.leanY.to = lim(vx*.085, .62); S.leanX.to = lim(vy*.085, .62); wake(); },
   // it met the edge of the screen, going (vx, vy)
@@ -300,6 +303,15 @@ function step(t, dt) {
   rig.rotation.z = -roll.x;                              // clockwise is positive, as you see it
   rig.position.z = -2.6*ak + S.push.x; rig.position.x = -.40*ak;
   rig.scale.setScalar(Math.max(.5, S.grip.x));
+  petK += ((pet ? 1 : 0) - petK)*ease(.02, dt);
+  if (petK > .001) {
+    if (blinkT >= 0) { blinkT += dt/.22; if (blinkT >= 1) blinkT = -1; }
+    else if (pet && (blinkAt -= dt) < 0) { blinkT = 0; blinkAt = 2.2 + 3.6*Math.random(); }
+    const shut = blinkT >= 0 ? Math.sin(blinkT*Math.PI) : 0, breath = 1 + .018*petK*Math.sin(t*1.3);
+    rig.position.y = petK*.07*Math.sin(t*1.6);
+    rig.rotation.x -= petK*.05*Math.sin(t*.8);
+    rig.scale.x *= breath*(1 + .05*shut*petK); rig.scale.y *= breath*(1 - .4*shut*petK);
+  } else rig.position.y = 0;
   asmTick(); if (!asmDone && R.asmPhase() < 0) { asmDone = true; waveT = 0; energy = 1.2; }
   if (R.asmPhase() >= 0) document.documentElement.style.setProperty('--asm', '#' + accent.clone().convertLinearToSRGB().getHexString());
   return amp;

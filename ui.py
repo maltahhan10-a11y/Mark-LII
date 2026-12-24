@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import psutil
@@ -18,8 +19,8 @@ else:
     _WIN_HIDE: dict = {}
 
 from PyQt6.QtCore import (
-    QPoint, QPointF, QRectF, Qt,
-    QTimer, pyqtSignal,
+    QEasingCurve, QPoint, QPointF, QRectF, Qt,
+    QTimer, QVariantAnimation, pyqtSignal,
 )
 from PyQt6.QtGui import (
     QIcon, QBrush, QColor, QDragEnterEvent, QDropEvent, QFont,
@@ -29,7 +30,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
     QGridLayout, QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter,
-    QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
+    QStackedWidget, QTextBrowser, QTextEdit, QVBoxLayout, QWidget,
 )
 
 import overlay as _ov
@@ -328,6 +329,8 @@ class HudCanvas(QWidget):
         self._hands_seen, self._hand_pose = 0, ""
         self._web, self._web_ready, self._web_level, self._web_accent = None, False, 0.0, ""
         self._live_amp = self._amp_disp = 0.0
+        from hub_subtitle import Words
+        self.words = Words()                    # what is being said, under the reactor
         self._t0 = time.monotonic()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 24, 24, 28)
@@ -402,6 +405,15 @@ class HudCanvas(QWidget):
         import json as _json
         self._js(f"window.hub.assemble({_json.dumps(str(text)[:28])})")
 
+    def explode(self, on: bool = True) -> None:
+        """GUI thread: the reactor opens into its layers and stays open, or goes back together."""
+        self._js(f"window.hub.pull({int(bool(on))})")
+
+    def set_caption(self, who: str, text: str) -> None:
+        self.words.say(who, text)
+        if text and self.isVisible():
+            self._tmr.start(33)
+
     def _push_all(self) -> None:
         self._js(f"window.hub.setName({self._assistant_name_v!r})")
         self._js(f"window.hub.setMuted({str(bool(self._muted)).lower()})")
@@ -470,13 +482,18 @@ class HudCanvas(QWidget):
     def _step(self) -> None:
         self._live_amp *= 0.80
         self._amp_disp += (self._live_amp - self._amp_disp) * 0.35
+        talking = bool(self.words.text)
+        if talking:
+            self.words.step()
+            self.update()
         if self._web_ready:                     # the page draws itself; this only passes the voice on
             self._web_tick()
-            if self._tmr.interval() != 50:
-                self._tmr.setInterval(50)
+            want = 25 if talking else 50
+            if self._tmr.interval() != want:
+                self._tmr.setInterval(want)
             return
         alive = presence.moving(self._state, self._muted, self._amp_disp)
-        want = 33 if alive else 500
+        want = 33 if alive or talking else 500
         if self._tmr.interval() != want:
             self._tmr.setInterval(want)
         self.update()
@@ -499,6 +516,12 @@ class HudCanvas(QWidget):
         user = str(_read_full_config().get("user_name") or "").strip()
         p.setPen(qcol(C.WHITE)); p.setFont(_F(17, QFont.Weight.Bold))
         p.drawText(QRectF(16, y, W - 32, 34), Qt.AlignmentFlag.AlignCenter, self.greeting() + (f", {user}" if user else ""))
+        if self.words.text:
+            wide = min(W - 48.0, 620.0)
+            self.words.paint(p, QRectF((W - wide) / 2, y + 36, wide, 44), _F(11),
+                             qcol(C.TEXT if self.words.who == "ai" else C.TEXT_MED), 2)
+            p.end()
+            return
         said = {"LISTENING": "Listening. Say something, or type below.", "SPEAKING": "Speaking", "THINKING": "Thinking",
                 "SLEEPING": "Standing by. Say my name to begin.", "INITIALISING": "Getting ready"}
         text = "Microphone is off" if self._muted else said.get(self._state, presence.word(self._state))
@@ -567,11 +590,14 @@ class LogWidget(QTextEdit):
                            f" selection-background-color: {C.FILL}; selection-color: {C.ON_FILL}; }}")
         self.document().setDocumentMargin(0)
         self._palette_used = current_palette()
-        self._queue: list[str] = []
+        self._queue: list[dict] = []
+        self._live: dict[str, dict] = {}              # who is being written down while they speak
+        self._kept: deque[str] = deque(maxlen=self.MAX_BLOCKS)
+        self._entry   = {"tag": "sys", "text": "", "open": False}
         self._typing  = False
-        self._text    = ""
         self._pos     = 0
         self._tag     = "sys"
+        self._reading = False         # scrolled up: do not pull the page away
         self._ai_name_lc = "jarvis"   # updated when assistant name changes
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
@@ -580,31 +606,68 @@ class LogWidget(QTextEdit):
     def append_log(self, text: str):
         self._sig.emit(text)
 
+    def lines(self) -> list[str]:
+        """Everything still in view, one entry a line, for the Logs page."""
+        return list(self._kept)
+
+    def _split(self, raw: str) -> tuple[str, str]:
+        """(who, what they said)"""
+        tl = raw.lower()
+        for tag, prefixes in (("you", ("you:",)), ("ai", (f"{self._ai_name_lc}:", "jarvis:")), ("file", ("file:",)),
+                              ("step", ("step:",)), ("sys", ("sys:",)), ("err", ("err:", "error:"))):
+            for p in prefixes:
+                if tl.startswith(p):
+                    return tag, raw[len(p):].strip()
+        return ("err" if "err" in tl else "sys"), raw.strip()
+
     def _enqueue(self, text: str):
-        self._queue.append(text)
+        self._kept.append(f"{time.strftime('%H:%M:%S')}  {text}")
+        tag, body = self._split(text)
+        live = self._live.pop(tag, None)
+        if live is not None:                         # it has been on screen since the first word: only finish it
+            said, whole = " ".join(live["whole"].split()), " ".join(body.split())
+            live["entry"]["open"] = False
+            if whole.startswith(said):
+                live["entry"]["text"] += whole[len(said):]
+                self._go()
+                return
+        self._queue.append({"tag": tag, "text": body, "open": False})
+        self._go()
+
+    def stream(self, who: str, so_far: str) -> None:
+        """What `who` ("you" or "ai") has said so far in this turn, as it is said. The finished
+        line, when append_log() brings it, completes the same entry. "" ends an unfinished one."""
+        live = self._live.get(who)
+        if not so_far:
+            if live is not None:
+                self._live.pop(who)["entry"]["open"] = False
+                self._go()
+            return
+        if live is None or live["entry"].get("done"):      # something else was written since: carry on below it
+            entry = {"tag": who, "text": so_far[len(live["whole"]) if live else 0:].strip(), "open": True}
+            self._queue.append(entry)
+            self._live[who] = {"entry": entry, "whole": so_far}
+        else:
+            live["entry"]["text"] += so_far[len(live["whole"]):]
+            live["whole"] = so_far
+        self._go()
+
+    def _go(self) -> None:
         if not self._typing:
             self._next()
+        elif not self._tmr.isActive():
+            self._tmr.start(14)
 
-    _CHIPS = {"you": "You", "ai": None, "file": "File", "err": "Problem", "sys": "System"}
+    _CHIPS = {"you": "You", "ai": None, "file": "File", "err": "Problem", "sys": "System", "step": "Working"}
 
     def _next(self):
         if not self._queue:
             self._typing = False
             return
         self._typing = True
-        raw = self._queue.pop(0)
-        tl = raw.lower()
-        _ai_pfx = f"{self._ai_name_lc}:"
-        if   tl.startswith("you:"):                              self._tag, cut = "you", 4
-        elif tl.startswith(_ai_pfx):                             self._tag, cut = "ai", len(_ai_pfx)
-        elif tl.startswith("jarvis:"):                           self._tag, cut = "ai", 7
-        elif tl.startswith("file:"):                             self._tag, cut = "file", 5
-        elif tl.startswith("sys:"):                              self._tag, cut = "sys", 4
-        elif tl.startswith("err:") or tl.startswith("error:"):   self._tag, cut = "err", tl.index(":") + 1
-        elif "err" in tl:                                        self._tag, cut = "err", 0
-        else:                                                    self._tag, cut = "sys", 0
-        self._text = raw[cut:].strip()
-        self._pos  = 0
+        self._entry = self._queue.pop(0)
+        self._tag = self._entry["tag"]
+        self._pos = 0
 
         # Each entry is its own block: a coloured chip naming the speaker,
         # then the words. The chip is inserted whole; only the words type.
@@ -640,12 +703,6 @@ class LogWidget(QTextEdit):
         cur.insertText(f"   {time.strftime('%H:%M')}\u2028", when)
         self._body_fmt = plain
         self._stick_bottom()
-        # Speech types; system noise appears whole. Long answers type in
-        # bigger steps so a paragraph does not take longer to read than to say.
-        n = len(self._text)
-        self._chunk = 1 if n < 40 else (3 if n < 220 else 8)
-        if self._tag in ("sys", "file", "err"):
-            self._chunk = max(self._chunk, 12)
         self._tmr.start(14)
 
     def _colour(self):
@@ -654,22 +711,29 @@ class LogWidget(QTextEdit):
             "ai":   qcol(C.PRI),
             "err":  qcol(C.RED),
             "file": qcol(C.GREEN),
+            "step": qcol(C.TEXT_MED),
             "sys":  qcol(C.TEXT_DIM),
         }.get(self._tag, qcol(C.TEXT))
 
     def _step(self):
-        if self._pos < len(self._text):
+        text = self._entry["text"]
+        behind = len(text) - self._pos
+        if behind > 0:
+            # Speech types, faster the further behind it is, so a paragraph never
+            # takes longer to appear than to say; system noise appears almost whole.
             from PyQt6.QtGui import QTextCursor
-            piece = self._text[self._pos:self._pos + self._chunk]
+            n = max(1, behind // 22) if self._tag in ("you", "ai") else max(12, behind // 6)
             cur = QTextCursor(self.document())
             cur.movePosition(cur.MoveOperation.End)
-            cur.insertText(piece, self._body_fmt)
+            cur.insertText(text[self._pos:self._pos + n], self._body_fmt)
             self._stick_bottom()
-            self._pos += len(piece)
-        else:
-            self._tmr.stop()
-            self._stick_bottom()
-            QTimer.singleShot(20, self._next)
+            self._pos += n
+            return
+        self._tmr.stop()
+        if self._entry["open"] and not self._queue:
+            return                                    # still talking: stream() starts it again
+        self._entry["done"] = True
+        QTimer.singleShot(20, self._next)
 
     def theme_changed(self) -> None:
         """Text already written keeps its colours in the document: map them over."""
@@ -693,8 +757,15 @@ class LogWidget(QTextEdit):
             block = block.next()
 
     def _stick_bottom(self) -> None:
+        """Follow the newest words, unless the user has scrolled up to read."""
         sb = self.verticalScrollBar()
-        sb.setValue(sb.maximum())
+        if not self._reading:
+            sb.setValue(sb.maximum())
+
+    def wheelEvent(self, e):
+        super().wheelEvent(e)
+        sb = self.verticalScrollBar()
+        self._reading = sb.value() < sb.maximum() - 30
 
 _FILE_ICONS = {
     "image": "image", "video": "film", "audio": "music", "pdf": "file-text", "word": "file-text",
@@ -894,6 +965,8 @@ class FileDropZone(QWidget):
         self._current_file = path
         self._canvas.update()
         self.file_selected.emit(path)
+
+    browse, take_file = _browse, _set_file             # the Files page hands files over here too
 
 
 class _DropCanvas(QWidget):
@@ -1879,7 +1952,7 @@ class RemoteKeyOverlay(QWidget):
 
     closed = pyqtSignal()
 
-    _OW, _OH = 400, 500
+    _OW, _OH = 460, 560
 
     def __init__(self, url: str, key: str, auto_login_url: str = "",
                  manual_url: str = "", expiry_secs: int = 600, parent=None):
@@ -1896,6 +1969,29 @@ class RemoteKeyOverlay(QWidget):
         lay.setContentsMargins(24, 18, 24, 20)
         lay.setSpacing(8)
         dialog_head(lay, "Connect your phone", "smartphone", self._do_close)
+        # Two ways in: this app's own page over the home network, and orders
+        # by Telegram or Siri from anywhere (hub_remote).
+        from hub_cards import Segments, scroll_qss
+        ways = Segments([("near", "On this Wi-Fi"), ("far", "From anywhere")], "near")
+        line = QHBoxLayout(); line.addWidget(ways); line.addStretch(); lay.addLayout(line)
+        self._ways = QStackedWidget(); lay.addWidget(self._ways, 1)
+        near = QWidget(); far = QScrollArea()
+        far.setWidgetResizable(True); far.setStyleSheet(scroll_qss())
+        far.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._ways.addWidget(near); self._ways.addWidget(far)
+
+        def pick(way: str) -> None:
+            if way == "far" and far.widget() is None:
+                from hub_remote import RemoteOrders
+                box = QWidget(); col = QVBoxLayout(box); col.setContentsMargins(0, 4, 8, 0)
+                col.addWidget(RemoteOrders()); col.addStretch()
+                far.setWidget(box)
+            self._ways.setCurrentIndex(int(way == "far"))
+        ways.picked.connect(pick)
+        self.show_orders = lambda: (ways.set_value("far"), pick("far"))
+        lay = QVBoxLayout(near)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setSpacing(8)
 
         # ── QR code ───────────────────────────────────────────────────────────
         self._qr_label = QLabel()
@@ -2217,6 +2313,84 @@ def _ui_family() -> str:
     return hub_fonts.UI
 
 
+class _OwnParts(QWidget):
+    """What Jarvis himself is using: his parts, their memory, today's Gemini requests and how
+    quickly he answers. Read on a thread of its own, and only while it is on screen."""
+    _got = pyqtSignal(object)
+    ROWS = (("ears", "Hearing"), ("voice", "Speaking"), ("brain", "Thinking"), ("own", "Memory in use"),
+            ("pressure", "Memory pressure"), ("gemini", "Gemini today"), ("acted", "Commands done in"), ("answer", "Answers in"))
+
+    def __init__(self):
+        super().__init__()
+        from hub_cards import HoloFrame, label
+        self.setStyleSheet("background: transparent;")
+        out = QVBoxLayout(self); out.setContentsMargins(0, 0, 0, 0)
+        frame = HoloFrame("Jarvis", "bot")
+        frame.body.setSpacing(6)
+        self._vals: dict[str, QLabel] = {}
+        for key, name in self.ROWS:
+            row = QHBoxLayout(); row.setSpacing(6)
+            row.addWidget(label(name, 9, C.TEXT)); row.addStretch()
+            self._vals[key] = label("", 8.5, C.TEXT_DIM)
+            row.addWidget(self._vals[key]); frame.body.addLayout(row)
+        out.addWidget(frame)
+        self._busy = False
+        self._got.connect(self._show)
+        self._tmr = QTimer(self); self._tmr.timeout.connect(self._read)
+
+    def showEvent(self, e):
+        super().showEvent(e); self._read(); self._tmr.start(5000)
+
+    def hideEvent(self, e):
+        super().hideEvent(e); self._tmr.stop()
+
+    def _read(self) -> None:
+        if self._busy:
+            return
+        self._busy = True
+
+        def go():
+            out: dict[str, tuple[str, str]] = {}
+            try:
+                from core import budget, memory_watch, services
+                from core.commands import log
+                from core.turn_timing import TIMER
+                for key, h in services.status().items():
+                    on = bool(h.get("ok"))
+                    out[key] = (f"{h.get('mb', 0):.0f} MB" if on and h.get("mb") else "On" if on else "Off", "GREEN" if on else "TEXT_DIM")
+                used = 0.0
+                me = psutil.Process()
+                for pr in [me] + me.children(recursive=True):
+                    try:
+                        used += pr.memory_info().rss
+                    except psutil.Error:
+                        pass
+                out["own"] = (f"{used / 1024 ** 3:.1f} GB", "TEXT")
+                word = memory_watch.NAMES[memory_watch.pressure()]
+                out["pressure"] = ({"green": "Low", "yellow": "Raised"}.get(word, "High"), {"green": "GREEN", "yellow": "ACC2"}.get(word, "RED"))
+                g = budget.summary()
+                out["gemini"] = (f"{g['lite']['used'] + g['flash']['used']} of {g['lite']['limit'] + g['flash']['limit']}", "TEXT")
+                acted = log.timing().get("direct", {}).get("acted", {}).get("typical")
+                out["acted"] = (f"{acted / 1000:.1f} s" if acted is not None else "None yet", "TEXT" if acted is not None else "TEXT_DIM")
+                wait = TIMER.typical()
+                out["answer"] = (f"{wait:.1f} s" if wait else "None yet", "TEXT" if wait else "TEXT_DIM")
+            except Exception as exc:
+                print(f"[System] {exc}")
+            finally:
+                try:
+                    self._got.emit(out)
+                except RuntimeError:                     # the window went meanwhile
+                    pass
+        threading.Thread(target=go, daemon=True, name="own-usage").start()
+
+    def _show(self, d: dict) -> None:
+        self._busy = False
+        for key, (text, token) in d.items():
+            if key in self._vals:
+                self._vals[key].setText(text)
+                self._vals[key].setStyleSheet(f"color: {getattr(C, token)}; background: transparent; border: none;")
+
+
 class _SystemPage(QScrollArea):
     """Charts beside the computer's details; under each other when that is too narrow."""
 
@@ -2279,6 +2453,8 @@ class MainWindow(QMainWindow):
     _hotkey_sig     = pyqtSignal(str, bool)  # (action, key down) -- from the event tap
     _notify_sig     = pyqtSignal(dict)       # heads-up card -- from any thread
     _sched_sig      = pyqtSignal(dict, dict) # (item, event) -- a timer/alarm/focus fired
+    _caption_sig    = pyqtSignal(str)        # what the microphone is hearing, as it is heard
+    _stream_sig     = pyqtSignal(str, str)   # (you|ai, everything said so far this turn)
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -2314,12 +2490,16 @@ class MainWindow(QMainWindow):
         self._confirm_overlay  = None   # live ConfirmBanner, if one is on screen
         self.get_plugins       = None   # callable: () -> list[dict], set by JarvisLive
         self._muted            = False
+        self._slept            = False   # muted by going to sleep, not by the user's own mute
         # True only while the fist gesture owns the mute, so releasing
         # the fist never undoes a mute the user set deliberately.
         self._fist_muted       = False
         self._active_section   = "overview"
         self._section_btns: dict[str, QPushButton] = {}
         self._current_file: str | None = None
+        from hub_pages import load_results
+        self._results: list[tuple[str, str, float]] = load_results()      # (title, text, when): the Results page
+        self._files: list[str] = []                    # handed over this session
         self._remote_overlay: RemoteKeyOverlay | None = None
         self._customize_overlay: CustomizeOverlay | None = None
 
@@ -2421,6 +2601,11 @@ class MainWindow(QMainWindow):
             on_put=self._put_command, on_run=self._palette_ask,
             plugins=lambda: (self.get_plugins() if callable(self.get_plugins) else []))
         self._hud_cam_stack.addWidget(self._skills_view)
+        # 10 = AGENT TEAM, 11 = RESULTS, 12 = LOGS, 13 = FILES: each is made the
+        # first time it is opened, and costs nothing until then.
+        self._command_view = None                # agent_team puts its mission on it
+        for _ in range(4):
+            self._hud_cam_stack.addWidget(QWidget())
         self._tasks_running = 0
         self._view_index = 0
         self._center_stack_wrap = self._build_view_strip(self._hud_cam_stack)
@@ -2483,6 +2668,8 @@ class MainWindow(QMainWindow):
         self._resize_sig.connect(self._on_gesture_resize)
         self._sleep_sig.connect(self._apply_sleep)
         self._content_sig.connect(self._show_content)
+        self._caption_sig.connect(self._on_caption)
+        self._stream_sig.connect(self._on_stream)
         self._reconfig_sig.connect(self._show_setup)
         self._camera_sig.connect(self._show_camera_frame)
         self._confirm_sig.connect(self._show_confirm_banner)
@@ -2600,6 +2787,17 @@ class MainWindow(QMainWindow):
         self.orb.meeting_toggled.connect(lambda: self.set_meeting_mode(not self._meeting))
         self.orb.graphics_cycle.connect(self._cycle_graphics)
         self.orb.gestures_toggled.connect(self._toggle_gestures)
+        # Pet mode: the orb as a quiet desktop companion, a click opens a typed chat.
+        self._pet = False
+        self._pet_prev_muted = False
+        self._pet_panel_w = None
+        self.orb.pet_toggled.connect(lambda: self.set_pet_mode(not self._pet))
+        self.orb.pet_clicked.connect(self._toggle_pet_panel)
+        if _read_full_config().get("pet_mode"):
+            QTimer.singleShot(1000, lambda: self.set_pet_mode(True, save=False))
+        # A command for a page that is not up yet (the globe, Sketchlab) opens it, from any thread.
+        import hub_panels
+        hub_panels.on_want(lambda key: self._hub_sig.emit("show", key))
         QShortcut(QKeySequence("Ctrl+Shift+M"), self).activated.connect(
             lambda: self.set_meeting_mode(not self._meeting))
         for _ms in (2500, 9000):                 # the web pages load after the widgets
@@ -2648,7 +2846,12 @@ class MainWindow(QMainWindow):
         from hub_headsup import HeadsUp
         self._headsup = HeadsUp(anchor=lambda: self.orb.frameGeometry() if self.orb.isVisible() else None,
                                 parent=self)
-        self._headsup.quiet = lambda: self._meeting
+        self._headsup.quiet = lambda: self._meeting or self._pet
+        # What he is saying, beside the orb, while the window is closed.
+        from hub_subtitle import Bubble
+        self._bubble = Bubble(anchor=lambda: self.orb.frameGeometry() if self.orb.isVisible() else None,
+                              below=lambda: max((c.y + c.height() for c in self._headsup.cards), default=0))
+        self._captions = _sc.switch(_cfg, "captions")
         self._notify_sig.connect(lambda d: self._headsup.show(**d))
         self._sched_sig.connect(self._on_sched)
         self._countdown_key = None
@@ -2686,13 +2889,14 @@ class MainWindow(QMainWindow):
         ("screen",    "Screen",    "The desktop as Jarvis sees it"),
         ("camera",    "Holo Desk", "You, your hands, and displays you open with gestures"),
         ("globe",     "Globe",     "Live Earth: aircraft, earthquakes, the ISS"),
+        ("command",   "Agent Team", "Agents, their missions and how far they are"),
         ("skills",    "Skills",    "Everything Jarvis can do, with phrases to try"),
         ("planner",   "Planner",   "Timers, alarms, focus, stopwatch and routines"),
         ("telemetry", "System",    "Processor, memory, network, connected services"),
-        ("logs",      "Logs",      "Activity"),
-        ("files",     "Files",     "Add a file to work with"),
+        ("logs",      "Logs",      "Activity and the log files, with a filter"),
+        ("files",     "Files",     "Hand over a file, then pick what to do with it"),
         ("sketch",    "Sketchlab", "Draw, paste, import the screen and solve problems together"),
-        ("content",   "Results",   "Briefings and results"),
+        ("content",   "Results",   "The last twenty briefings, searches and reports"),
         ("memory",    "Memory",    "What Jarvis remembers"),
         ("plugins",   "Plugins",   "Installed plugins"),
         ("audio",     "Audio",     "Microphone and speakers"),
@@ -2723,7 +2927,6 @@ class MainWindow(QMainWindow):
                 f"Try: {', '.join(self.section_names())}."
             )
             return
-        label = labels[name]
         self._active_section = name
         self._sync_section_rail()
 
@@ -2731,8 +2934,11 @@ class MainWindow(QMainWindow):
         # first — otherwise it sits over the panel we are about to point at.
         self._close_section_overlays()
 
-        if name in ("screen", "camera", "tasks", "telemetry", "globe", "sketch", "planner", "skills"):
+        if name in ("screen", "camera", "tasks", "telemetry", "globe", "sketch", "planner", "skills", "command", "content",
+                    "logs", "files"):
             self._spotlight.hide()
+            if name == "content":
+                self._content_panel.hide()       # the page has it, larger
             self.show_view(name)                 # a whole page needs no pointing at
             return
         if name == "controls":
@@ -2741,17 +2947,6 @@ class MainWindow(QMainWindow):
             return
         if name == "overview":
             self.show_view("reactor")
-
-        panels = {
-            "logs":    self._log,
-            "files":   self._drop_zone,
-            "content": self._content_panel,
-        }
-        if name == "content" and not self._content_panel.isVisible():
-            self._show_content("Results", "Nothing yet. Briefings, searches and longer answers appear here.")
-
-        if name in panels:
-            self._spotlight.point_at(panels[name], label)
             return
 
         # An overlay takes the screen, so a spotlight still fading on some
@@ -2820,6 +3015,7 @@ class MainWindow(QMainWindow):
         ("focus",      "target", "Focus session on or off",    "⌃⌥F"),
         ("agenda",     "timer", "Timers and alarms",           "⌃⌥T"),
         ("stop_tasks", "square", "Stop running tasks",         "⌃⌥⌫"),
+        ("pet",        "cat", "Pet mode: a quiet orb you type to", "⌃⌥P"),
     )
 
     def _palette_entries(self) -> list[tuple]:
@@ -2855,7 +3051,7 @@ class MainWindow(QMainWindow):
             "logs": self._open_logs,
             "ask": self.ask_about_selection,
             "focus": self._toggle_focus, "agenda": self._show_agenda,
-            "stop_tasks": self._stop_tasks,
+            "stop_tasks": self._stop_tasks, "pet": lambda: self.set_pet_mode(not self._pet),
         }.get(key[4:], lambda: None)()
 
     def _open_logs(self) -> None:
@@ -3052,6 +3248,10 @@ class MainWindow(QMainWindow):
             self._show_agenda()
         elif name == "stop_tasks":
             self._stop_tasks()
+        elif name == "pet":
+            self.set_pet_mode(not self._pet)
+        elif name == "pet_chat":
+            self._toggle_pet_panel()
 
     def _apply_control(self, key: str, value) -> None:
         """One switch or hotkey change from the CONTROLS page (or a hotkey): save, then apply live."""
@@ -3082,6 +3282,10 @@ class MainWindow(QMainWindow):
         elif key == "graphics_mode":
             self._power.set_mode(value)
             self.orb.graphics_mode = value
+        elif key == "captions":
+            self._captions = bool(value)
+            if not value:
+                self._bubble.dismiss()
         elif key in sc.AUDIO_KEYS:
             if self.on_audio_device_change:              # reopen the mic with the new setting
                 threading.Thread(target=self.on_audio_device_change, daemon=True).start()
@@ -3137,6 +3341,8 @@ class MainWindow(QMainWindow):
         gv = getattr(self, "_globe_view", None)
         if gv is not None:
             gv._js(f"globe.setPower({arg})")
+        if self._command_view is not None:
+            self._command_view.set_power_state(s)
         # Locked/asleep -> awake after a real break: a quiet welcome-back card.
         was = getattr(self, "_paused_since", None)
         if s["paused"] and was is None:
@@ -3205,12 +3411,73 @@ class MainWindow(QMainWindow):
             self._log.append_log("SYS: Meeting mode on -- mic muted, camera off, graphics calm. "
                                  "Click the orb or press Cmd+Shift+M to end it.")
         else:
-            if self._muted and not self._meeting_prev_muted:
+            if self._muted and not self._meeting_prev_muted and not self._pet:
                 self._toggle_mute()
             self._toggle_gestures(False)
             self._log.append_log("SYS: Meeting mode off.")
         self._power.set_meeting(on)
         self.orb.flash_gesture("meeting mode" if on else "meeting over")
+
+    # ── pet mode ────────────────────────────────────────────────────────────
+    def set_pet_mode(self, on: bool, save: bool = True) -> None:
+        """Microphone off, nothing spoken, the orb watches the pointer and a
+        click opens the typed chat (hub_pet). Undone exactly."""
+        on = bool(on)
+        if on == self._pet:
+            return
+        self._pet = on
+        self.orb.set_pet(on)
+        if on:
+            self._pet_prev_muted = self._muted
+            if not self._muted:
+                self._toggle_mute()
+            self._log.append_log("SYS: Pet mode on. I'm not listening or speaking. Click the orb to type to me.")
+        else:
+            if self._pet_panel_w is not None:
+                self._pet_panel_w.dismiss()
+            if self._muted and not self._pet_prev_muted and not self._meeting:
+                self._toggle_mute()
+            self._log.append_log("SYS: Pet mode off. Voice is back.")
+        self.orb.flash_gesture("pet mode" if on else "voice mode")
+        self._pet_btn.setText(f"Pet mode: {'on' if on else 'off'}")
+        if save:
+            _write_config_key("pet_mode", on)
+
+    def _pet_panel(self):
+        if self._pet_panel_w is None:
+            from hub_pet import PetPanel
+            self._pet_panel_w = PetPanel(anchor=lambda: self.orb.frameGeometry() if self.orb.isVisible() else None,
+                                         on_thinking=self._pet_thinking)
+        return self._pet_panel_w
+
+    def _toggle_pet_panel(self) -> None:
+        if self.orb.isHidden():
+            self.orb.set_hidden(False)
+        self._pet_panel().toggle()
+
+    def _pet_thinking(self, busy: bool) -> None:
+        """The orb thinks while the panel works, then settles back to its real state."""
+        if busy:
+            self.orb._js("window.orb && window.orb.setState('thinking')")
+        else:
+            self._apply_state("MUTED" if self._muted else "LISTENING")
+            self.orb._js("window.orb && window.orb.pulse()")
+
+    # ── what is being said, as it is said ───────────────────────────────────
+    def _on_caption(self, text: str) -> None:
+        self.orb.set_caption(text)
+        self.hud.set_caption("you", text)
+
+    def _on_stream(self, who: str, text: str) -> None:
+        self._log.stream(who, text)
+        self.hud.set_caption(who, text)
+        if who != "ai" or not self._captions:
+            return
+        panels = (self._ask_bubble, self._pet_panel_w)
+        if self.isVisible() or any(p is not None and p.isVisible() for p in panels):
+            self._bubble.dismiss()                   # the window shows it already
+        else:
+            self._bubble.say(who, text)
 
     def _set_awake(self, awake: bool) -> None:
         """Arm or disarm the engagement aurora."""
@@ -3348,11 +3615,17 @@ class MainWindow(QMainWindow):
         self._log.append_log("SYS: Hub closed, still listening. Say 'open the hub' to return.")
 
     def _quit_everything(self) -> None:
+        from core import crash_guard, remote
+        try:
+            remote.stop()                            # the PC may sleep again
+        except Exception as exc:
+            print(f"[Remote] {exc}")
         try:
             if self._gesture_engine is not None:
                 self._gesture_engine.stop()
         except Exception:
             pass
+        crash_guard.clean_exit()
         QApplication.instance().quit()
         os._exit(0)
 
@@ -3371,6 +3644,7 @@ class MainWindow(QMainWindow):
 
         if not self._muted:
             self._muted = True
+            self._slept = True
             self.hud.muted = True
             self._sync_mute_to_orb()
             self._style_mute_btn()
@@ -3378,12 +3652,15 @@ class MainWindow(QMainWindow):
         self._apply_state("SLEEPING")
         self.orb.flash_gesture("sleeping")
         self._log.append_log(
-            "SYS: Sleeping. Clap, pinch-tap, click the orb or press F4 to wake me."
+            "SYS: Sleeping. " + ("Say Hey Jarvis, clap" if _read_full_config().get("wake_word") else "Clap")
+            + ", pinch-tap, click the orb or press F4 to wake me."
         )
 
     def _do_wake(self) -> None:
         if getattr(self, "_meeting", False):
             self.set_meeting_mode(False)
+        if getattr(self, "_pet", False):
+            self.set_pet_mode(False)
         if self._muted:
             self._toggle_mute()
         self._apply_state("LISTENING")
@@ -3731,12 +4008,43 @@ class MainWindow(QMainWindow):
     # --- The VIEW strip: reactor / screen / camera / tasks -----------------
     VIEWS = (("reactor", "Overview", 0), ("screen", "Screen", 2), ("camera", "Holo Desk", 3), ("tasks", "Tasks", 4),
              ("telemetry", "System", 5), ("globe", "Globe", 6), ("sketch", "Sketchlab", 7), ("planner", "Planner", 8),
-             ("skills", "Skills", 9))
+             ("skills", "Skills", 9), ("command", "Agent Team", 10), ("content", "Results", 11), ("logs", "Logs", 12),
+             ("files", "Files", 13))
+
+    def _make_page(self, name: str) -> QWidget:
+        import hub_pages
+        if name == "command":
+            from hub_command import CommandCenter
+            self._command_view = v = CommandCenter()
+            v.set_power_state(self._power.state())
+            return v
+        if name == "content":
+            return hub_pages.ResultsPage(self._results)
+        if name == "logs":
+            return hub_pages.LogsPage(self._log.lines)
+        return hub_pages.FilesPage(self._drop_zone, lambda: self._files, self._palette_ask)
+
+    def _page(self, name: str) -> QWidget | None:
+        """One of the pages made on demand, if it has been opened."""
+        idx = {k: i for k, _l, i in self.VIEWS}[name]
+        w = self._hud_cam_stack.widget(idx)
+        return None if type(w) is QWidget else w
+
+    def _ensure_page(self, name: str, idx: int) -> None:
+        w = self._hud_cam_stack.widget(idx)
+        if idx < 10 or type(w) is not QWidget:
+            return
+        page = self._make_page(name)
+        self._hud_cam_stack.insertWidget(idx, page)
+        self._hud_cam_stack.removeWidget(w)
+        w.deleteLater()
 
     SECTION_ALIASES = {"holodesk": "camera", "holo": "camera", "desk": "camera", "holo desk": "camera",
                        "monitor": "telemetry", "systems": "telemetry", "system": "telemetry", "timers": "planner",
                        "alarms": "planner", "routines": "planner", "schedule": "planner", "help": "skills",
-                       "abilities": "skills", "results": "content", "phone": "remote", "activity": "logs"}
+                       "abilities": "skills", "results": "content", "phone": "remote", "activity": "logs",
+                       "agents": "command", "team": "command", "agent team": "command", "command center": "command",
+                       "map": "globe", "sketchlab": "sketch", "preferences": "settings"}
 
     def _build_view_strip(self, stack: QWidget) -> QWidget:
         wrap = QWidget()
@@ -3861,6 +4169,7 @@ class MainWindow(QMainWindow):
         for k, b in self._view_btns.items():
             b.setChecked(k == name)
         self._restyle_view_strip()
+        self._ensure_page(name, idx)
         if self._hud_cam_stack.currentIndex() != 1:        # a camera stream owns the stack
             self._hud_cam_stack.setCurrentIndex(idx)
 
@@ -4516,6 +4825,8 @@ class MainWindow(QMainWindow):
         pc.body.addLayout(foot)
         lay.addWidget(pc)
 
+        lay.addWidget(_OwnParts())
+
         links = HoloFrame("Connections", "plug")
         links.body.setSpacing(6)
         cfg = _read_full_config()
@@ -4605,6 +4916,7 @@ class MainWindow(QMainWindow):
         item("Create a desktop shortcut", "monitor-down", self._create_desktop_shortcut)
         self._autostart_btn = item("Start when I sign in: off", "power", self._toggle_autostart)
         self._brief_btn = item("Morning brief: off", "sunrise", self._toggle_brief)
+        self._pet_btn = item("Pet mode: off", "cat", lambda: self.set_pet_mode(not self._pet))
         item("Settings", "settings", self._open_customize)
         item("Audio", "headphones", self._open_audio_devices)
         item("Memory", "brain", self._open_memory_panel)
@@ -4665,41 +4977,69 @@ class MainWindow(QMainWindow):
         self._content_ts_lbl = label("", 8.5, C.TEXT_DIM)
         hdr.addWidget(self._content_ts_lbl)
         hdr.addStretch()
+        every = icon_button("newspaper", "All results", 28)
+        every.clicked.connect(lambda: (w.hide(), self._open_section("content")))
+        hdr.addWidget(every)
         dismiss = icon_button("x", "Close", 28)
         dismiss.clicked.connect(w.hide)
         hdr.addWidget(dismiss)
         lay.addLayout(hdr)
 
         # ── text display ──────────────────────────────────────────────────────
-        self._content_display = QTextEdit()
-        self._content_display.setReadOnly(True)
+        self._content_display = QTextBrowser()
+        self._content_display.setOpenExternalLinks(True)
         self._content_display.setFont(_F(9.5))
         self._content_display.setMinimumHeight(60)
         self._content_display.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
-        self._content_display.setStyleSheet(f"QTextEdit {{ background: transparent; color: {C.TEXT}; border: none; }}")
+        self._content_display.setStyleSheet(f"QTextBrowser {{ background: transparent; color: {C.TEXT}; border: none; }}")
         lay.addWidget(self._content_display)
 
         return w
 
     def _show_content(self, title: str, text: str):
-        """Slot — runs on Qt main thread. Updates and shows the content panel."""
-        import time as _time
-        self._content_title_lbl.setText((title.capitalize() if title.isupper() else title)[:60])
-        self._content_ts_lbl.setText(_time.strftime("%H:%M"))
-        self._content_display.setPlainText(text)
-        self._content_display.moveCursor(
-            self._content_display.textCursor().MoveOperation.Start
-        )
-        first_show = not self._content_panel.isVisible()
+        """Slot, on the GUI thread: files the result and brings it into view."""
+        from hub_pages import MOST_RESULTS, keep_results
+        from hub_pet_render import md_html
+        title = (title or "Result").strip()
+        title = (title.capitalize() if title.isupper() else title)[:60]
+        self._results.append((title, text, time.time()))
+        del self._results[:-MOST_RESULTS]
+        keep_results(self._results)
+        page = self._page("content")
+        if page is not None:
+            page.refresh()                           # an open page always has the newest
+        if not self.isVisible():                     # nobody would see it: a card beside the orb says it is there
+            plain = re.sub(r"(?m)^\s*(?:[-*•]|\d+[.)])\s+", " · ", text)
+            plain = " ".join(re.sub(r"[*_#`>|]+|\]\([^)]*\)|\[", "", plain).split()).lstrip("· ")
+            self._headsup.show(title, plain[:170] + ("…" if len(plain) > 170 else ""), "info", timeout=14, key="result",
+                               buttons=[("Dismiss", None), ("Open", lambda: self._apply_hub("show", "content"))])
+        elif page is not None and page.isVisible():
+            return
+        self._content_title_lbl.setText(title)
+        self._content_ts_lbl.setText(time.strftime("%H:%M"))
+        self._content_display.setHtml(md_html(text))
+        self._content_display.moveCursor(self._content_display.textCursor().MoveOperation.Start)
+        if not self._content_panel.isVisible():
+            self._slide_content()
+
+    def _slide_content(self) -> None:
+        """The panel comes up from the bottom edge, once, over a quarter of a second."""
+        total = self._center_split.height()
         self._content_panel.show()
-        if first_show:
-            total = self._center_split.height()
-            self._center_split.setSizes([max(total - 220, 120), 220])
+        self._center_split.setSizes([total, 1] if self.isVisible() else [max(total - 220, 120), 220])
+        if not self.isVisible():
+            return
+        self._content_anim = a = QVariantAnimation(self)
+        a.setDuration(240); a.setStartValue(1.0); a.setEndValue(float(min(240, total // 2)))
+        a.setEasingCurve(QEasingCurve.Type.OutCubic)
+        a.valueChanged.connect(lambda v: self._center_split.setSizes([int(total - v), int(v)]))
+        a.start()
 
     def _on_file_selected(self, path: str):
         self._current_file = path
+        self._files = [f for f in self._files if f != path] + [path]
         p    = Path(path)
         size = _fmt_size(p.stat().st_size)
         self._file_hint.setText("Now say what to do with it.")
@@ -5038,11 +5378,14 @@ class MainWindow(QMainWindow):
     def _do_interrupt(self):
         # Interrupting ends the exchange, so the aurora goes down with it.
         self._set_awake(False)
+        self._bubble.dismiss()
+        self.hud.words.clear()
         if self.on_interrupt:
             self.on_interrupt()
 
     def _toggle_mute(self):
         self._muted = not self._muted
+        self._slept = False
         self.hud.muted = self._muted
         self._sync_mute_to_orb()
         self._style_mute_btn()
@@ -5197,6 +5540,22 @@ class JarvisUI:
             QTimer.singleShot(0, self._win._overlay._key_input.setFocus)
         self.root = _RootShim(self._app)
 
+    def start_quietly(self) -> None:
+        """--background: nothing on screen until somebody wants it (starting Jarvis again, or "show yourself").
+        Also the tick that tells the keeper this thread is alive."""
+        from core.remote import health
+        self._win.orb.set_hidden(True)
+        self._app.applicationStateChanged.connect(self._came_forward)
+        health.serve()
+        self._alive = QTimer(self._win)
+        self._alive.timeout.connect(health.beat)
+        self._alive.start(5000)
+
+    def _came_forward(self, state) -> None:
+        if state == Qt.ApplicationState.ApplicationActive and self._win.orb.isHidden():
+            self._win.orb.set_hidden(False)
+            self.show_hub()
+
     # ── hub visibility ──────────────────────────────────────────────────
     def show_hub(self, section: str = "") -> None:
         """Thread-safe: raise the hub, optionally landing on a subsection."""
@@ -5271,6 +5630,11 @@ class JarvisUI:
         return self._win._asleep()
 
     @property
+    def sleeping(self) -> bool:
+        """Put to sleep, not merely muted, which is the user's own switch."""
+        return bool(self._win._muted and self._win._slept)
+
+    @property
     def on_wake(self):
         return self._win.on_wake
 
@@ -5342,8 +5706,13 @@ class JarvisUI:
 
     @property
     def quiet(self) -> bool:
-        """Meeting mode: show, don't speak."""
-        return bool(getattr(self._win, "_meeting", False))
+        """Meeting or pet mode: show, don't speak."""
+        return bool(getattr(self._win, "_meeting", False) or getattr(self._win, "_pet", False))
+
+    @property
+    def pet(self) -> bool:
+        """Pet mode: the typed chat is the way in, and tools must not talk."""
+        return bool(getattr(self._win, "_pet", False))
 
     def show_confirm(self, title: str, detail: str) -> None:
         """Thread-safe: raise the irreversible-action gate. Called from action
@@ -5385,6 +5754,14 @@ class JarvisUI:
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
+
+    def live_caption(self, text: str) -> None:
+        """Thread-safe: what is being heard, as it is heard."""
+        self._win._caption_sig.emit(text)
+
+    def live_transcript(self, who: str, so_far: str) -> None:
+        """Thread-safe: everything "you" or "ai" has said so far this turn, as it is said; "" when the turn ends."""
+        self._win._stream_sig.emit(who, so_far)
 
     def wait_for_api_key(self):
         while not self._win._ready:

@@ -131,6 +131,17 @@ class ControlsPage(QWidget):
         self._switch(lay, "clipboard_panel", "Ask panel when you copy", "Copying text offers to explain, answer, write or grade it")
         self._seg(lay, "graphics_mode", "Graphics", (("auto", "Auto"), ("eco", "Eco"), ("full", "Full")),
                   self.cfg.get("graphics_mode") or "auto")
+        self._switch(lay, "captions", "Subtitles beside the orb", "What Jarvis says, as he says it, while his window is closed")
+        here = "PC" if sys.platform == "win32" else "Mac"
+        lay.addWidget(self._head("Voice"))
+        self._seg(lay, "voice_engine", "Where Jarvis listens and thinks", (("auto", f"On this {here}"), ("live", "Gemini Live")),
+                  "live" if self.cfg.get("voice_engine") == "live" else "auto")
+        self._hint(lay, f"On this {here} is quicker and private. Gemini Live speaks more languages.")
+        self._switch(lay, "command_only", "Only act on what is meant for him",
+                     "Say Jarvis anywhere in the sentence. Follow-ups within eight seconds don't need it")
+        self._switch(lay, "reply_sounds", "A sound instead of \"done\"", "Off: actions finish silently")
+        self._switch(lay, "wake_word", "\"Hey Jarvis\" wakes him from sleep",
+                     f"Heard on this {here} only, and only while asleep. A microphone you muted stays muted")
         lay.addWidget(self._head("Microphone and camera"))
         self._seg(lay, "mute_mode", "Mute key", tuple((k, l) for k, l, _d in sc.MUTE_MODES), sc.mute_mode(self.cfg))
         self._mute_hint = self._hint(lay, "")

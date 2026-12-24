@@ -71,12 +71,13 @@ def _paint(p: QPainter, w) -> None:
 
     # ── title, the model behind it, the four counts ─────────────────────────
     title = str(w._mission.get("title") or "").strip()
-    _say(p, QRectF(m, m - 6, W * .5, 30), title or "Agent Team", size=15, weight=600)
-    _say(p, QRectF(m, m + 24, W * .5, 20), "  ·  ".join(_status(w)), "TEXT_MED")
+    bw = 84 if W > 620 else 62
+    room = W - 2 * m - bw * len(LANES)
+    _say(p, QRectF(m, m - 6, room, 30), title or "Agent Team", size=15, weight=600)
+    _say(p, QRectF(m, m + 24, room, 20), "  ·  ".join(_status(w)), "TEXT_MED")
     x = W - m
     for key, name in reversed(LANES):
         n = len(lanes[key])
-        bw = 84
         x -= bw
         hot = key == "ATTENTION" and n or key == "ACTIVE" and n
         _say(p, QRectF(x, m - 8, bw, 30), n, ("ACC2" if key == "ATTENTION" else "PRI") if hot else "TEXT" if n else "TEXT_DIM", 16, 600, _R)

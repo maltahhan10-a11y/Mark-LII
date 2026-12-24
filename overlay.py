@@ -488,6 +488,8 @@ class FloatingOrb(QWidget):
     graphics_cycle = pyqtSignal()
     gestures_toggled = pyqtSignal()
     scaled = pyqtSignal()
+    pet_toggled = pyqtSignal()
+    pet_clicked = pyqtSignal()          # pet mode: a click opens the chat panel
 
     def __init__(self, assistant_name: str = "JARVIS", parent=None):
         super().__init__(parent)
@@ -514,6 +516,10 @@ class FloatingOrb(QWidget):
         self.gesture_hint = ""          # transient gesture readout
         self.timer_text = ""            # the running countdown, e.g. "Pasta 04:59"
         self._gesture_until = 0.0
+        self.caption = ""               # what he is hearing right now, so you can see he heard you
+        self._caption_until = 0.0
+        self.pet = False                # a quiet desktop companion: watches the pointer, a click opens the chat
+        self._gaze_sent = (9.0, 9.0)
 
         self.expanded = False
         self.agents_mode = False
@@ -582,8 +588,10 @@ class FloatingOrb(QWidget):
         self._live3d = True
         self._place_3d()
         self._accent_sent = self._parts_sent = None
-        self._js(f"window.orb.setState({self.state.lower()!r}); window.orb.setMuted({str(bool(self.muted)).lower()})")
+        self._js(f"window.orb.setState({self._mood(self.state)!r}); window.orb.setMuted({str(bool(self.muted and not self.pet)).lower()})")
         self._sync_accent()
+        if self.pet:
+            self.set_pet(True)
         self._plugins_ready()
         self.update()
 
@@ -635,8 +643,40 @@ class FloatingOrb(QWidget):
         """GUI thread: the reactor comes apart, says `text`, and snaps back."""
         self._js(f"window.orb && window.orb.assemble({json.dumps(str(text)[:28])})")
 
+    def explode(self, on: bool = True) -> None:
+        """GUI thread: the reactor opens into its layers and stays open, or goes back together."""
+        self._open = 1.0 if on else 0.0
+        self._js(f"window.orb && window.orb.pull({self._open:.0f})")
+
+    def set_pet(self, on: bool) -> None:
+        """The desktop pet: it bobs, blinks and watches the pointer (setPet in stage.js)."""
+        self.pet = bool(on)
+        self._gaze_sent = (9.0, 9.0)
+        self._js(f"window.orb && (window.orb.setPet({str(self.pet).lower()}), window.orb.setState({self._mood(self.state)!r}))")
+        self.update()
+        if not on:
+            self._js("window.orb && window.orb.lookAt(0,0)")
+
+    def _push_gaze(self) -> None:
+        """Where the pointer is from the orb, -1 to 1. Sent only when it has moved."""
+        from PyQt6.QtGui import QCursor
+        d = QCursor.pos() - self.mapToGlobal((self._orb_rect().center() * self._scale).toPoint())
+        g = tuple(round(max(-1.0, min(1.0, v / 600.0)), 2) for v in (d.x(), d.y()))
+        if abs(g[0] - self._gaze_sent[0]) + abs(g[1] - self._gaze_sent[1]) >= 0.04:
+            self._gaze_sent = g
+            self._js(f"window.orb && window.orb.lookAt({g[0]},{g[1]})")
+
+    def _mood(self, state: str) -> str:
+        """The state as the reactor shows it. A pet is quiet by choice, so its orb does not go red."""
+        return "idle" if self.pet and state.upper() in ("MUTED", "SLEEPING") else state.lower()
+
+    def set_caption(self, text: str) -> None:
+        self.caption = " ".join(str(text or "").split())
+        self._caption_until = time.time() + 3.0
+        self.update()
+
     def set_state(self, state: str) -> None:
-        self._js(f"window.orb && window.orb.setState({state.lower()!r})")
+        self._js(f"window.orb && window.orb.setState({self._mood(state)!r})")
         if state != self.state:
             self._flare = 1.0
         self.state = state
@@ -867,6 +907,11 @@ class FloatingOrb(QWidget):
 
         if self.gesture_hint and time.time() > self._gesture_until:
             self.gesture_hint = ""
+        if self.caption and time.time() > self._caption_until:
+            self.caption = ""
+            self.update()
+        if self.pet and self._tick % 2 == 0 and self.isVisible():
+            self._push_gaze()
 
         # ── Panel slide ───────────────────────────────────────────────────
         target_w = PANEL_W if self.expanded else 0.0
@@ -1003,8 +1048,8 @@ class FloatingOrb(QWidget):
         if not self._live3d:
             size = ORB_SIZE * RADIUS
             presence.paint(p, cx, cy, size, presence.light(theme.accent()), self.state, self._amp_disp, time.monotonic() - self._t0,
-                           self.muted, theme.mode() == "dark")
-            if self.muted:
+                           self.muted and not self.pet, theme.mode() == "dark")
+            if self.muted and not self.pet:
                 theme.paint_icon(p, QRectF(cx - 15, cy - 15, 30, 30), "mic-off", "#ffffff")
             if self._tint > 0.02:                       # a hand is in view; the ring closes as it takes hold
                 p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1087,11 +1132,17 @@ class FloatingOrb(QWidget):
         p.setOpacity(1.0)
 
     def _status_word(self) -> str:
-        if self.gesture_hint or self.timer_text:
-            text = self.gesture_hint or self.timer_text
+        if self.gesture_hint:
+            return self.gesture_hint.capitalize() if self.gesture_hint.isupper() else self.gesture_hint[:1].upper() + self.gesture_hint[1:]
+        if self.caption:                             # the end of it, which is what was just said
+            return self.caption if len(self.caption) <= 30 else "… " + self.caption[-28:].split(" ", 1)[-1]
+        if self.timer_text:
+            text = self.timer_text
             return text.capitalize() if text.isupper() else text[:1].upper() + text[1:]
         if self.hand_pose:
             return self.hand_pose.replace("_", " ").capitalize()
+        if self.pet and not self.hands_seen:
+            return "Click me to type"
         return "Hand in view" if self.hands_seen else presence.word(self.state, self.muted)
 
     def _paint_footer(self, p: QPainter, C) -> None:
@@ -1213,6 +1264,9 @@ class FloatingOrb(QWidget):
             return
 
         zone = self._zone_at(e.position())
+        if self.pet and zone not in (0, 1, 2, 3):
+            self.pet_clicked.emit()                  # a pet: click it to talk, by typing
+            return
         if zone == 0:
             self.hub_toggled.emit()
         elif zone == 1:
@@ -1223,10 +1277,6 @@ class FloatingOrb(QWidget):
             self.toggle_expanded()
         else:
             self.hub_toggled.emit()
-
-    def leaveEvent(self, e) -> None:
-        super().leaveEvent(e)
-        self._js("window.orb && window.orb.lookAt(0,0)")
 
     def wheelEvent(self, e) -> None:
         """Scroll over the orb to resize it."""
@@ -1245,7 +1295,9 @@ class FloatingOrb(QWidget):
         super().enterEvent(e)
 
     def leaveEvent(self, e) -> None:
+        super().leaveEvent(e)
         self._zone = -1
+        self._js("window.orb && window.orb.lookAt(0,0)")
 
     def contextMenuEvent(self, e) -> None:
         C = _C()
@@ -1268,6 +1320,7 @@ class FloatingOrb(QWidget):
         m.addAction("Stop speaking", self.interrupt_requested.emit)
         m.addSeparator()
         m.addAction("End meeting mode" if self.meeting else "Meeting mode", self.meeting_toggled.emit)
+        m.addAction("End pet mode" if self.pet else "Pet mode", self.pet_toggled.emit)
         m.addAction(f"Graphics: {self.graphics_mode}", self.graphics_cycle.emit)
         m.addAction("Resume gestures" if self.gestures_paused else "Pause gestures", self.gestures_toggled.emit)
         m.addSeparator()

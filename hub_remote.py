@@ -1,14 +1,21 @@
 """The hub's Phone page, second half: orders from the phone. Switch, pairing, unlock, what ran lately."""
 from __future__ import annotations
 
+import sys
+
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from hub_cards import Switch, button, label, row
+from config import for_this_machine
+from hub_cards import Switch, button, label, line_edit, row
 
 STEPS = ("In Telegram, message @BotFather, send /newbot and follow it. It gives you a token. In Terminal run\n"
          "security add-generic-password -a jarvis -s markii-telegram -w\n"
          "and paste the token when it asks. Then switch this off and on again.")
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    STEPS = ("In Telegram, message @BotFather, send /newbot and follow it. It gives you a token: paste it here.\n"
+             "Make a new bot for this PC. Two computers cannot share one, so do not use the token of your Mac's bot.")
 WORDS = {"waiting_approval": "waiting for you", "queued": "in the queue"}
 
 
@@ -43,9 +50,14 @@ class RemoteOrders(QWidget):
         s = settings.load()
         self._on = Switch(s["on"]); self._on.toggled.connect(self._turn)
         self.v.addWidget(row("Take orders from my phone", "Through your own Telegram bot and Siri. Off means nothing runs and nothing is open.", self._on))
+        self._token = QWidget(); h = QHBoxLayout(self._token); h.setContentsMargins(0, 4, 0, 4); h.setSpacing(8)
+        self._field = line_edit("Bot token"); self._field.setEchoMode(self._field.EchoMode.Password); self._field.setAccessibleName("Bot token")
+        self._field.returnPressed.connect(self._keep)
+        keep = button("Save", "solid", h=34); keep.clicked.connect(self._keep)
+        h.addWidget(self._field, 1); h.addWidget(keep)
         self._awake = Switch(s["awake"]); self._awake.toggled.connect(self._keep_awake)
-        self.v.addWidget(row("Stay awake with the lid shut", "Only while orders are on. On battery it lets the Mac sleep below 15%.", self._awake))
-        self._line = label("", 9, "TEXT_MED", wrap=True); self.v.addWidget(self._line)
+        self.v.addWidget(row("Stay awake with the lid shut", for_this_machine("Only while orders are on. On battery it lets the Mac sleep below 15%."), self._awake))
+        self._line = label("", 9, "TEXT_MED", wrap=True); self.v.addWidget(self._line); self.v.addWidget(self._token)
         self._act = QWidget(); h = QHBoxLayout(self._act); h.setContentsMargins(0, 6, 0, 6)
         self._me = button("That's me", "solid"); self._me.clicked.connect(self._pair)
         self._open = button("Unlock", "solid", icon="shield"); self._open.clicked.connect(lambda: self._with(lambda d: d.unlock()))
@@ -70,6 +82,15 @@ class RemoteOrders(QWidget):
     def _turn(self, on: bool) -> None:
         self._settings.save(on=on)
         self._with(lambda d: d.turn(on))
+
+    def _keep(self) -> None:
+        """The token goes straight into the Credential Manager, and out of the field."""
+        token = self._field.text().strip()
+        if not token:
+            return
+        self._field.clear()
+        self._settings.keep_secret(self._settings.BOT_SERVICE, token)
+        self._with(lambda d: d.turn(True))
 
     def _keep_awake(self, on: bool) -> None:
         self._settings.save(awake=on)
@@ -111,6 +132,7 @@ class RemoteOrders(QWidget):
             return
         self._shown = now
         text, stranger, locked, last = now
-        self._line.setText(text); self._me.setVisible(stranger); self._open.setVisible(locked)
+        self._token.setVisible(WINDOWS and d is not None and not d.running and bool(d.problem) and self._settings.load()["on"])
+        self._line.setText(for_this_machine(text)); self._me.setVisible(stranger); self._open.setVisible(locked)
         self._act.setVisible(stranger or locked)
         self._list.setText(last); self._list.setVisible(bool(last))

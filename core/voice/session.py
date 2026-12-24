@@ -79,10 +79,13 @@ class Voice:
             return turn == self.turn
         self.recent = (self.recent + " " + text)[-500:]
         kept = phrases.kept(text, self.voice) if self.speed == 1.0 else None
+        words = _content(output_transcription=text)          # the words go up as the sound of them starts
         if kept:
             self._emit(_reply(data=kept))
+            self._emit(words)
         elif ARABIC.search(text):
             self._emit(_reply(data=_mac_voice(text)))
+            self._emit(words)
         else:
             for _head, pcm in (parts := native.part("voice").stream("say", text=text, voice=self.voice, speed=self.speed)):
                 if turn != self.turn:
@@ -90,10 +93,12 @@ class Voice:
                     return False
                 if pcm:
                     self._emit(_reply(data=pcm))
-        if turn != self.turn:
-            return False
-        self._emit(_content(output_transcription=text))
-        return True
+                    if words is not None:
+                        self._emit(words)
+                        words = None
+            if words is not None and turn == self.turn:      # nothing to be heard: still show it
+                self._emit(words)
+        return turn == self.turn
 
 
 def _mac_voice(text: str) -> bytes:
