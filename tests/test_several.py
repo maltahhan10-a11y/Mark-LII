@@ -281,6 +281,9 @@ def test_typed_requests_do_not_go_to_the_one_at_a_time_model(monkeypatch):
     monkeypatch.setattr(host.Host, "progress", lambda self, text, state="running": None)
     ui = NS(write_log=lambda t: t.startswith("JARVIS") and done.set(), set_state=lambda t: None)
     me = NS(_loop=object(), _guard=NS(user_spoke=lambda: None), session=s, ui=ui, _try_local=lambda t: pytest.fail("the small model got a list"), _plugin_registry=NS(get_tool_declarations=lambda: []))
+    async def _send_text(text):
+        seen.append(text)
+    me._send_text = lambda text: (seen.append(text), _send_text(text))[1]
     me._several = lambda text, parts: main.JarvisLive._several(me, text, parts)
     main.JarvisLive._on_text_command(me, "open Safari and Notes and close Mail")                  # plain commands: done here, at once
     assert done.wait(5) and ran == [("open", "Safari"), ("open", "Notes"), ("close", "Mail")] and not seen

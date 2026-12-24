@@ -2668,7 +2668,11 @@ class MainWindow(QMainWindow):
             x = scr.right() - self.orb.width() - 28
             y = scr.bottom() - self.orb.height() - 40
         x, y = self.orb._keep_on(x, y)           # on whichever screen it was left
-        self.orb.move(round(x), round(y))
+        self.orb.blockSignals(True)              # placing it is not the user moving it
+        try:
+            self.orb.move(round(x), round(y))
+        finally:
+            self.orb.blockSignals(False)
 
     AWAKE_TIMEOUT = 14.0    # seconds of quiet before the aurora fades out
 

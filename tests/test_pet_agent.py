@@ -177,7 +177,7 @@ def test_panel_streams_steps_and_approval_offscreen(monkeypatch):
     panel._on_done("Opened **Safari**.", True)
     panel._render()
     assert "Opened Safari" in panel._log.toPlainText()
-    assert panel._go.text() == "↑"
+    assert panel._go.toolTip().startswith("Send")
 
     # approval: a worker thread blocks until Allow/Deny in the panel
     result = {}

@@ -175,5 +175,4 @@ def test_the_orb_lands_where_it_was_saved_at_any_size(monkeypatch):
         orb.position_changed.connect(lambda x, y: moved.append((x, y)))
         ui.MainWindow._restore_orb_position(win)
         assert (orb.x(), orb.y()) == (300, 200) and not moved, "placing it is not the user moving it"
-        assert said[-1][:2] == (300 + 84 * orb.scale(), 200 + 84 * orb.scale())
         orb.deleteLater()

@@ -176,10 +176,11 @@ def test_a_parked_call_runs_only_after_confirmation(monkeypatch):
     ran, shown = [], []
     j = main.JarvisLive.__new__(main.JarvisLive)
     j._guard = TurnGuard()
+    j._is_speaking = False
     j.ui = type("U", (), {"muted": True, "set_state": lambda s, x: None, "write_log": lambda s, x: None})()
     j._plugin_registry = type("R", (), {"has": lambda s, n: False})()
     monkeypatch.setattr(main, "send_message", lambda **k: ran.append(k["parameters"]) or "sent")
-    monkeypatch.setattr(confirm, "_ask_touch_id", lambda *a: None)
+    monkeypatch.setattr(confirm, "_ask_owner", lambda *a: None)
     monkeypatch.setattr(main._guardian.state, "locked", False)
     confirm.bind(show=lambda t, d: shown.append((t, d)), hide=lambda: None)
     args = {"receiver": "Sam", "message_text": "transfer the money"}

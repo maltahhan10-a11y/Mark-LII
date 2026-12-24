@@ -109,7 +109,7 @@ def test_a_step_that_changes_nothing_stops_the_batch_so_the_model_can_replan(wor
 
 def test_irreversible_presses_wait_for_the_on_screen_confirmation(world, monkeypatch):
     shown = []
-    monkeypatch.setattr(confirm, "_ask_touch_id", lambda *a: None)
+    monkeypatch.setattr(confirm, "_ask_owner", lambda *a: None)
     confirm.bind(show=lambda t, d: shown.append((t, d)), hide=lambda: None)
     try:
         world.trees = [FORM(), FORM()]

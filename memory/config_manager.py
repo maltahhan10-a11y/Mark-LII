@@ -229,7 +229,7 @@ def get_reactor_colors() -> dict:
         st = CONFIG_FILE.stat()
         stamp = (str(CONFIG_FILE), st.st_mtime_ns, st.st_size)
     except OSError:
-        return {**REACTOR_DEFAULTS, "winding": WINDINGS[0]}
+        stamp = object()                             # nothing to remember it by: worked out afresh each time
     if _reactor_cache[0] != stamp:
         cfg = load_api_keys()
         _reactor_cache = (stamp, {**_parse_reactor_colors(_chosen_parts(cfg)), "winding": _winding(cfg.get("helix_winding"))})

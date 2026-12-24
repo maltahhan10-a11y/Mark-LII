@@ -59,7 +59,7 @@ def test_every_icon_the_interface_names_exists():
         names |= set(re.findall(r'"icon:([a-z0-9-]+)"', (ROOT / f).read_text(encoding="utf-8")))
     names |= set(re.findall(r'(?:icon|pixmap|paint)\((?:p, )?"([a-z0-9-]+)"', "".join((ROOT / f).read_text(encoding="utf-8") for f in ("hub_pet.py", "hub_ask.py", "ui.py"))))
     assert names and not [n for n in names if not available(n)], sorted(n for n in names if not available(n))
-    assert (ROOT / "orb3d/icons/lucide/LICENSE").read_text().startswith("ISC License")
+    assert (ROOT / "assets/icons/LICENSE").read_text().startswith("ISC License")
 
 
 def test_icons_render_in_the_requested_colour(tmp_path):

@@ -74,6 +74,7 @@ DEFAULT_RISK: dict[str, str] = {
     "mac_app": "MONITORED",            # opens and quits apps; quitting keeps the app's own save question
     "open_app": "MONITORED",           # launches arbitrary local processes
     "reminder": "MONITORED",           # persistent OS scheduler entry
+    "screen_share": "MONITORED",       # a live view of the screen
     "screen_process": "MONITORED",     # reads the screen or camera
     "computer_settings": "MONITORED",  # reversible settings; power escalates
     "browser_control": "MONITORED",

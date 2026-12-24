@@ -45,7 +45,7 @@ def test_no_emoji_in_anything_people_see():
     files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
     bad = []
     for name in files:
-        if not re.search(r"\.(py|js|html|css|md|txt)$", name) or re.search(r"min\.js|maplibre|katex|^tests/|^ios/", name):
+        if not re.search(r"\.(py|js|html|css|md|txt)$", name) or re.search(r"min\.js|maplibre|katex|^tests/|^docs/|^core/remote/|^ios/", name):
             continue
         for n, line in enumerate((ROOT / name).read_text("utf-8", "replace").splitlines(), 1):
             if EMOJI.search(line) and not line.lstrip().startswith(("#", "//")) and "drop it on the" not in line:

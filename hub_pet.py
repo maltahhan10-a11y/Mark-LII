@@ -4,12 +4,12 @@ Pet mode turns the floating orb into a quiet desktop companion (no listening,
 no speaking). Clicking it opens this panel beside the orb, in the same glass,
 tether and comet style as the Ask panel (hub_ask.paint_tethered_card):
 
-    ┌ ◈ JARVIS            AUTO · ASK · DO   ↺  ✕ ┐
+    ┌ JARVIS            Auto  Ask  Do   new close ┐
     │  transcript (streamed answers, live steps)  │
     │  [allow / deny bar when an action is risky] │
     │  [file chip] [folder chip] [screen chip]    │
     │  type here…                                 │
-    │  File  Folder  Screen                 ↑ Send │
+    │  File  Folder  Screen                   Send │
     └─────────────────────────────────────────────┘
 
 ASK streams one grounded model call (core.pet_agent.ask). DO runs the agent
@@ -19,6 +19,8 @@ for Allow/Deny here. Files and folders can also be dropped onto the panel.
 """
 from __future__ import annotations
 
+import html
+import sys
 import threading
 import time
 from pathlib import Path
@@ -28,13 +30,16 @@ from PyQt6.QtGui import QCursor, QGuiApplication, QTextCursor
 from PyQt6.QtWidgets import (QFileDialog, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                              QTextBrowser, QVBoxLayout, QWidget)
 
+import theme
 from hub_ask import TETHER, _C, paint_tethered_card
+from hub_cards import button_qss, field_qss, icon_button
 import hub_theme as T
 from hub_fonts import F
-from hub_pet_render import SCROLL as _SCROLL, transcript_html
+from hub_pet_render import transcript_html
 
 W = 440
 MAX_LOG_H = 400
+HERE = "PC" if sys.platform == "win32" else "Mac"
 SUGGESTIONS = (
     ("What's on my screen?", "screen", "ask", "What's on my screen? Explain anything worth knowing."),
     ("Summarise a file", "file", "ask", "Summarise this: the key points, then anything I should act on."),
@@ -93,21 +98,20 @@ class PetPanel(QWidget):
         lay.setSpacing(9)
 
         head = QHBoxLayout(); head.setSpacing(4)
-        self._title = QLabel("JARVIS")
-        self._title.setFont(F(9, 600))
+        self._title = QLabel("Jarvis")
+        self._title.setFont(F(11, 600))
         head.addWidget(self._title); head.addStretch()
         self._modes = {}
         for m in ("auto", "ask", "do"):
-            b = QPushButton(m.capitalize()); b.setFont(F(8)); b.setFixedHeight(24)
+            b = QPushButton(m.capitalize()); b.setFont(F(9)); b.setFixedHeight(26)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setToolTip({"auto": "Pick from what you type", "ask": "Just answer", "do": "Use tools on this Mac"}[m])
+            b.setToolTip({"auto": "Pick from what you type", "ask": "Just answer", "do": f"Use tools on this {HERE}"}[m])
             b.clicked.connect(lambda _=False, m=m: self._set_mode(m))
             head.addWidget(b); self._modes[m] = b
         head.addSpacing(6)
-        self._new = QPushButton("↺"); self._new.setToolTip("New chat")
-        self._close = QPushButton("✕")
-        for b in (self._new, self._close):
-            b.setFixedSize(22, 22); b.setCursor(Qt.CursorShape.PointingHandCursor); head.addWidget(b)
+        self._new = icon_button("rotate-ccw", "New chat", 28)
+        self._close = icon_button("x", "Close", 28)
+        head.addWidget(self._new); head.addWidget(self._close)
         self._new.clicked.connect(self.new_chat)
         self._close.clicked.connect(self.dismiss)
         lay.addLayout(head)
@@ -115,9 +119,8 @@ class PetPanel(QWidget):
         self._sugg = QWidget(); sl = QGridLayout(self._sugg); sl.setContentsMargins(0, 0, 0, 0); sl.setSpacing(6)
         self._sugg_btns = []
         for i, (label, att, mode, prompt) in enumerate(SUGGESTIONS):
-            b = QPushButton(label); b.setFont(F(8)); b.setFixedHeight(28)
-            from hub_icons import icon as _icon
-            b.setIcon(_icon({"screen": "monitor", "file": "file-text", "folder": "folder"}.get(att, "sparkles"), T.C.TEXT_MED, 15))
+            b = QPushButton(label); b.setFont(F(9)); b.setFixedHeight(32)
+            theme.set_icon(b, {"screen": "monitor", "file": "file-text", "folder": "folder"}.get(att, "sparkles"), "TEXT_MED", 15)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, a=att, m=mode, p=prompt: self._suggest(a, m, p))
             sl.addWidget(b, i // 2, i % 2); self._sugg_btns.append(b)
@@ -130,11 +133,11 @@ class PetPanel(QWidget):
         lay.addWidget(self._log)
 
         self._appr = QWidget(); al = QHBoxLayout(self._appr); al.setContentsMargins(10, 6, 6, 6); al.setSpacing(6)
-        self._appr_l = QLabel(); self._appr_l.setWordWrap(True); self._appr_l.setFont(F(8.5))
+        self._appr_l = QLabel(); self._appr_l.setWordWrap(True); self._appr_l.setFont(F(9))
         self._allow = QPushButton("Allow"); self._deny = QPushButton("Deny")
         al.addWidget(self._appr_l, 1)
         for b in (self._allow, self._deny):
-            b.setFont(F(8)); b.setFixedHeight(24); b.setCursor(Qt.CursorShape.PointingHandCursor); al.addWidget(b)
+            b.setFont(F(9)); b.setFixedHeight(28); b.setCursor(Qt.CursorShape.PointingHandCursor); al.addWidget(b)
         self._allow.clicked.connect(lambda: self._answer_approval(True))
         self._deny.clicked.connect(lambda: self._answer_approval(False))
         self._appr.hide()
@@ -148,24 +151,22 @@ class PetPanel(QWidget):
         self._input = _Input(); self._input.setFont(F(10.5))
         self._input.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._input.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._input.setPlaceholderText("Ask JARVIS anything, or tell it what to do…")
+        self._input.setPlaceholderText("Ask Jarvis anything, or tell it what to do…")
         self._input.send.connect(self.send)
         self._input.textChanged.connect(self._fit_input)
         lay.addWidget(self._input)
 
         bar = QHBoxLayout(); bar.setSpacing(5)
         self._b_file = QPushButton(" File"); self._b_dir = QPushButton(" Folder"); self._b_scr = QPushButton(" Screen")
-        from hub_icons import icon as _icon
         for b, ic in ((self._b_file, "paperclip"), (self._b_dir, "folder"), (self._b_scr, "monitor")):
-            b.setIcon(_icon(ic, T.C.TEXT_MED, 14))
+            theme.set_icon(b, ic, "TEXT_MED", 14)
         for b in (self._b_file, self._b_dir, self._b_scr):
-            b.setFont(F(7.5)); b.setFixedHeight(24); b.setCursor(Qt.CursorShape.PointingHandCursor); bar.addWidget(b)
+            b.setFont(F(9)); b.setFixedHeight(28); b.setCursor(Qt.CursorShape.PointingHandCursor); bar.addWidget(b)
         self._b_file.clicked.connect(self._pick_file)
         self._b_dir.clicked.connect(self._pick_folder)
         self._b_scr.clicked.connect(lambda: self._add("screen", ""))
         bar.addStretch()
-        self._go = QPushButton("↑"); self._go.setFixedSize(30, 30); self._go.setFont(F(12))
-        self._go.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._go = icon_button("arrow-up", "Send (Enter)", 32, "solid")
         self._go.clicked.connect(lambda: self.stop() if self._busy else self.send())
         bar.addWidget(self._go)
         lay.addLayout(bar)
@@ -174,33 +175,25 @@ class PetPanel(QWidget):
 
     def _restyle(self) -> None:
         C = _C()
-        rad = T.radius("s")
-        chip = (f"QPushButton {{ color: {C.TEXT_MED}; background: transparent; border: 1px solid {C.BORDER_B};"
-                f" border-radius: {rad}px; padding: 0 9px; }} QPushButton:hover {{ color: {C.TEXT}; background: {C.PANEL2}; }}")
-        for b in self._sugg_btns + [self._b_file, self._b_dir, self._b_scr, self._allow, self._deny]:
-            b.setStyleSheet(chip)
-        self._allow.setStyleSheet(chip.replace(C.TEXT_MED, C.GREEN, 1))
+        for b in self._sugg_btns + [self._b_file, self._b_dir, self._b_scr, self._deny]:
+            b.setStyleSheet(button_qss())
+        self._allow.setStyleSheet(button_qss("solid"))
         for m, b in self._modes.items():
-            on = m == self.mode
-            b.setStyleSheet(f"QPushButton {{ color: {C.TEXT if on else C.TEXT_DIM}; background: "
-                            f"{C.BORDER_B if on else 'transparent'}; border: none; border-radius: {rad}px; padding: 0 8px; }}"
-                            f"QPushButton:hover {{ color: {C.TEXT}; }}")
-        plain = (f"QPushButton {{ color: {C.TEXT_DIM}; background: transparent; border: none; }}"
-                 f"QPushButton:hover {{ color: {C.TEXT}; }}")
-        self._new.setStyleSheet(plain); self._close.setStyleSheet(plain)
-        self._title.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
-        self._log.setStyleSheet(f"QTextBrowser {{ background: transparent; color: {C.TEXT}; border: none; }}" + _SCROLL)
-        self._appr.setStyleSheet(f"background: {T.rgba(C.ACC2, .08)}; border: 1px solid {C.ACC2}; border-radius: {rad}px;")
+            b.setStyleSheet(button_qss("on" if m == self.mode else "quiet"))
+        self._title.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
+        self._log.setStyleSheet(f"QTextBrowser {{ background: transparent; color: {C.TEXT}; border: none; }}")
+        self._appr.setObjectName("appr")
+        self._appr.setStyleSheet(f"#appr {{ background: {C.PANEL2}; border: 1px solid {C.BORDER_B}; border-radius: 8px; }}")
         self._appr_l.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
-        self._input.setStyleSheet(f"QPlainTextEdit {{ background: {C.DARK}; color: {C.TEXT}; border: 1px solid "
-                                  f"{C.BORDER_B}; border-radius: {rad}px; padding: 4px 8px; }} QPlainTextEdit:focus "
-                                  f"{{ border-color: {C.PRI}; }}" + _SCROLL)
+        self._input.setStyleSheet(field_qss("QPlainTextEdit").replace("padding: 0 10px", "padding: 5px 8px"))
         busy = self._busy
-        self._go.setText("■" if busy else "↑")
         self._go.setToolTip("Stop" if busy else "Send (Enter)")
-        self._go.setStyleSheet(f"QPushButton {{ color: {'#ffffff' if busy else C.ON_FILL}; background: "
-                               f"{C.RED if busy else C.PRI}; border: none; border-radius: {rad}px; }}"
-                               f"QPushButton:hover {{ background: {T.mix(C.RED if busy else C.PRI, C.WHITE, .15)}; }}")
+        self._go.setAccessibleName(self._go.toolTip())
+        theme.set_icon(self._go, "square" if busy else "arrow-up", "ON_FILL", 16)
+
+    def theme_changed(self) -> None:
+        self._restyle()
+        self._render()
 
     def _fit_input(self) -> None:
         doc = self._input.document()
@@ -258,6 +251,9 @@ class PetPanel(QWidget):
         self._card.hide()
         self.setWindowOpacity(1.0)
         self.show(); self.raise_(); self.activateWindow()
+        if sys.platform == "win32":
+            from core.win import windows
+            windows.focus(int(self.winId()))             # Windows ignores activateWindow() from the background
         try:
             from AppKit import NSApp
             NSApp.activateIgnoringOtherApps_(True)
@@ -326,20 +322,17 @@ class PetPanel(QWidget):
         self._sync_chips()
 
     def _sync_chips(self) -> None:
-        C = _C()
         while self._chips_l.count():
             w = self._chips_l.takeAt(0).widget()
             if w:
                 w.deleteLater()
         for i, (kind, path) in enumerate(self.pending):
             name = Path(path).name if path else "Screen (taken when you send)"
-            b = QPushButton(f"{name[:28]}  ✕"); b.setFont(F(7.5)); b.setFixedHeight(22)
-            from hub_icons import icon as _icon
-            b.setIcon(_icon({"file": "file-text", "folder": "folder", "screen": "monitor"}[kind], T.C.TEXT_MED, 13))
-            b.setToolTip(path or "A fresh screenshot is taken when you send, with JARVIS's windows hidden")
-            b.setStyleSheet(f"QPushButton {{ color: {C.TEXT}; background: {C.PANEL2}; border: 1px solid "
-                            f"{C.BORDER_B}; border-radius: {T.radius('s')}px; padding: 0 8px; }} QPushButton:hover "
-                            f"{{ border-color: {C.RED}; }}")
+            b = QPushButton(name[:28]); b.setFont(F(9)); b.setFixedHeight(26)
+            theme.set_icon(b, {"file": "file-text", "folder": "folder", "screen": "monitor"}[kind], "TEXT_MED", 13)
+            b.setAccessibleName(f"Remove {name}")
+            b.setToolTip((path + "\nClick to remove it") if path else "A fresh screenshot is taken when you send, with Jarvis's windows hidden")
+            b.setStyleSheet(button_qss())
             b.clicked.connect(lambda _=False, i=i: (self.pending.pop(i), self._sync_chips()))
             self._chips_l.addWidget(b)
         self._chips_l.addStretch()
@@ -365,7 +358,7 @@ class PetPanel(QWidget):
     def _suggest(self, att: str, mode: str, prompt: str) -> None:
         if mode == "do":
             self._set_mode("do")
-            self._input.setPlaceholderText("Tell JARVIS what to do on your Mac…")
+            self._input.setPlaceholderText(f"Tell Jarvis what to do on your {HERE}…")
             self._input.setFocus()
             return
         if att == "file":
@@ -386,7 +379,7 @@ class PetPanel(QWidget):
         self.pending.clear()
         self._sync_chips()
         self._set_mode("auto")
-        self._input.setPlaceholderText("Ask JARVIS anything, or tell it what to do…")
+        self._input.setPlaceholderText("Ask Jarvis anything, or tell it what to do…")
         self._render()
         self._place()
 
@@ -473,7 +466,7 @@ class PetPanel(QWidget):
 
     def _show_approval(self, name: str, detail: str) -> None:
         self._approval = self._approval_req
-        self._appr_l.setText(f"<b>Allow {name}?</b>  <span style='color:#9ab'>{detail}</span>")
+        self._appr_l.setText(f"<b>Allow {name}?</b>  <span style='color:{_C().TEXT_MED}'>{html.escape(detail)}</span>")
         self._appr.show(); self._place()
         self.show(); self.raise_()
 

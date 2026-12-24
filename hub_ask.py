@@ -84,6 +84,32 @@ def _qc(hexc: str, a: int = 255) -> QColor:
     return c
 
 
+def paint_tethered_card(self) -> None:
+    """The card and its working bar, painted on `self`: shared by the Ask panel and the pet panel."""
+    C = _C()
+    p = QPainter(self)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    now = time.monotonic()
+    e = 1 - (1 - self._open_t) ** 3                              # ease-out reveal
+    r = self._card_rect().translated((1 - e) * 14 * self._side, 0)
+    p.setOpacity(e)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(_qc(C.SHADOW, 9))
+    for k in range(9):
+        p.drawRoundedRect(r.adjusted(-k, -k + 3, k, k + 3), 14 + k, 14 + k)
+    p.setBrush(QColor(C.PANEL)); p.setPen(QPen(QColor(C.BORDER_B), 1))
+    p.drawRoundedRect(r, 14, 14)
+    if self._busy:                                                # a short bar running along the top
+        t = ((now - self._busy_t0) * 0.75) % 1.0
+        span, w = r.width() - 40, 90.0
+        x = r.left() + 20 + (span + w) * t - w
+        x0, x1 = max(r.left() + 20, x), min(r.right() - 20, x + w)
+        if x1 > x0:
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(C.PRI))
+            p.drawRoundedRect(QRectF(x0, r.top() + 5, x1 - x0, 3), 1.5, 1.5)
+    p.end()
+
+
 class _Tile(QPushButton):
     """One of the four main actions: icon over name."""
 
@@ -238,28 +264,7 @@ class OrbAskPanel(QWidget):
         return QRectF(x, 10, W, self.height() - 20)
 
     def paintEvent(self, _):
-        C = _C()
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        now = time.monotonic()
-        e = 1 - (1 - self._open_t) ** 3                              # ease-out reveal
-        r = self._card_rect().translated((1 - e) * 14 * self._side, 0)
-        p.setOpacity(e)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(_qc(C.SHADOW, 9))
-        for k in range(9):
-            p.drawRoundedRect(r.adjusted(-k, -k + 3, k, k + 3), 14 + k, 14 + k)
-        p.setBrush(QColor(C.PANEL)); p.setPen(QPen(QColor(C.BORDER_B), 1))
-        p.drawRoundedRect(r, 14, 14)
-        if self._busy:                                                # a short bar running along the top
-            t = ((now - self._busy_t0) * 0.75) % 1.0
-            span, w = r.width() - 40, 90.0
-            x = r.left() + 20 + (span + w) * t - w
-            x0, x1 = max(r.left() + 20, x), min(r.right() - 20, x + w)
-            if x1 > x0:
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(C.PRI))
-                p.drawRoundedRect(QRectF(x0, r.top() + 5, x1 - x0, 3), 1.5, 1.5)
-        p.end()
+        paint_tethered_card(self)
 
     # ── geometry: beside the orb, on whichever side has room ───────────────
     def _anchor_y(self) -> float:

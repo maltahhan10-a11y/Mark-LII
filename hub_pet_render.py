@@ -10,26 +10,25 @@ from __future__ import annotations
 import html
 import re
 
-STATE_MARK = {"running": ("◌", "#00d4ff"), "done": ("✓", "#3ddc97"), "failed": ("✕", "#ff5c7a"),
-              "refused": ("⊘", "#ffb347")}
-SCROLL = ("QScrollBar:vertical { background: transparent; width: 6px; margin: 2px; }"
-           "QScrollBar::handle:vertical { background: rgba(0,212,255,0.35); border-radius: 3px; min-height: 24px; }"
-           "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }"
-           "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }")
+STATE = {"running": ("Working", "PRI"), "done": ("Done", "GREEN"), "failed": ("Failed", "RED"), "refused": ("Refused", "ACC2")}
+MONO = "JetBrains Mono,Cascadia Mono,Consolas,Menlo"
 
 
-DARK = {"strong": "#ffffff", "code": "#bff4ff", "link": "#5ae4ff", "chip": "rgba(255,255,255,0.08)", "block": "rgba(0,0,0,0.45)"}
+def _look() -> dict:
+    """The transcript in the app's own colours, light or dark."""
+    from theme import C
+    return {"strong": C.WHITE, "code": C.WHITE, "link": C.PRI, "chip": C.PANEL2, "block": C.PANEL2}
 
 
 def md_html(md: str, look: dict | None = None) -> str:
     """The Markdown a model writes (paragraphs, lists, headers, fenced code) as styled HTML.
-    `look` replaces the colours, which are the pet panel's (always dark), for a page that follows the theme."""
+    `look` replaces the theme's colours."""
     from core.text_clean import strip_emoji
-    k = {**DARK, **(look or {})}
+    k = {**_look(), **(look or {})}
 
     def _inline(t: str) -> str:
         """`code`, **bold**, *italic*, [links](url) on already-escaped text."""
-        t = re.sub(r"`([^`]+)`", rf"<code style='font-family:JetBrains Mono,Menlo; background:{k['chip']};"
+        t = re.sub(r"`([^`]+)`", rf"<code style='font-family:{MONO}; background:{k['chip']};"
                    rf" color:{k['code']};'>&nbsp;\1&nbsp;</code>", t)
         t = re.sub(r"\*\*(.+?)\*\*", rf"<b style='color:{k['strong']}'>\1</b>", t)
         t = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)", r"<i>\1</i>", t)
@@ -49,7 +48,7 @@ def md_html(md: str, look: dict | None = None) -> str:
     for raw in (md or "").replace("\r", "").split("\n"):
         if code is not None:
             if raw.strip().startswith("```"):
-                out.append("<pre style='font-family:JetBrains Mono,Menlo; font-size:9pt; background:" + k["block"] + ";"
+                out.append(f"<pre style='font-family:{MONO}; font-size:9pt; background:" + k["block"] + ";"
                            " color:" + k["code"] + "; margin:2px 0 8px 0; padding:8px'>" + html.escape("\n".join(code)) + "</pre>")
                 code = None
             else:
@@ -78,43 +77,38 @@ def md_html(md: str, look: dict | None = None) -> str:
                 flush()
             para.append(esc)
     if code is not None:
-        out.append("<pre style='font-family:JetBrains Mono,Menlo; background:" + k["block"] + "'>"
+        out.append(f"<pre style='font-family:{MONO}; background:" + k["block"] + "'>"
                    + html.escape("\n".join(code)) + "</pre>")
     flush()
     return "".join(out)
 
 
-
-
 def transcript_html(msgs: list[dict], busy_tail: bool, elapsed: float) -> str:
+    from theme import C
     out = []
     for m in msgs:
         r = m["role"]
         if r == "you":
-            tag = (" <span style='color:#ffb347'>DO</span>" if m.get("mode") == "do" else "")
+            tag = " (do it)" if m.get("mode") == "do" else ""
             body = "<br>".join(html.escape(x) for x in m["text"].split("\n"))
-            out.append("<table width='100%' cellpadding='7' style='margin:2px 0 9px 0'><tr><td style='"
-                       "background:rgba(0,212,255,0.10); border-left:2px solid #00d4ff'>"
-                       f"<span style='color:#00d4ff; font-size:8pt'>YOU{tag}</span><br>"
-                       f"<span style='color:#ffffff'>{body}</span></td></tr></table>")
+            out.append(f"<table width='100%' cellpadding='8' style='margin:2px 0 9px 0'><tr><td style='background:{C.PRI_GHO}'>"
+                       f"<span style='color:{C.TEXT_MED}'>You{tag}</span><br><span style='color:{C.WHITE}'>{body}</span></td></tr></table>")
         elif r == "jarvis" and m["text"]:
             out.append(md_html(m["text"]))
         elif r == "note":
-            out.append(f"<p style='margin:0 0 5px 0; color:#7fb8c8'><i>{html.escape(m['text'])}</i></p>")
+            out.append(f"<p style='margin:0 0 5px 0; color:{C.TEXT_MED}'><i>{html.escape(m['text'])}</i></p>")
         elif r == "step":
-            mark, col = STATE_MARK.get(m.get("state"), ("·", "#7fb8c8"))
+            word, col = STATE.get(m.get("state"), ("", "TEXT_MED"))
             args = ", ".join(f"{k}={str(v)[:34]}" for k, v in list((m.get("args") or {}).items())[:3])
             res = (m.get("result") or "").strip().replace("\n", " ")
-            line = (f"<span style='color:{col}'>{mark}</span>&nbsp; <span style='font-family:JetBrains Mono,Menlo;"
-                    f" color:#bff4ff'>{html.escape(m.get('name') or '')}</span>"
-                    f" <span style='color:#5ab8cc'>{html.escape(args)}</span>")
+            line = (f"<span style='color:{getattr(C, col)}'>{word}</span>&nbsp; "
+                    f"<span style='color:{C.WHITE}'>{html.escape((m.get('name') or '').replace('_', ' '))}</span>"
+                    f" <span style='color:{C.TEXT_DIM}'>{html.escape(args)}</span>")
             if res and m.get("state") != "running":
-                line += f"<br><span style='color:#7fa9b5'>&nbsp;&nbsp;&nbsp;&nbsp;→ {html.escape(res[:180])}</span>"
-            out.append(f"<p style='margin:0 0 5px 0; font-size:9pt'>{line}</p>")
+                line += f"<br><span style='color:{C.TEXT_MED}'>{html.escape(res[:180])}</span>"
+            out.append(f"<p style='margin:0 0 6px 0'>{line}</p>")
         elif r == "error":
-            out.append(f"<p style='color:#ff5c7a; margin:0 0 6px 0'><b>Couldn't finish.</b> "
-                       f"{html.escape(m['text'])}</p>")
+            out.append(f"<p style='color:{C.RED}; margin:0 0 6px 0'><b>Couldn't finish.</b> {html.escape(m['text'])}</p>")
     if busy_tail:
-        dots = "." * (1 + int((elapsed) * 3) % 3)
-        out.append(f"<p style='color:#00d4ff'><i>thinking{dots}</i></p>")
+        out.append(f"<p style='color:{C.TEXT_MED}'><i>Thinking{'.' * (1 + int(elapsed * 3) % 3)}</i></p>")
     return "".join(out)

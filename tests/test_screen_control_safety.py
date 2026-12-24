@@ -117,15 +117,15 @@ def test_a_real_job_is_not_mistaken_for_the_mode(ready):
 def test_the_hub_steps_aside_before_the_first_look(ready, monkeypatch):
     p, seen = Player(), []
     monkeypatch.setattr(ax, "snapshot", lambda *a, **k: (seen.append(p.hub_visible), ax.Snapshot(app="Notes", error="x").index())[1])
-    monkeypatch.setattr(sa, "_capture", lambda: (b"", "image/png", (1, 1)))
-    monkeypatch.setattr(sa, "_ask", lambda *a, **k: '{"action": "done", "text": "ok"}')
+    monkeypatch.setattr(sa, "_look", lambda *a: (b"", "image/png", None))
+    monkeypatch.setattr(sa, "_stream", lambda *a, **k: iter(['{"action": "done", "text": "ok"}']))
     assert sa.do("click Continue", player=p) == "Done. ok"
     assert seen == [False]
 
 
 def test_a_failure_inside_the_loop_is_reported_not_raised(ready, monkeypatch):
     monkeypatch.setattr(ax, "snapshot", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("tree fell over")))
-    monkeypatch.setattr(sa, "_capture", lambda: (_ for _ in ()).throw(RuntimeError("no screen")))
+    monkeypatch.setattr(sa, "_look", lambda *a: (_ for _ in ()).throw(RuntimeError("no screen")))
     out = sa.do("click Continue", player=Player(False))
     assert "no screen" in out and "still running" in out
     assert not sa._busy.locked()
