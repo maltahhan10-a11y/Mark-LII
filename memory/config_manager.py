@@ -205,10 +205,38 @@ REACTOR_PARTS = ("copper", "brass", "steel", "drum")
 REACTOR_DEFAULTS = {"copper": "#e08a4e", "brass": "#b08a4a", "steel": "#8d98a6", "drum": "#2a313b"}
 # what the reactor before this one was made of: a saved copy of those was never a choice
 _REACTOR_BEFORE = {"copper": "#c46a30", "brass": "#4a3614", "steel": "#1c2229", "drum": "#3a4a55"}
+# What the Helix Core's cells are wound with. It is a choice of its own: the colours above were picked for the
+# two older looks, and a yellow "copper" chosen for those would turn the new reactor yellow.
+WINDINGS = ("copper", "titanium")
+
+
+def _winding(v) -> str:
+    return v if v in WINDINGS else WINDINGS[0]
+
+
+_reactor_cache: tuple = (None, {})
+
+
+def _chosen_parts(cfg: dict) -> dict:
+    return cfg.get("reactor_colors") or {}
 
 
 def get_reactor_colors() -> dict:
-    raw = load_api_keys().get("reactor_colors") or {}
+    """Asked for up to 20 times a second by the orb and the hub, on the GUI
+    thread: the file is only read again when it has changed."""
+    global _reactor_cache
+    try:
+        st = CONFIG_FILE.stat()
+        stamp = (str(CONFIG_FILE), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {**REACTOR_DEFAULTS, "winding": WINDINGS[0]}
+    if _reactor_cache[0] != stamp:
+        cfg = load_api_keys()
+        _reactor_cache = (stamp, {**_parse_reactor_colors(_chosen_parts(cfg)), "winding": _winding(cfg.get("helix_winding"))})
+    return dict(_reactor_cache[1])
+
+
+def _parse_reactor_colors(raw: dict) -> dict:
     out = dict(REACTOR_DEFAULTS)
     for k in REACTOR_PARTS:
         v = str(raw.get(k, "") or "").strip().lower()
@@ -226,4 +254,6 @@ def save_reactor_colors(colors: dict) -> None:
         except Exception:
             data = {}
     data["reactor_colors"] = {k: colors[k] for k in REACTOR_PARTS if k in colors}
+    data["reactor_parts_chosen"] = True
+    data["helix_winding"] = _winding(colors.get("winding"))
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")

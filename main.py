@@ -64,6 +64,29 @@ def _reexec_into_venv() -> None:
 
 _reexec_into_venv()
 
+# ── The start-up screen, before anything heavy ───────────────────────────────
+# Everything below takes seconds to import. The boot sequence runs in a small
+# process of its own from here on, so it is on screen at once and nothing this
+# one does can make it stutter. See core/boot.py. The network check goes with
+# it: it can take 1.5 s and has to be finished before the first connection.
+from core import boot as _boot
+if __name__ == "__main__":
+    import threading as _threading
+    _BACKGROUND = "--background" in _sys.argv   # started by the keeper: no start-up show, nothing on screen
+    if _BACKGROUND:
+        import os as _os
+        _os.environ["JARVIS_NO_BOOT"] = "1"
+    _boot.launch()
+    from core import crash_guard as _crash_guard
+    if _crash_guard.start():                # the last run ended without saying goodbye
+        print(f"[JARVIS] {_crash_guard.explain(_crash_guard.last)}")
+    _crash_guard.catch()                    # one broken button must not take all of JARVIS with it
+
+    def _check_network() -> None:
+        from core import net
+        net.ensure()
+    _threading.Thread(target=_check_network, daemon=True, name="net-check").start()
+
 
 def _windows_start() -> None:
     """Text files are UTF-8 here as on a Mac, and pythonw gets a log to write to.
@@ -181,6 +204,10 @@ from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import audio_devices
 from core                      import live_config, models
+from core.background           import when_quiet
+from core.text_clean           import strip_emoji
+from core.turn_guard           import TurnGuard, describe as describe_call
+from core.turn_timing          import TIMER as turn_timer
 from core.speech_output        import SpeechOutput
 from core.timefmt              import strf
 from core.voice_gate           import VoiceGate
@@ -241,6 +268,7 @@ PARALLEL_SAFE = frozenset({"web_search", "maps", "weather_report", "system_statu
 # and "stop" is useless if it queues behind the thing it is meant to stop.
 IMMEDIATE_TOOLS = frozenset({"hub_control", "orb_control", "close_camera", "guardian", "save_memory",
                              "shutdown_jarvis", "voice_lock", "screen_process", "screen_share"})
+MIC_SILENT_S = 10.0        # this long at exactly zero is a dead stream, not a quiet room
 REALTIME_QUEUE_SIZE = 60   # ~0.4 s of mic audio — stale frames are dropped anyway
 
 # Speech going *out* is the opposite case. The model sends a whole answer in
@@ -254,6 +282,27 @@ PLAYBACK_QUEUE_SIZE = 0
 # the bars still move for a quiet talker — language- and device-independent.
 _LEVEL_FLOOR = 60.0
 _LEVEL_FULL  = 2600.0
+
+
+def _voice_engine() -> str:
+    """"local": ears, thinking and voice on this computer (core/voice). "live": a Gemini Live session.
+    `voice_engine` in config chooses; by default local wherever it can run."""
+    from core import models
+    from core.voice import session as _local
+    want = str(models.config().get("voice_engine") or "auto").lower()
+    if want == "live":
+        return "live"
+    ok, why = _local.available()
+    if not ok:
+        print(f"[JARVIS] Local voice unavailable ({why}); using Gemini Live")
+    return "local" if ok else "live"
+
+
+def _mic_settings() -> str:
+    """Where this computer lets an app use the microphone."""
+    if sys.platform == "win32":
+        return "Settings > Privacy & security > Microphone"
+    return "System Settings > Privacy & Security > Microphone"
 
 
 def _voice_lock_wanted() -> bool:
@@ -320,7 +369,7 @@ _CTRL_RE = re.compile(r"<ctrl\d+>", re.IGNORECASE)
 def _clean_transcript(text: str) -> str:    
     text = _CTRL_RE.sub("", text)
     text = re.sub(r"[\x00-\x08\x0b-\x1f]", "", text)
-    return text.strip()
+    return strip_emoji(text).strip()
 
 # What the tools named after Apple's apps are on a PC.
 _WINDOWS_TOOLS = {
@@ -560,12 +609,13 @@ TOOL_DECLARATIONS = [
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":      {"type": "STRING", "description": "go_to | search | click | type | scroll | fill_form | smart_click | smart_type | get_text | get_url | press | new_tab | close_tab | screenshot | back | forward | reload | switch | list_browsers | close | close_all"},
+                "action":      {"type": "STRING", "description": "go_to | search | click | type | scroll | fill_form | smart_click | smart_type | get_text | get_url | press | new_tab | close_tab | screenshot | snapshot | click_ref | type_ref | back | forward | reload | switch | list_browsers | close | close_all"},
                 "browser":     {"type": "STRING", "description": "Target browser: chrome | edge | firefox | opera | operagx | brave | vivaldi | safari. Omit to use the currently active browser."},
                 "url":         {"type": "STRING", "description": "URL for go_to / new_tab action"},
                 "query":       {"type": "STRING", "description": "Search query for search action"},
                 "engine":      {"type": "STRING", "description": "Search engine: google | bing | duckduckgo | yandex (default: google)"},
                 "selector":    {"type": "STRING", "description": "CSS selector for click/type"},
+                "ref":         {"type": "STRING", "description": "Element ref from a snapshot (e.g. e12) for click_ref/type_ref"},
                 "text":        {"type": "STRING", "description": "Text to click or type"},
                 "description": {"type": "STRING", "description": "Element description for smart_click/smart_type"},
                 "direction":   {"type": "STRING", "description": "up | down for scroll"},
@@ -839,15 +889,15 @@ TOOL_DECLARATIONS = [
         "name": "apple_notes",
         "description": (
             "Read, search, and create notes in Apple Notes (macOS only). "
-            "List recent notes, read note content, search across all notes, "
-            "create new notes, list folders. Use for ANY Apple Notes request."
+            "List recent notes, open a note on screen, read note content, search across all notes, "
+            "create new notes, add to the end of an existing note, list folders. Use for ANY Apple Notes request."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action": {"type": "STRING", "description": "list_notes | read_note | search_notes | create_note | list_folders"},
-                "title":  {"type": "STRING", "description": "Note title for read_note or create_note"},
-                "body":   {"type": "STRING", "description": "Note body/content for create_note"},
+                "action": {"type": "STRING", "description": "list_notes | open_note | read_note | search_notes | create_note | append_note | list_folders"},
+                "title":  {"type": "STRING", "description": "Note title, rough is fine"},
+                "body":   {"type": "STRING", "description": "Text for create_note or append_note"},
                 "folder": {"type": "STRING", "description": "Folder name for list_notes or create_note"},
                 "query":  {"type": "STRING", "description": "Search query for search_notes"},
                 "limit":  {"type": "INTEGER", "description": "Max notes to list (default: 10)"},
@@ -972,6 +1022,7 @@ TOOL_DECLARATIONS = [
             "deletes or signs, and you must ask the user and re-call with approved=true only on a "
             "clear yes. continue = keep going on the last goal. stop = drop what it is doing. "
             "Use for 'look at my screen and fix it', 'solve the problem on my screen', 'take over', "
+            "'go into screen control' (do, text='screen control'; it answers [READY] and you ask what to do), "
             "'do it for me', 'copy the text on screen', 'what is this product', 'click on…', "
             "'type … into …'."
         ),
@@ -1577,6 +1628,14 @@ TOOL_DECLARATIONS = [
     },
 ]
 
+class _ConfirmedCall:
+    """A tool call the user has confirmed on screen; _execute_tool takes it as is."""
+    confirmed = True
+
+    def __init__(self, id_, name: str, args: dict):
+        self.id, self.name, self.args = id_, name, args
+
+
 class _ReconnectSignal(Exception):
     """Raised inside the session TaskGroup to force a clean, voluntary reconnect
     (e.g. the user picked a new voice — the voice is fixed at connect time, so
@@ -1686,17 +1745,31 @@ class JarvisLive:
         self._journal_turns: list[str] = []        # turns not yet written to the journal
         self._journal_busy = False
 
+        self._local_warming = False
+        self._guard = TurnGuard()       # what JARVIS reads may not give him orders
+        self._echo = None               # EchoGuard while "talk over JARVIS" runs through speakers
+        self._wake_ear = None           # local "Hey Jarvis", built the first time he sleeps
+        self._mic_alive = time.monotonic()
+        self._local_failed = 0      # times the local voice loop would not start; then Gemini Live takes over
         self._enhanced_live = True  # affective dialog + proactive audio; auto-disabled if the server rejects them
         _core_names = {t["name"] for t in TOOL_DECLARATIONS}
         self._plugin_registry = discover_plugins(
             plugins_dir=Path(__file__).resolve().parent / "plugins",
             core_tool_names=_core_names,
-            logger=lambda msg: (print(f"[Plugins] {msg}"), self.ui.write_log(f"SYS: {msg}")),
+            logger=lambda msg: print(f"[Plugins] {msg}"),
         )
+        _rows = self._plugin_registry.list_for_ui()
+        _bad = [r["name"] for r in _rows if not r["valid"]]
+        _boot.step("plugins", "fail" if _bad else "ok",
+                   f"{len(_rows) - len(_bad)} loaded" + (f", {len(_bad)} bad" if _bad else ""))
+        self.ui.write_log(f"SYS: {len(_rows) - len(_bad)} plugins loaded."
+                          + (f" Could not load: {', '.join(_bad)}." if _bad else ""))
         self.ui.get_plugins = self._plugin_registry.list_for_ui
         if getattr(self.ui, "plugins", None) is not None:
             self.ui.plugins.attach(self._plugin_registry, reconnect=self.request_reconnect)   # pages, Holo, services
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
+        from core import pet_bridge
+        pet_bridge.install(self)                # pet mode's typed panel runs tools through _execute_tool
 
     def plugin_say(self, instruction: str) -> None:
         """
@@ -1724,6 +1797,12 @@ class JarvisLive:
 
     async def _send_text(self, text: str, image: bytes | None = None, mime: str = "image/jpeg") -> None:
         """One typed turn into the live session, in the form this model takes."""
+        if hasattr(self.session, "user_text"):          # the local voice, not a Gemini Live session
+            parts = [{"text": text}]
+            if image:
+                parts.insert(0, {"inline_data": {"mime_type": mime, "data": image}})
+            await self.session.send_client_content(turns={"parts": parts})
+            return
         await live_config.send_text(self.session, self._live_model, text, image=image, mime=mime)
 
     def request_reconnect(self, keep_context: bool = True, reason: str = ""):
@@ -1806,7 +1885,11 @@ class JarvisLive:
         return url, key, f"{url}/auto-login?key={key}", manual
 
     def _on_text_command(self, text: str):
-        if not self._loop or not self.session:
+        if not self._loop:
+            return
+        self._guard.user_spoke()
+        if hasattr(self.session, "user_text"):
+            self.session.user_text(text)
             return
         # The local model is the reserve, not the first choice. Measured on
         # this machine it routes in ~4.1s against ~0.5s for Gemini, so
@@ -1818,7 +1901,14 @@ class JarvisLive:
         # commands: it answers what it is sure of, offline and with no quota,
         # and hands the rest to Gemini. Off, it is the fallback for when the
         # session is not there at all.
+        from core.commands import compound
+        parts = compound.split(text)
+        if len(parts) > 1:                      # the small model takes one request at a time: it would do the first and drop the rest
+            return self._several(text, parts)
         if (_LOCAL_FIRST or self.session is None) and self._try_local(text):
+            return
+        if self.session is None:                # offline, and not something the local model is sure of
+            self.ui.write_log("SYS: Not connected, so I couldn't act on that. Try again in a moment.")
             return
         asyncio.run_coroutine_threadsafe(
             self._send_text(text), self._loop
@@ -1827,6 +1917,51 @@ class JarvisLive:
     def local_available(self) -> bool:
         """Is there a trained local model to fall back on?"""
         return bool(_LOCAL_ROUTER)
+
+    def _warm_local(self) -> None:
+        """Get the local model ready, once, the first time it could be of use.
+
+        It takes ten seconds and 2.5 GB, only typed commands and offline use
+        ever reach it, and loading it at every launch made the first twenty
+        seconds stutter and pushed a 16 GB Mac into swap. So it loads on the
+        first typed command or the first lost connection -- in the background,
+        at low priority, and only once there is memory to spare.
+        """
+        if not _LOCAL_ROUTER or self._local_warming:
+            return
+        self._local_warming = True
+
+        def load():
+            try:
+                from brain.local_brain import get as _get_brain
+                ok = _get_brain().load()
+                print("[LocalBrain] ready" if ok else f"[LocalBrain] unavailable ({_get_brain().error})")
+            except Exception as exc:
+                print(f"[LocalBrain] unavailable ({exc})")
+        when_quiet(load, name="LocalBrain", need_gb=4.0)
+
+    def _several(self, text: str, parts: list[str]) -> None:
+        """Several requests typed at once while the voice is Gemini's. When every one of them is a plain command it is done
+        here, in order, at once; otherwise Gemini gets the list, numbered, so that none is missed."""
+        from core.commands import direct
+        if not all(direct.match(p) for p in parts):
+            if self.session is None:
+                self.ui.write_log("SYS: Not connected, so I couldn't act on that. Try again in a moment.")
+                return
+            say = (f"{text}\n\n[That is {len(parts)} requests. Call the tools for every one of them, in this order, then answer once for all:\n"
+                   + "\n".join(f"{i}. {p}" for i, p in enumerate(parts, 1)) + "]")
+            asyncio.run_coroutine_threadsafe(self._send_text(say), self._loop)
+            return
+
+        def go() -> None:
+            from core.commands.router import Router
+            from core.remote.orders import listed
+            from core.voice.host import Host
+            host = Host(self, TOOL_DECLARATIONS)
+            out = Router(host.run_tool, host.declarations, host.progress).handle(text)
+            self.ui.write_log("JARVIS: " + (listed(out.parts) if out.parts else str(out.say or "Done.")))
+            self.ui.set_state("LISTENING")
+        threading.Thread(target=go, daemon=True, name="several").start()
 
     def _try_local(self, text: str) -> bool:
         """Run `text` locally if the small model is confident. True if handled.
@@ -1839,6 +1974,9 @@ class JarvisLive:
             return False
         try:
             from brain.local_brain import get as _get_brain
+            if self.session is not None and not _get_brain().ready:
+                self._warm_local()
+                return False                     # still loading: Gemini is faster than waiting for it
             call = _get_brain().route(text)      # safe tools only; see SAFE_TOOLS
             if not call:
                 return False
@@ -1930,6 +2068,10 @@ class JarvisLive:
                     break
             if drained:
                 print(f"[JARVIS] Interrupted — {drained} audio chunks discarded")
+        if hasattr(self.session, "voice"):      # the local loop: stop the sentence being made, and the job behind it
+            self.session.voice.stop()
+            self.session.router.cancel.set()
+            self._interrupted = False
         if self._speech_out is not None:
             self._speech_out.clear()
         self.set_speaking(False)
@@ -2152,6 +2294,8 @@ class JarvisLive:
 
         memory     = load_memory()
         mem_str    = format_memory_for_prompt(memory)
+        _facts     = sum(len(v) for v in memory.values() if isinstance(v, dict))
+        _boot.step("memory", "ok", f"{_facts} facts")
         sys_prompt = _load_system_prompt()
 
         now      = datetime.now()
@@ -2275,6 +2419,21 @@ class JarvisLive:
         cfg.update(live_config.options(self._live_model, _cfg, self._enhanced_live))
         return types.LiveConnectConfig(**cfg)
 
+    def _ask_first(self, fc, name: str, args: dict, why: str) -> types.FunctionResponse:
+        """Park a call behind the on-screen confirmation (see core/turn_guard.py)."""
+        call = _ConfirmedCall(fc.id, name, args)
+        loop = asyncio.get_running_loop()
+
+        def go() -> str:
+            fr = asyncio.run_coroutine_threadsafe(self._execute_tool(call), loop).result(timeout=180)
+            return str((fr.response or {}).get("result", ""))[:200]
+        title, detail = describe_call(name, args)
+        print(f"[Guard] {title}: asking first, because {why}")
+        result = confirm_gate.request(f"guard-{name}", title, detail, go)
+        if not self.ui.muted:
+            self.ui.set_state("LISTENING")
+        return types.FunctionResponse(id=fc.id, name=name, response={"result": f"{result} (Asked because {why}.)"})
+
     async def _execute_tool(self, fc) -> types.FunctionResponse:
         name = fc.name
         args = dict(fc.args or {})
@@ -2293,6 +2452,10 @@ class JarvisLive:
                                      if _guardian.state.locked else
                                      "Face ID is still checking who is here. Nothing runs until it has.")},
             )
+
+        why = "" if getattr(fc, "confirmed", False) else self._guard.reason(name, args)
+        if why:
+            return self._ask_first(fc, name, args, why)
 
         if name == "save_memory":
             category = args.get("category", "notes")
@@ -2643,7 +2806,11 @@ class JarvisLive:
                             pass
                     await asyncio.sleep(1.5)
                     await asyncio.to_thread(plugin_host.shutdown_all)   # e.g. the power-down cinematic
+                    from core import native as _native
+                    _native.stop_all()
                     import os as _os
+                    from core import crash_guard
+                    crash_guard.clean_exit()
                     _os._exit(0)
                 asyncio.create_task(_do_shutdown())
 
@@ -2660,11 +2827,13 @@ class JarvisLive:
         except Exception as e:
             result = f"Tool '{name}' failed: {e}"
             traceback.print_exc()
-            self.speak_error(name, e)
+            if not getattr(self.ui, "pet", False):     # pet mode: the panel shows the error; never speak
+                self.speak_error(name, e)
 
         if not self.ui.muted and not self._is_speaking:
             self.ui.set_state("LISTENING")
 
+        self._guard.finished(name, args)
         print(f"[JARVIS] {name} → {str(result)[:80]}")
         return types.FunctionResponse(
             id=fc.id, name=name,
@@ -2733,7 +2902,9 @@ class JarvisLive:
                 self._voice_gate = None
         else:
             self._voice_gate._out = _send
-        gate = self._voice_gate
+        # The local ears check whose voice it was on the whole sentence, so nothing is held back here.
+        local = hasattr(self.session, "ears")
+        gate = None if local else self._voice_gate
         _mcfg = {}
         try:
             _mcfg = dict(models.config())
@@ -2750,8 +2921,31 @@ class JarvisLive:
         _out_name = (_saved_out if _saved_out and audio_devices.resolve(_saved_out, "output") is not None
                      else audio_devices.default_name("output"))      # what is really playing
         _bi = str(_mcfg.get("barge_in", "auto")).lower()
-        self._duplex = _bi in ("on", "true", "1") or (_bi == "auto" and audio_devices.is_headphones(_out_name))
-        print(f"[JARVIS] Barge-in {'on' if self._duplex else 'off'} (output: {_out_name or 'default'})")
+        self._duplex = _bi in ("on", "true", "1") or (_bi == "auto" and (local or audio_devices.is_headphones(_out_name)))
+        # Through speakers the microphone does hear him. With "Always" chosen,
+        # his own voice is cancelled out of it, so talking over him works there
+        # too instead of him interrupting himself.
+        self._echo = None
+        if self._duplex and not audio_devices.is_headphones(_out_name):
+            try:
+                from core import echo
+                if echo.available():
+                    self._echo = echo.EchoGuard()
+            except Exception as _exc:
+                print(f"[Echo] unavailable ({_exc})")
+        if local and self._echo is None and not audio_devices.is_headphones(_out_name):
+            self._duplex = False                  # nothing to cancel his own voice with: listen between sentences
+        print(f"[JARVIS] Barge-in {'on' if self._duplex else 'off'}"
+              f"{' with echo cancelling' if self._echo else ''} (output: {_out_name or 'default'})")
+
+        def _wake() -> None:
+            if getattr(self.ui, "sleeping", False):
+                self.ui.wake()
+        if _mcfg.get("wake_word") and self._wake_ear is None:
+            from core.wake_word import WakeEar
+            self._wake_ear = WakeEar(_wake, log=lambda m: (print(f"[Wake] {m}"), self.ui.write_log(f"SYS: {m}.")))
+        elif not _mcfg.get("wake_word"):
+            self._wake_ear = None
 
         def callback(indata, frames, time_info, status):
             # Read the flag without a lock — this callback fires on the audio
@@ -2759,17 +2953,27 @@ class JarvisLive:
             # priority inversion with the asyncio thread and add latency.
             # _is_speaking is written under the lock elsewhere but reading a
             # bool in CPython is atomic enough for this guard.
+            mono = indata[:, 0]
+            if mono.any():               # a live microphone is never exactly zero
+                self._mic_alive = time.monotonic()
+            if self._echo is not None:   # always, or it loses track of the room
+                mono = self._echo.clean(mono, self._is_speaking)
+            if self._wake_ear is not None and self.ui.muted and getattr(self.ui, "sleeping", False):
+                self._wake_ear.feed(mono)
             if ((self._is_speaking and not self._duplex) or self.ui.muted or self._phone_active
                     or self._mic_hold or _guardian.state.held):
                 return
-            samples = cond.process(indata[:, 0]) if cond.enabled else indata[:, 0]
+            samples = cond.process(mono) if cond.enabled else mono
             data = samples.tobytes()
             if gate is not None:
                 gate.feed(data)          # a queue put; the gate's own thread decides
             else:
                 _send(data)
+            level = _pcm_level(samples)
+            if not self._is_speaking:
+                turn_timer.voice(level)
             try:
-                self.ui.set_audio_level(_pcm_level(samples))
+                self.ui.set_audio_level(level)
             except Exception:
                 pass
 
@@ -2818,10 +3022,36 @@ class JarvisLive:
                 )
                 _mic_stream = _open_mic(None)
 
-            with _mic_stream:
-                print("[JARVIS] Mic stream open")
-                while True:
-                    await asyncio.sleep(0.1)
+            # A microphone that drops off USB or Bluetooth and comes back can
+            # leave this stream "running" on pure digital silence, with no error:
+            # JARVIS simply stops hearing. A real room is never exactly zero, so
+            # ten seconds of it means the stream is dead: open it again. If that
+            # does not help (permission refused, a hardware mute), say so once and
+            # keep trying quietly.
+            _tries = 0
+            while True:
+                self._mic_alive = time.monotonic()
+                with _mic_stream:
+                    print("[JARVIS] Mic stream open")
+                    wait_s = MIC_SILENT_S if _tries < 2 else MIC_SILENT_S * 6
+                    while time.monotonic() - self._mic_alive < wait_s:
+                        await asyncio.sleep(0.1)
+                        if _tries and time.monotonic() - self._mic_alive < 0.5:
+                            print("[JARVIS] Mic is delivering sound again")
+                            _tries = 0
+                _tries += 1
+                print(f"[JARVIS] Mic has sent only silence for {wait_s:.0f}s, reopening it (#{_tries})")
+                if _tries == 2:
+                    self.ui.notify("The microphone is sending silence",
+                                   f"Check the cable, its mute switch, or {_mic_settings()}. I'll keep trying.", kind="warn", key="mic-silent")
+                try:
+                    _mic_stream = _open_mic(_mic_dev)
+                except Exception as _e:
+                    if _mic_dev is None:
+                        raise
+                    print(f"[JARVIS] Mic '{_mic_name}' would not reopen: {_e}, using default")
+                    _mic_dev = None
+                    _mic_stream = _open_mic(None)
         except Exception as e:
             print(f"[JARVIS] Mic: {e}")
             raise
@@ -2851,6 +3081,7 @@ class JarvisLive:
                         if self._interrupted:
                             pass  # discard: interrupted
                         else:
+                            turn_timer.model_audio()
                             if self._turn_done_event and self._turn_done_event.is_set():
                                 self._turn_done_event.clear()
                             # Whole burst, no eviction: the speaker buffers it
@@ -2881,6 +3112,7 @@ class JarvisLive:
                                 in_buf.append(txt)
                                 plugin_host.emit("transcript", "user", txt)
                                 self._last_user_speech = time.monotonic()
+                                self._guard.user_spoke()
 
                         if sc.turn_complete:
                             if self._turn_done_event:
@@ -2989,6 +3221,7 @@ class JarvisLive:
             return SpeechOutput(
                 samplerate=RECEIVE_SAMPLE_RATE, channels=CHANNELS,
                 device=dev, level_fn=_pcm_level,
+                tap=lambda pcm: self._echo.played(pcm) if self._echo is not None else None,
                 # See core.speech_output: headroom stops the resampler
                 # clipping Gemini's hot peaks, keepalive stops the amplifier
                 # sleeping between answers and popping on the first word.
@@ -3016,6 +3249,8 @@ class JarvisLive:
 
         speaking = False
         last_level = -1.0
+        from core.voice_bands import Bands
+        bands = Bands(out.samplerate)
         hiccups_seen = 0
         try:
             while True:
@@ -3044,6 +3279,9 @@ class JarvisLive:
                         speaking = True
                         self.set_speaking(True)
 
+                if speaking and out.level > 0:
+                    turn_timer.speaker()
+
                 # The HUD waveform follows what is leaving the speaker, not
                 # what is arriving -- arrival is bursty and would flicker.
                 level = out.level if speaking else 0.0
@@ -3051,6 +3289,7 @@ class JarvisLive:
                     last_level = level
                     try:
                         self.ui.set_audio_level(level)
+                        self.ui.set_voice_bands(bands.read(out.playing) if speaking else None)
                     except Exception:
                         pass
 
@@ -3093,6 +3332,8 @@ class JarvisLive:
                     shown on the UI content panel. Waits for turn_complete event
                     instead of a fixed sleep so there is no unnecessary gap.
         """
+        if self.ui.quiet:                       # meeting or pet mode: no spoken briefing
+            return
         memory   = load_memory()
         identity = memory.get("identity", {})
 
@@ -3351,6 +3592,22 @@ class JarvisLive:
             if not speaking:
                 self._put_latest(self.out_queue, chunk)
 
+    def _weekly_lessons(self) -> None:
+        """Once a week: the commands the user had to correct become word fixes."""
+        time.sleep(120)
+        try:
+            from core.commands import log, words
+            mark = log.FILE.with_name("lessons")
+            if mark.exists() and time.time() - mark.stat().st_mtime < 7 * 86400:
+                return
+            n = words.learn(log.lessons())
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.touch()
+            if n:
+                self.ui.write_log(f"SYS: Learned {n} new word fixes from this week's corrections.")
+        except Exception as e:
+            print(f"[Lessons] {e}")
+
     def _start_guardian(self) -> None:
         """The mandatory start-up face scan, off the event loop.
 
@@ -3421,15 +3678,14 @@ class JarvisLive:
             _apps.warm()
             _uia.warm()
         self._start_guardian()
-        if _LOCAL_ROUTER:
-            # Loading 4B of weights takes seconds; do it now, in the
-            # background, rather than on the user's first spoken command.
-            try:
-                from brain.local_brain import warm_async
-                warm_async()
-                print("[LocalBrain] warming in background")
-            except Exception as _exc:
-                print(f"[LocalBrain] unavailable ({_exc})")
+        from core import memory_watch, remote
+        from core.remote import health
+        from core.voice.host import Host
+        health.watch_loop(self._loop)
+        remote.start(Host(self, TOOL_DECLARATIONS), log=self.ui.write_log)      # orders from the phone; off until switched on
+        memory_watch.WATCH._log = self.ui.write_log
+        memory_watch.WATCH.start()
+        threading.Thread(target=self._weekly_lessons, daemon=True, name="lessons").start()
 
         # ── Wire the shared core services to the interface ───────────────────
         # The confirmation gate is useless without a way to ask, and a memory
@@ -3469,8 +3725,7 @@ class JarvisLive:
             if _mods:
                 def _bg_warmup():
                     warmup(_mods, logger=lambda msg: self.ui.write_log(f"SYS: {msg}"))
-                threading.Thread(target=_bg_warmup, daemon=True,
-                                 name="integration-warmup").start()
+                when_quiet(_bg_warmup, name="integration-warmup", delay=1.0)
         except Exception as _e:
             print(f"[Warmup] Skipped: {_e}")
 
@@ -3504,6 +3759,9 @@ class JarvisLive:
                 print("[JARVIS] Connecting...")
                 self.ui.set_state("THINKING")
                 _resumed_with = self._resume_handle is not None
+                # A different Wi-Fi may have dead IPv6 where the last one didn't.
+                from core import net as _net
+                await asyncio.to_thread(_net.ensure, 300.0)
                 _was = self._live_model
                 self._live_model = live_config.current()
                 if _was != self._live_model:
@@ -3516,11 +3774,20 @@ class JarvisLive:
                     http_options={"api_version": live_config.api_version(self._live_model, self._enhanced_live)}
                 )
 
+                _engine = _voice_engine() if self._local_failed < 2 else "live"
+                if _engine == "local":
+                    from core import models as _models
+                    from core.voice.host import Host
+                    from core.voice.session import LocalSession
+                    _connect = LocalSession(Host(self, TOOL_DECLARATIONS), _models.config())
+                else:
+                    _connect = client.aio.live.connect(model=self._live_model, config=config)
                 async with (
-                    client.aio.live.connect(model=self._live_model, config=config) as session,
+                    _connect as session,
                     asyncio.TaskGroup() as tg,
                 ):
                     self.session          = session
+                    self._local_failed    = 0
                     self.audio_in_queue   = asyncio.Queue(maxsize=PLAYBACK_QUEUE_SIZE)
                     self.out_queue        = asyncio.Queue(maxsize=REALTIME_QUEUE_SIZE)
                     self._turn_done_event = asyncio.Event()
@@ -3533,8 +3800,12 @@ class JarvisLive:
                     self._vision_last_time     = 0.0
                     self._interrupted          = False
 
-                    live_config.worked(self._live_model)
-                    print(f"[JARVIS] Connected ({self._live_model}).")
+                    if _engine == "local":
+                        print("[JARVIS] Connected (local voice).")
+                    else:
+                        live_config.worked(self._live_model)
+                        print(f"[JARVIS] Connected ({self._live_model}).")
+                    _boot.step("voice", "ok", "connected")
                     if _resumed_with:
                         # Say it plainly: the difference between "it reconnected"
                         # and "it reconnected and still knows what we were doing"
@@ -3604,6 +3875,16 @@ class JarvisLive:
                     continue
 
                 err_str = str(e)
+                from core.native import Unavailable as _PartDown
+                if isinstance(e, _PartDown):
+                    self._local_failed += 1
+                    print(f"[JARVIS] Local voice would not start ({e})")
+                    self.ui.write_log("SYS: The local voice parts would not start"
+                                      + (", using Gemini Live for now." if self._local_failed >= 2 else ", trying again."))
+                    self._conn_backoff = 1
+                    continue
+                _boot.step("voice", "fail", "offline")
+                self._warm_local()              # whatever is wrong, typed commands should still work
                 print(f"[JARVIS] Error ({type(e).__name__}): {e}")
                 traceback.print_exc()
 
@@ -3695,6 +3976,7 @@ def main():
     if sys.platform == "win32":
         from core.win import when_opened_again
         when_opened_again(ui.show_hub)
+    _boot.step("interface", "ok")
 
     def runner():
         genai.Client                                          # load it now, behind the window
@@ -3706,7 +3988,18 @@ def main():
             print("\nShutting down...")
 
     threading.Thread(target=runner, daemon=True).start()
+    if "--background" in sys.argv:
+        ui.start_quietly()
+    from core import crash_guard, remote
+    crash_guard.qt_messages()
+    crash_guard.on_error = lambda text: (ui.write_log(f"ERR: {text}"), ui.notify("I ran into a problem", text, "warn", timeout=8))
+    if crash_guard.last:
+        note = crash_guard.explain(crash_guard.last)
+        ui.write_log(f"SYS: {note}")
+        ui.notify("Back after an unexpected stop", note, "info", timeout=12)
     ui.root.mainloop()
+    remote.stop()
+    crash_guard.clean_exit()
 
 
 if __name__ == "__main__":

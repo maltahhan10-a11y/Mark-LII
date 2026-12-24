@@ -26,6 +26,12 @@ class _Fake:
         monkeypatch.setattr(sa, "_screen_size", lambda: (1440, 900))
         monkeypatch.setattr(sa, "_PYAUTOGUI", True)
         monkeypatch.setattr(sa, "STEP_SETTLE_S", 0.0)
+        # Screenshots only: these tests are about the grid loop, and the tree path reads whatever app is really in front.
+        monkeypatch.setattr(sa, "_ax_wanted", lambda: False)
+        monkeypatch.setattr(sa, "problem", lambda: "")
+        monkeypatch.setattr(sa, "_step_aside", lambda *_a: "")
+        monkeypatch.setattr(sa, "_mouse_pos", lambda: (0.0, 0.0))
+        monkeypatch.setattr(sa.escape_stop, "start", lambda _cb: None)
 
         def ask(task, data, mime, prompt, json_out=False, think=False):
             self.prompts.append(prompt)

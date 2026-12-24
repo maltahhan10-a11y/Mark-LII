@@ -33,6 +33,8 @@ ACTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("graphics",  "Graphics: auto / eco / full",  "",                 "Visuals"),
     ("camera",    "Camera + gestures on / off",   "ctrl+alt+c",       "Camera"),
     ("meeting",   "Meeting mode",                 "ctrl+alt+shift+m", "Camera"),
+    ("pet",       "Pet mode on / off",            "ctrl+alt+p",       "Assistant"),
+    ("pet_chat",  "Pet chat panel",               "ctrl+alt+space",   "Assistant"),
 )
 IDS = tuple(a[0] for a in ACTIONS)
 DEFAULTS = {a[0]: a[2] for a in ACTIONS}
@@ -47,9 +49,10 @@ MUTE_MODES = (("toggle", "Toggle", "Press once to mute, again to unmute"),
 
 SWITCHES = {"hotkeys_enabled": True, "orb_enabled": True, "glow_enabled": True,
             "gestures_enabled": True, "start_muted": False, "welcome_back": True,
-            "prefer_builtin_mic": True, "mic_autogain": True, "clipboard_panel": True}
+            "prefer_builtin_mic": True, "mic_autogain": True, "clipboard_panel": True,
+            "wake_word": False, "command_only": True, "reply_sounds": True}
 # Settings that only take effect when the microphone is reopened.
-AUDIO_KEYS = ("prefer_builtin_mic", "mic_autogain", "barge_in")
+AUDIO_KEYS = ("prefer_builtin_mic", "mic_autogain", "barge_in", "wake_word", "voice_engine", "command_only", "reply_sounds")
 
 _MOD_ORDER = ("ctrl", "alt", "shift", "cmd")
 _MOD_NAME = {"Control": "ctrl", "Alternate": "alt", "Shift": "shift", "Command": "cmd"}

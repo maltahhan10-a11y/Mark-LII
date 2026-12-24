@@ -76,7 +76,7 @@ function mountItem(it) {
   if (it.type === 'image') { const im = new Image(); im.src = it.src; el.appendChild(im); }
   else {
     el.style.color = it.color || '#e8f4ff'; if (it.size) el.style.fontSize = it.size + 'px';
-    if (it.html) el.innerHTML = it.html; else { el.textContent = it.text || ''; renderMath(el); }
+    if (it.html) el.innerHTML = it.author === 'jarvis' ? it.html.replace(/\*\*/g, '') : it.html; else { el.textContent = it.text || ''; renderMath(el); }
     if (it.author !== 'jarvis') {
       el.contentEditable = 'true';
       el.addEventListener('focus', () => { el.textContent = it.text || ''; });
@@ -228,7 +228,10 @@ async function typeInto(el, text, cps = 55) {
   }
   el.classList.remove('caret');
 }
+// The models write Markdown whatever they are told; on a hand-written page the asterisks are noise.
+const plain = t => String(t || '').replace(/\*\*|__/g, '').replace(/(^|\s)\*(?=\S)|(\S)\*(?=\s|$|[.,:;)])/g, '$1$2');
 async function jarvisBlock(y, text, math, extraClass) {
+  text = plain(text);
   const it = {type: 'text', x: 80, y, text, math: math || '', author: 'jarvis', color: jarvisColor};
   page.items.push(it); const el = mountItem(it); el.textContent = ''; if (extraClass) el.classList.add(extraClass);
   follow(y + 80);
@@ -323,6 +326,7 @@ async function explain(cmd) {
 async function onCommand(raw) {
   let c; try { c = JSON.parse(raw); } catch (e) { return; }
   if (c.op === 'accent') { jarvisColor = c.hex; document.documentElement.style.setProperty('--pri', c.hex); return; }
+  if (c.op === 'cad') { window.cad && cad.command(c); return; }
   if (c.op === 'status') { status(c.text, !!c.busy, c.busy ? 0 : 3500); return; }
   if (c.op === 'explain') { await explain(c); return; }
   if (c.op === 'write') { if (!page) await newPage(); const y = contentBottom() + 40; snapshot(); await jarvisBlock(y, c.text, c.math, null); save(); return; }

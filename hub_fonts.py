@@ -42,6 +42,10 @@ def F(size: float, weight=None, mono: bool = False, display: bool = False) -> QF
         weight = QFont.Weight.DemiBold if display else QFont.Weight.Normal
     elif weight >= QFont.Weight.DemiBold:
         weight = QFont.Weight.DemiBold               # one emphasis, used sparingly
-    f.setWeight(weight)
+    f.setWeight(QFont.Weight(int(weight)))
     f.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     return f
+
+
+def fit(widget, size: float, weight=None, mono: bool = False) -> None:
+    widget.setFont(F(size, weight, mono=mono))

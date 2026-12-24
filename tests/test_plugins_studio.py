@@ -76,6 +76,26 @@ def test_diagrams_render_offline_and_report_syntax_errors(out):
     assert "Parse error" in dg.make("flowchart TD\n A[oops --> B", "Bad", "jarvis")["error"]
 
 
+def test_build123d_is_the_default_and_its_model_can_be_changed_resized_and_drawn(out, monkeypatch):
+    from core import cad
+    if not cad.available():
+        pytest.skip("build123d is not installed")
+    c3 = _load("cad3d")
+    code = "from build123d import *\nwidth = 80  # across\nheight = 6\npart = Box(width, 60, height, align=(Align.CENTER, Align.CENTER, Align.MIN))\n"
+    asked, sent = [], []
+    monkeypatch.setattr(c3.S, "llm_json", lambda p, *a, **k: (asked.append(p), {"title": "Stand", "code": code.replace("= 6", "= 9") if len(asked) > 1 else code})[1])
+    import hub_sketch
+    monkeypatch.setattr(hub_sketch, "request", lambda op, **kw: sent.append((op, kw)))
+    msg = c3.run({"action": "create", "what": "a phone stand"})
+    assert "80 × 60 × 6 mm" in msg and "width" in msg and (out / "Models" / "Stand.step").exists() and (out / "Models" / "Stand.stl").exists()
+    shown = [kw for op, kw in sent if op == "cad" and kw["do"] == "show"]
+    assert shown[-1]["model"]["params"][0] == {"name": "width", "value": 80, "note": "across"} and shown[-1]["model"]["mesh"]["p"]
+    assert "80 × 60 × 9 mm" in c3.run({"action": "change", "what": "make it 9 mm thick"}) and "width = 80" in asked[-1]
+    assert c3.resize({"width": 100})["size"] == [100, 60, 9] and len(asked) == 2                # new numbers, no new question to the model
+    assert "drawn" in c3.run({"action": "drawing"}) and sent[-1][0] == "explain" and sent[-1][1]["blocks"][0]["type"] == "figure"
+    cad.worker().stop()
+
+
 def test_builtin_modeller_writes_valid_meshes(out, monkeypatch):
     c3 = _load("cad3d")
     monkeypatch.setattr(c3, "open_in", lambda app, path: "")
@@ -83,7 +103,7 @@ def test_builtin_modeller_writes_valid_meshes(out, monkeypatch):
     monkeypatch.setattr(c3, "plan_builtin", lambda what, pr: {"title": "Stand", "parts": [
         {"type": "box", "size": [80, 60, 6], "position": [0, 0, 3]}, {"type": "wedge", "size": [80, 20, 50], "position": [0, 20, 30]},
         {"type": "cylinder", "radius": 5, "height": 40}, {"type": "torus", "radius": 20, "tube": 3}, {"type": "tube", "radius": 9, "inner_radius": 6}]})
-    msg = c3.run({"action": "create", "what": "a phone stand"})
+    msg = c3.run({"action": "create", "what": "a phone stand", "engine": "builtin"})
     stl = out / "Models" / "Stand.stl"
     n = int.from_bytes(stl.read_bytes()[80:84], "little")
     assert "Modelled" in msg and stl.stat().st_size == 84 + 50 * n and (out / "Models" / "Stand.obj").exists()
@@ -200,3 +220,24 @@ def test_registry_loads_a_new_file_and_the_host_reconnects_for_tools(tmp_path, m
     rec = host.adopt(f)
     assert rec.valid and reg.has("dice") and calls == ["new plugin dice"]
     assert "dice" in {d["name"] for d in reg.get_tool_declarations()}
+
+
+def test_blueprint_draws_exact_dimensions_and_redraws_from_a_changed_spec(out, monkeypatch):
+    bp = _load("blueprint")
+    spec = {"title": "Bracket", "solids": [{"type": "box", "x": 0, "y": 0, "z": 0, "w": 80, "d": 40, "h": 10},
+                                           {"type": "cylinder", "x": 40, "y": 20, "z": 10, "r": 8, "h": 15}],
+            "holes": [{"x": 10, "y": 10, "dia": 5}, {"x": 70, "y": 10, "dia": 5}, {"x": 40, "y": 20, "dia": 6, "depth": 20}]}
+    calls = iter([dict(spec), {**spec, "holes": [{**h, "dia": 7} if h["dia"] == 5 else h for h in spec["holes"]]},
+                  ])
+    bad = {**spec, "holes": [{"x": 500, "y": 10, "dia": 5}]}
+    monkeypatch.setattr(bp.S, "llm_json", lambda *a, **k: next(calls, bad))          # after the scripted ones it keeps returning the bad spec
+    monkeypatch.setattr(bp.S, "open_file", lambda p: None)
+    monkeypatch.setattr(bp.S, "svg_to_png", lambda svg, path, width=2400, bg=None: path.write_bytes(b"png"))
+    msg = bp.run({"action": "draw", "what": "an 80 by 40 bracket"})
+    svg = (out / "Blueprints" / "Bracket.svg").read_text()
+    assert "80 x 40 x 25 mm, 3 holes" in msg and ">80<" in svg and ">40<" in svg and ">25<" in svg and "2x D5" in svg
+    assert json.loads((out / "Blueprints" / "Bracket.json").read_text())["holes"][0]["dia"] == 5
+    assert "Drew" in bp.run({"action": "change", "what": "make the holes 7 mm"})
+    assert "2x D7" in (out / "Blueprints" / "Bracket (2).svg").read_text()
+    assert "couldn't get a drawing" in bp.run({"action": "change", "what": "move a hole outside"})
+    assert "inside any box" in bp.run({"action": "change", "what": "move a hole outside"})

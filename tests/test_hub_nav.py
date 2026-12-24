@@ -17,9 +17,8 @@ def test_rail_has_no_duplicates():
     assert len(keys) == len(set(keys))
 
 
-def test_views_behind_rail_entries_exist():
-    views = {k for k, _l, _i in ui.MainWindow.VIEWS}
-    assert {"screen", "camera", "tasks", "telemetry"} <= views
+def test_every_older_name_lands_on_a_real_panel():
+    assert set(ui.MainWindow.SECTION_ALIASES.values()) <= set(ui.MainWindow.section_names())
 
 
 def test_palette_lists_sections_and_actions():

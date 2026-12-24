@@ -1,0 +1,15 @@
+{
+  "name": "jarvis-helix-core",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=iife --target=chrome120 --loader:.woff2=dataurl --legal-comments=linked --outfile=../exploded.js"
+  },
+  "dependencies": {
+    "@fontsource/share-tech-mono": "5.2.7",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.0"
+  }
+}

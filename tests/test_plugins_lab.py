@@ -109,3 +109,47 @@ def test_agent_plan_carries_theme_queries_and_criteria():
     a = plan["agents"][0]
     assert plan["theme"] == "aurora" and a["queries"] == ["a", "b", "c"] and a["done_when"] == "3 sources"
     assert at.plan("x", ask=lambda p: {"agents": [{"task": "t"}]})["theme"] == "nebula"
+
+
+def _hand(x, y, pinch=True):
+    """A hand as 21 normalised landmarks: wrist, palm centre (size 0.1), thumb and index tips together when pinching."""
+    h = [(x, y + .1, 0)] * 21
+    h[9] = (x, y, 0)
+    h[4] = (x - (.005 if pinch else .08), y, 0)
+    h[8] = (x + (.005 if pinch else .08), y, 0)
+    return h
+
+
+def test_holo_desk_throw_flies_off_and_a_plain_drag_stays(monkeypatch):
+    import hub_holodesk as hd
+    clock = [100.0]
+    monkeypatch.setattr(hd.time, "monotonic", lambda: clock[0])
+    v = hd.HoloDeskView()
+    v.resize(1200, 800)
+    v.add_display("clock", "CLOCK", lambda *a: None)
+
+    def drive(path):
+        """Pinch on the panel, follow `path` (normalised x per frame at 24 fps), open the hand at the end."""
+        v.panels.clear(); v.spawn("clock", path[0], .5)
+        v._hand_state = []                                               # a fresh hand: no smoothing from the last run
+        for k, nx in enumerate(path):
+            clock[0] += 1 / 24
+            v._hands = [_hand(nx, .5)]
+            v._interpret()
+        clock[0] += 1 / 24
+        v._hands = [_hand(path[-1], .5, pinch=False)]
+        v._interpret()
+        return v.panels[0] if v.panels else None
+
+    slow = drive([.50 + .004 * k for k in range(14)])                  # a plain drag: 0.1 desk widths per second
+    assert slow.closing < 0 and slow.fling is None and slow.grab is None
+    fast = drive([.30 + .08 * k for k in range(6)])                    # 0.08 per frame at 24 fps is ~1.9 desk widths per second: a throw
+    assert fast.closing == 0.0 and fast.fling and fast.fling[0] > hd.FLICK_W_PER_S and abs(fast.fling[1]) < .2
+    x0 = fast.x
+    for _ in range(6):
+        v._step()
+    assert fast.x > x0 + .02 and fast.closing > 0                          # it travels while it collapses
+    for _ in range(12):
+        v._step()
+    assert fast not in v.panels                                           # and is gone
+    assert hd.release_velocity([], 0, 1200) is None and hd.release_velocity([(0, 0, 0), (.01, 5, 0), (.02, 9, 0)], .02, 1200) is None

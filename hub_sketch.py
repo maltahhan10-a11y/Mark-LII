@@ -20,6 +20,8 @@ from pathlib import Path
 from PyQt6.QtCore import QObject, QUrl, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 
+import hub_theme as T
+from hub_web import watch
 import sketch_store as ss
 
 _HTML = Path(__file__).resolve().parent / "orb3d" / "sketch" / "sketch.html"
@@ -30,7 +32,7 @@ class _Bus(QObject):
     snap = pyqtSignal()
 
 
-_bus: _Bus | None = None
+_bus: _Bus | None = None            # None while the panel is closed; commands then wait in _early and ask for it to open
 _early: list[str] = []
 _snap_event = threading.Event()
 _snap_result: dict = {}
@@ -75,6 +77,10 @@ def request(op: str, **kw) -> None:
     msg = json.dumps({"op": op, **kw}, ensure_ascii=False)
     if _bus is None:
         _early.append(msg)
+        del _early[:-40]
+        if op != "status":
+            from hub_panels import want
+            want("sketch")
     else:
         _bus.cmd.emit(msg)
 
@@ -187,13 +193,54 @@ class Bridge(QObject):
         threading.Thread(target=run, daemon=True, name="sketch-ask").start()
         return json.dumps({"ok": True})
 
+    # ── the 3D view (plugins/cad3d.py, core/cad.py) ───────────────────────
+    @staticmethod
+    def _cad():
+        """The plugin that owns the last model, as the voice tool has it loaded."""
+        import sys
+        return sys.modules.get("plugins.cad3d") or __import__("plugins.cad3d", fromlist=["cad3d"])
+
+    def _later(self, fn) -> None:
+        def run():
+            try:
+                fn()
+            except Exception as exc:
+                request("cad", do="failed", text=str(exc)[:200])
+        threading.Thread(target=run, daemon=True, name="sketch-cad").start()
+
+    @pyqtSlot(str, bool)
+    def cadMake(self, text, change):
+        c = self._cad()
+        self._later(lambda: c.LAST.update(c.build_b123d(text, False, before=c.CAD.get("code", "") if change else "")))
+
+    @pyqtSlot(str)
+    def cadResize(self, values):
+        self._later(lambda: self._cad().resize(json.loads(values)))
+
+    @pyqtSlot()
+    def cadDrawing(self):
+        self._later(self._cad().drawing)
+
+    @pyqtSlot()
+    def cadLast(self):
+        """The drawer opened: show the model that is already there, if any."""
+        c = self._cad()
+        if c.CAD.get("mesh"):
+            c.show(c.CAD)
+
+    @pyqtSlot()
+    def cadFiles(self):
+        import subprocess
+        files = self._cad().CAD.get("files") or []
+        if files:
+            subprocess.Popen(["open", "-R", files[0]])
+
 
 class SketchView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         global _bus
-        from ui import C
-        self.setStyleSheet(f"background: {C.BG};")
+        T.css(self, lambda: f"background: {T.C.BG};")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self._ready = False
@@ -205,6 +252,7 @@ class SketchView(QWidget):
         # Built on first show or first command (see _ensure_web), not at launch.
         self._web = None
         self._lay = lay
+        T.bus.changed.connect(self.apply_theme)
         _bus = _Bus(self)
         _bus.cmd.connect(self._send)
         _bus.snap.connect(self._snapshot)
@@ -219,8 +267,7 @@ class SketchView(QWidget):
     def apply_theme(self) -> None:
         import theme
         t = theme.tokens()
-        self.setStyleSheet(f"background: {t['BG']};")
-        if self._web:
+        if self._web and self._ready:
             self._web.page().runJavaScript(theme.web_vars())
             self.bridge.command.emit(json.dumps({"op": "accent", "hex": t["PRI"]}))
 
@@ -244,18 +291,39 @@ class SketchView(QWidget):
             from PyQt6.QtWebChannel import QWebChannel
             from PyQt6.QtWebEngineWidgets import QWebEngineView
             v = QWebEngineView(self)
-            v.page().setBackgroundColor(QColor(3, 8, 13))
+            v.page().setBackgroundColor(QColor(T.C.BG))
             ch = QWebChannel(v.page())
             ch.registerObject("jarvis", self.bridge)
             v.page().setWebChannel(ch)
             self._channel = ch
             v.loadFinished.connect(self._on_loaded)
+            watch(v, "Sketch Lab")
             v.setUrl(QUrl.fromLocalFile(str(_HTML)))
             self._lay.addWidget(v)
             self._web = v
         except Exception as exc:
             print(f"[Sketch] unavailable: {exc}")
             self._web = False
+
+    def unload(self) -> None:
+        """The panel closed or went to sleep. The page saved itself when it was hidden."""
+        web, self._web, self._ready = self._web, None, False
+        if web:
+            self._lay.removeWidget(web)
+            web.hide()
+            web.deleteLater()
+
+    linger = 700                                     # ms: the save that hideEvent asked for has to land
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        if self._web and self._ready:                # a stroke drawn in the past moment is not saved yet
+            self._web.page().runJavaScript("typeof save === 'function' && save()")
+
+    def closing(self) -> None:
+        """This widget is about to be deleted: commands wait for the next one."""
+        global _bus
+        _bus = None
 
     def showEvent(self, e):
         super().showEvent(e)

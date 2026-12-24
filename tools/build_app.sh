@@ -104,7 +104,7 @@ fi
 # for the flushing to cost anything.
 {
   echo "=== Jarvis started \$(date) (\$(uname -m), \$PY) ==="
-  exec "\$PY" -u "\$REPO/main.py"
+  exec "\$PY" -u "\$REPO/main.py" "\$@"
 } >>"\$LOG" 2>&1
 LAUNCH
 

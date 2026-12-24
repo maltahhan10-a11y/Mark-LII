@@ -20,8 +20,11 @@ import threading
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 
+import hub_theme as T
+from hub_web import watch
 from actions import world_data as wd
 
 _HTML = Path(__file__).resolve().parent / "orb3d" / "globe.html"
@@ -31,7 +34,7 @@ class _Bus(QObject):
     cmd = pyqtSignal(str, dict)
 
 
-_bus: _Bus | None = None
+_bus: _Bus | None = None                 # None while the panel is closed
 _early: list[tuple[str, dict]] = []
 
 
@@ -39,6 +42,9 @@ def request(cmd: str, **kw) -> None:
     """Thread-safe: focus / layer / track on the globe."""
     if _bus is None:
         _early.append((cmd, kw))
+        del _early[:-20]
+        from hub_panels import want
+        want("globe")                    # a command for a closed globe opens it
     else:
         _bus.cmd.emit(cmd, kw)
 
@@ -55,8 +61,9 @@ class GlobeView(QWidget):
         self._queue: list[str] = []
         self._center: tuple[float, float] | None = None
         self._busy: set[str] = set()
-        from ui import C
-        self.setStyleSheet(f"background: {C.BG};")
+        T.css(self, lambda: f"background: {T.C.BG};")
+        T.bus.changed.connect(self.apply_theme)
+        self._power: dict = {}
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         # The page (a whole Chromium renderer) is built the first time the
@@ -80,12 +87,10 @@ class GlobeView(QWidget):
         if self._web is not None:
             return
         try:
-            from PyQt6.QtGui import QColor
             from PyQt6.QtWebEngineWidgets import QWebEngineView
             from PyQt6.QtWebEngineCore import QWebEngineSettings
             v = QWebEngineView(self)
-            from ui import C
-            v.page().setBackgroundColor(QColor(C.BG))
+            v.page().setBackgroundColor(QColor(T.C.BG))
             # The page is a local file; without this every remote request it
             # makes (the map's tiles) is silently refused -- a black map.
             v.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
@@ -93,6 +98,7 @@ class GlobeView(QWidget):
             # scripts and styles, which leaves an empty globe.
             v.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
             v.loadFinished.connect(self._on_loaded)
+            watch(v, "globe")
             v.titleChanged.connect(self._on_title)
             v.setUrl(QUrl.fromLocalFile(str(_HTML)))
             self._lay.addWidget(v)
@@ -100,6 +106,26 @@ class GlobeView(QWidget):
         except Exception as exc:
             print(f"[Globe] unavailable: {exc}")
             self._web = False                      # don't retry every call
+
+    def set_power_state(self, s: dict) -> None:
+        self._power = {k: s.get(k) for k in ("eco", "paused", "calm")}
+        self._js(f"globe.setPower({json.dumps(self._power)})")
+
+    def unload(self) -> None:
+        """Let the page go: the textures and its renderer process are most of what JARVIS uses while it is open."""
+        for t in (self._t_flights, self._t_quakes, self._t_iss):
+            t.stop()
+        self._stop_cameras()
+        web, self._web, self._ready = self._web, None, False
+        self._queue.clear()
+        if web:
+            self._lay.removeWidget(web)
+            web.hide()
+            web.deleteLater()
+
+    def closing(self) -> None:
+        global _bus
+        _bus = None
 
     def _js(self, code: str) -> None:
         if not self._ready:
@@ -116,6 +142,8 @@ class GlobeView(QWidget):
         if not ok:
             return
         self.apply_theme()
+        if self._power:
+            self._js(f"globe.setPower({json.dumps(self._power)})")
         for code in self._queue:
             self._js(code)
         self._queue.clear()
@@ -129,7 +157,6 @@ class GlobeView(QWidget):
         self._js(f"globe.setAccent({t['PRI']!r})")
         if self._ready and self._web:
             self._web.page().runJavaScript(theme.web_vars())
-        self.setStyleSheet(f"background: {t['BG']};")
 
     def _on_title(self, title: str) -> None:
         if not title.startswith("req:"):
@@ -139,6 +166,9 @@ class GlobeView(QWidget):
             return
         if title.startswith("req:fullscreen"):
             self.fullscreen_requested.emit()
+            return
+        if title.startswith("req:cam:"):                 # req:cam:live:<url-encoded id>:<n>
+            self._camera_request(*title[8:].rsplit(":", 1)[0].split(":", 1))
             return
         if title.startswith("req:map:"):                 # the 2D map: req:map:<url-encoded JSON>:<n>
             from urllib.parse import unquote
@@ -167,12 +197,37 @@ class GlobeView(QWidget):
             return
         if cmd == "focus":
             self._js(f"globe.focus({json.dumps(kw.get('target') or 'home')})")
+        elif cmd == "cameras":
+            self._cams = {c["id"]: c for c in kw.get("list") or []}
+            self._stop_cameras()
+            self._js(f"globe.cameras.show({json.dumps(kw.get('list') or [])}, {json.dumps(kw.get('place') or '')}, "
+                     f"{json.dumps(kw.get('lat'))}, {json.dumps(kw.get('lon'))})")
         elif cmd == "layer":
             self._js(f"globe.layer({json.dumps(kw.get('name') or '')}, true)")
         elif cmd == "radar":
             self._js("globe.radar(true)")
         elif cmd == "track":
             self._js(f"globe.track({json.dumps((kw.get('callsign') or '').upper())})")
+
+    # ── public cameras ───────────────────────────────────────────────────
+    def _camera_request(self, what: str, cam_id: str) -> None:
+        from urllib.parse import unquote
+
+        from actions.cameras import Live
+        cam_id = unquote(cam_id)
+        if what == "live":
+            cam = getattr(self, "_cams", {}).get(cam_id)
+            if not cam or not Live.start(cam, lambda i, url: self._call("cameras.frame", i, url)):
+                self._call("cameras.over", cam_id)
+        else:
+            Live.stop("" if what == "closed" else cam_id)
+
+    @staticmethod
+    def _stop_cameras() -> None:
+        import sys
+        mod = sys.modules.get("actions.cameras")     # never loaded: nothing can be running
+        if mod:
+            mod.Live.stop()
 
     # ── the 2D map ───────────────────────────────────────────────────────
     def _map_request(self, req: dict) -> None:
@@ -276,5 +331,6 @@ class GlobeView(QWidget):
         super().hideEvent(e)
         if self._web:
             self._js("globe.setVisible(false)")
+        self._stop_cameras()
         for t in (self._t_flights, self._t_quakes, self._t_iss):
             t.stop()

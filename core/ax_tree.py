@@ -18,6 +18,7 @@ from pixels alone.
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 import time
@@ -160,6 +161,8 @@ def snapshot(budget_s: float = 0.45, max_elements: int = 110, screen: tuple[int,
             return snap
         pid, name = frontmost()
         snap.app = name
+        if pid == os.getpid():                                   # our own window: AppKit would run on this thread and abort
+            return snap
         app = AS.AXUIElementCreateApplication(pid)
         if pid not in _primed:                                   # expose web content in Chromium/Electron
             _primed.add(pid)

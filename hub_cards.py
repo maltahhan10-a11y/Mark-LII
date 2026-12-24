@@ -6,19 +6,20 @@ so a change of theme can rewrite them in place (see theme.swapper).
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QAbstractButton, QButtonGroup, QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton,
+                             QScrollArea, QVBoxLayout, QWidget)
 
 import theme
 from hub_fonts import F
+from hub_theme import css
 
 RADIUS = 10
 
 
 def C():
-    from ui import C as _C
-    return _C
+    return theme.C
 
 
 def rgba(hexc: str, a: int) -> str:
@@ -94,11 +95,12 @@ class GlassCard(QWidget):
 
 # ── small styled building blocks ─────────────────────────────────────────────
 def label(text: str, size: float = 9, color: str | None = None, display: bool = False, mono: bool = False,
-          wrap: bool = False) -> QLabel:
+          wrap: bool = False, weight=None) -> QLabel:
+    """`color` is a palette name ("TEXT_DIM") or a hex colour."""
     w = QLabel(text)
-    w.setFont(F(size, display=display, mono=mono))
+    w.setFont(F(size, weight, display=display, mono=mono))
     w.setWordWrap(wrap)
-    w.setStyleSheet(f"color: {color or C().TEXT}; background: transparent; border: none;")
+    w.setStyleSheet(f"color: {getattr(C(), color or 'TEXT', color)}; background: transparent; border: none;")
     return w
 
 
@@ -152,11 +154,11 @@ def field_qss(cls: str = "QLineEdit", radius: int = 7) -> str:
             f"{cls}:hover {{ border-color: {c.BORDER_B}; }} {cls}:focus {{ border-color: {c.PRI}; }}")
 
 
-def line_edit(placeholder: str) -> QLineEdit:
+def line_edit(placeholder: str, h: int = 34) -> QLineEdit:
     e = QLineEdit()
     e.setPlaceholderText(placeholder)
     e.setFont(F(9.5))
-    e.setFixedHeight(34)
+    e.setFixedHeight(h)
     e.setStyleSheet(field_qss())
     return e
 
@@ -193,6 +195,156 @@ def scroll_qss() -> str:
             "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
             f"QScrollBar::handle:vertical {{ background: {c.BORDER_B}; border-radius: 2px; min-height: 30px; }}"
             "QScrollBar::add-line, QScrollBar::sub-line { height: 0; } QScrollBar::add-page, QScrollBar::sub-page { background: none; }")
+
+
+class Switch(QAbstractButton):
+    """On or off. The knob slides across rather than jumping."""
+
+    def __init__(self, on: bool = False, name: str = "", parent=None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setChecked(on)
+        self.setFixedSize(38, 22)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAccessibleName(name)
+        self._at = float(on)
+        self._tmr = QTimer(self)
+        self._tmr.setInterval(16)
+        self._tmr.timeout.connect(self._step)
+        self.toggled.connect(lambda _on: self._tmr.start() if self.isVisible() else self._land())
+
+    def _land(self) -> None:
+        self._at = float(self.isChecked())
+        self._tmr.stop()
+        self.update()
+
+    def _step(self) -> None:
+        want = float(self.isChecked())
+        self._at += (want - self._at) * 0.35
+        if abs(want - self._at) < 0.02:
+            return self._land()
+        self.update()
+
+    def paintEvent(self, _):
+        c, t = C(), self._at
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(QPen(QColor(c.PRI if self.hasFocus() else theme.mix(c.BORDER_B, c.FILL, t)), 1))
+        p.setBrush(QColor(theme.mix(c.BAR_BG, c.FILL, t)))
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        d = r.height() - 6
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.mix(c.TEXT_MED, c.ON_FILL, t)))
+        p.drawEllipse(QRectF(r.left() + 3 + (r.width() - d - 6) * t, r.top() + 3, d, d))
+        p.end()
+
+
+class Segments(QWidget):
+    """One choice out of a few, all in view."""
+    picked = pyqtSignal(object)
+
+    def __init__(self, options, value, parent=None):
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(3, 3, 3, 3)
+        lay.setSpacing(2)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        css(self, lambda: f"Segments {{ background: {C().DARK}; border: 1px solid {C().BORDER}; border-radius: 8px; }}")
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        self.values = []
+        for i, (v, text) in enumerate(options):
+            b = QPushButton(text)
+            b.setCheckable(True)
+            b.setFont(F(8.5, QFont.Weight.Medium))
+            b.setFixedHeight(24)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setChecked(v == value)
+            css(b, lambda: f"QPushButton {{ color: {C().TEXT_MED}; background: transparent; border: none; border-radius: 6px; padding: 0 12px; }}"
+                           f"QPushButton:hover {{ color: {C().WHITE}; }} QPushButton:checked {{ color: {C().WHITE}; background: {C().HOVER}; }}")
+            self._group.addButton(b, i)
+            self.values.append(v)
+            lay.addWidget(b)
+        self._group.idClicked.connect(lambda i: self.picked.emit(self.values[i]))
+
+    def set_value(self, v) -> None:
+        if v in self.values:
+            self._group.button(self.values.index(v)).setChecked(True)
+
+
+def rule() -> QWidget:
+    w = QWidget()
+    w.setFixedHeight(1)
+    w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    css(w, lambda: f"background: {C().BORDER};")
+    return w
+
+
+def row(title: str, detail: str, control: QWidget | None) -> QWidget:
+    """A setting: what it is on the left, the control on the right."""
+    w = QWidget()
+    w.setStyleSheet("background: transparent;")
+    h = QHBoxLayout(w)
+    h.setContentsMargins(0, 8, 0, 8)
+    h.setSpacing(18)
+    v = QVBoxLayout()
+    v.setSpacing(2)
+    v.addWidget(label(title, 9, weight=QFont.Weight.Medium))
+    if detail:
+        v.addWidget(label(detail, 8, "TEXT_DIM", wrap=True))
+    h.addLayout(v, 1)
+    if control is not None:
+        h.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
+    return w
+
+
+class Page(QWidget):
+    """A panel made of rows: a title, one line on what it is for, and a scrolling column."""
+
+    def __init__(self, title: str, detail: str = "", width: int = 760, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setObjectName("Page")
+        css(self, lambda: f"QWidget#Page {{ background: {C().BG}; }}")
+        out = QVBoxLayout(self)
+        out.setContentsMargins(0, 0, 0, 0)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        css(area, scroll_qss)
+        inner = QWidget()
+        inner.setStyleSheet("background: transparent;")
+        h = QHBoxLayout(inner)
+        h.setContentsMargins(32, 24, 32, 24)
+        col = QWidget()
+        col.setMaximumWidth(width)
+        col.setStyleSheet("background: transparent;")
+        self.col = QVBoxLayout(col)
+        self.col.setContentsMargins(0, 0, 0, 0)
+        self.col.setSpacing(8)
+        h.addStretch(1)
+        h.addWidget(col, 20)
+        h.addStretch(1)
+        area.setWidget(inner)
+        out.addWidget(area)
+        self.col.addWidget(label(title, 15, "WHITE", display=True))
+        if detail:
+            self.col.addWidget(label(detail, 9, "TEXT_MED", wrap=True))
+        self.col.addSpacing(8)
+
+    def section(self, text: str, detail: str = "") -> None:
+        self.col.addSpacing(12)
+        self.col.addWidget(label(text, 10, display=True))
+        if detail:
+            self.col.addWidget(label(detail, 8, "TEXT_DIM", wrap=True))
+        self.col.addWidget(rule())
+
+    def add(self, w: QWidget) -> QWidget:
+        self.col.addWidget(w)
+        return w
+
+    def finish(self) -> None:
+        self.col.addStretch(1)
 
 
 class FlowLayout(QLayout):

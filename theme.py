@@ -170,6 +170,16 @@ def web_vars() -> str:
             "window.dispatchEvent(new Event('themechange'));})()")
 
 
+class C:
+    """The colours in use right now. They change with the theme: read them when
+    painting, not once at import."""
+
+
+def load() -> None:
+    for k, v in tokens().items():
+        setattr(C, k, v)
+
+
 # ── icons ───────────────────────────────────────────────────────────────────
 
 @lru_cache(maxsize=256)
@@ -246,3 +256,7 @@ def refresh_icons() -> None:
             set_icon(w, name, token, size)
         except RuntimeError:                         # deleted by Qt
             _dressed.pop(key, None)
+
+
+configure("dark")
+load()

@@ -1,0 +1,48 @@
+{
+  "identity": {
+    "home_city": {"value": "Riyadh, Saudi Arabia", "updated": "2026-11-02"},
+    "full_name": {"value": "Mohammad Altahhan", "updated": "2026-01-04"},
+    "timezone": {"value": "Asia/Riyadh (GMT+3)", "updated": "2026-01-04"},
+    "work_role": {"value": "Builds automation tooling and runs a small studio", "updated": "2026-10-19"},
+    "languages": {"value": "Arabic (native), English (fluent)", "updated": "2026-02-11"}
+  },
+  "preferences": {
+    "coffee": {"value": "Flat white, no sugar", "updated": "2026-09-30"},
+    "meeting_time": {"value": "Prefers meetings before 11:00", "updated": "2026-08-14"},
+    "reply_style": {"value": "Short answers first, detail only on request", "updated": "2026-10-01"},
+    "music": {"value": "Ambient and lo-fi while coding", "updated": "2026-07-08"},
+    "airline": {"value": "Direct flights, window seat", "updated": "2026-05-22"}
+  },
+  "projects": {
+    "mark_lii": {"value": "Personal AI assistant desktop app, PyQt6 with a live voice core", "updated": "2026-12-06"},
+    "q3_goal": {"value": "Ship the assistant's memory system before the end of Q3", "updated": "2026-09-12"},
+    "side_project": {"value": "Restoring a 1998 Toyota Land Cruiser", "updated": "2026-06-03"},
+    "study": {"value": "Part-time postgraduate study in distributed systems", "updated": "2026-04-17"}
+  },
+  "relationships": {
+    "sister": {"value": "Noura, lives in Jeddah, birthday 12 March", "updated": "2026-03-01"},
+    "father": {"value": "Retired engineer, enjoys fishing", "updated": "2026-02-19"},
+    "colleague_sara": {"value": "Sara handles the studio's accounting", "updated": "2026-08-30"},
+    "friend_omar": {"value": "Omar is the go-to for hardware repairs", "updated": "2026-09-05"}
+  },
+  "wishes": {
+    "travel": {"value": "Wants to visit Kyoto in autumn", "updated": "2026-10-11"},
+    "purchase": {"value": "Planning to buy a Mac Studio for local models", "updated": "2026-11-20"},
+    "learn": {"value": "Wants to learn Rust properly", "updated": "2026-07-27"}
+  },
+  "notes": {
+    "car_service": {"value": "Land Cruiser last serviced at Al-Faisal garage, 12,400 km", "updated": "2026-10-05"},
+    "lease": {"value": "Apartment lease renews 1 September, rent 84,000 SAR per year", "updated": "2026-08-01"},
+    "insurance": {"value": "Car insurance with Tawuniya, policy ends 3 February", "updated": "2026-11-15"},
+    "doctor": {"value": "Dr. Haddad at Al-Mouwasat for the knee follow-up", "updated": "2026-09-21"},
+    "bank": {"value": "Main account at Al Rajhi, branch on Tahlia Street", "updated": "2026-01-12"},
+    "passport": {"value": "Passport expires 9 October 2027", "updated": "2026-02-02"},
+    "wifi": {"value": "Home router is in the study, admin page 192.168.1.1", "updated": "2026-03-18"},
+    "parking": {"value": "Building parking spot is B2-14", "updated": "2026-04-09"},
+    "blood_type": {"value": "O positive", "updated": "2026-01-20"},
+    "allergy": {"value": "Penicillin — avoid amoxicillin", "updated": "2026-06-14"},
+    "coffee_shop": {"value": "Favourite cafe is Elixir Bunn on Tahlia", "updated": "2026-10-02"},
+    "sister_gift": {"value": "Birthday gift budget for Noura is 1,500 SAR", "updated": "2026-02-24"},
+    "travel_budget": {"value": "Travel budget is 8,000 SAR per trip", "updated": "2026-09-09"}
+  }
+}

@@ -40,7 +40,10 @@ except ImportError:
     _s = _u.spec_from_file_location("plugins._studio", Path(__file__).with_name("_studio.py"))
     S = _u.module_from_spec(_s); _s.loader.exec_module(S)
 
-PRODUCES = ("notes", "analysis", "doc", "report", "slides", "diagram", "code", "model", "review")
+PRODUCES = ("notes", "analysis", "doc", "report", "slides", "diagram", "code", "model", "review",
+            "brief", "sheet", "images", "video")
+PIPELINE_FOR = {"brief": "research_report", "sheet": "data_to_chart", "images": "brief_to_image",
+                "video": "brief_to_video"}
 NAMES = ("ATLAS", "NOVA", "ORION", "VEGA", "LYRA", "TITAN", "ECHO")
 MAX_AGENTS, PARALLEL, AGENT_TIMEOUT = 6, 4, 300
 THEMES = ("nebula", "aurora", "sunset", "carbon", "jarvis", "paper", "mono")
@@ -50,7 +53,11 @@ CARD = """What each agent can make (pick the cheapest that does the job):
   report    a Markdown write-up                doc   a designed document (format pdf | docx)
   slides    an animated deck + PowerPoint     diagram  a flowchart / mind map / timeline / ER / Gantt image
   code      a small codebase (files + README; never executed)   model  a 3D model (.stl/.obj)
-  review    checks the others against their done_when"""
+  review    checks the others against their done_when
+  brief     a CITED research brief from real web pages (citations checked) -- better than notes for a deliverable
+  sheet     an Excel workbook + chart from data (a Markdown table from an earlier agent, or web figures)
+  images    1-4 art-directed images + contact sheet (uses image quota)
+  video     a short narrated MP4 with captions (slow: only when a video was asked for)"""
 
 PLUGIN = {
     "name": "agent_team",
@@ -75,6 +82,23 @@ def _plugin(name: str):
         s = u.spec_from_file_location(f"plugins.{name}", Path(__file__).with_name(f"{name}.py"))
         mod = u.module_from_spec(s); sys.modules[s.name] = mod; s.loader.exec_module(mod)
     return mod
+
+
+def _push_mission(ctx) -> None:
+    """Push the current mission to the Command Center view, if one exists.
+
+    Runs on the GUI thread via ctx.gui so the QWidget is touched safely.
+    """
+    try:
+        win = getattr(getattr(ctx, "win", None), "_command_view", None)
+        if win is not None and M.get("agents"):
+            win.set_mission({
+                "title": M.get("title", ""),
+                "theme": M.get("theme", "jarvis"),
+                "agents": M.get("agents", []),
+            })
+    except Exception:
+        pass
 
 
 # ── the boss plans ─────────────────────────────────────────────────────────
@@ -119,6 +143,19 @@ def _context(a: dict) -> str:
 
 
 def _step(a, text):
+    """Cooperative cancellation point between an agent's phases.
+
+    Phase 1 repair: the old watchdog marked a timed-out agent "failed" but
+    its worker thread kept running to completion (wasted model calls, files
+    written after the mission reported failure). Threads cannot be killed,
+    so each phase boundary now checks the mission cancel flag and the
+    agent deadline and aborts the work cooperatively.
+    """
+    if M.get("cancel") is not None and M["cancel"].is_set():
+        raise RuntimeError("mission stopped")
+    t0 = a.get("t0")
+    if t0 is not None and time.time() - t0 > AGENT_TIMEOUT:
+        raise TimeoutError("agent deadline exceeded")
     a["step"] = text
 
 
@@ -184,6 +221,8 @@ def _work(a: dict, folder: Path) -> None:
         _step(a, "modelling in 3D")
         res = c3.build_builtin(brief[:2000], False)
         _keep(a, res["main"], f"3D model '{res['title']}': {res['note']}")
+    elif kind in PIPELINE_FOR:
+        _pipeline_work(a, kind, brief, ctx_text, folder, theme)
     elif kind == "review":
         _step(a, "reviewing the team's work")
         others = [x for x in M["agents"] if x["id"] != a["id"] and x["status"] == "done"]
@@ -196,6 +235,37 @@ def _work(a: dict, folder: Path) -> None:
         _save(a, folder / f"{a['name']} review.md", f"# Review -- {d.get('score', '?')}/10\n\n{d.get('notes', '')}\n")
     a["status"], a["secs"] = "done", round(time.time() - a.get("t0", time.time()))
     a["step"] = f"done in {a['secs']}s"
+
+
+def _pipeline_work(a: dict, kind: str, brief: str, ctx_text: str, folder: Path, theme: str) -> None:
+    """Hand a deliverable to a core.pipelines pipeline and keep only what it verified."""
+    import re as _re
+    from core import pipelines
+    pid = PIPELINE_FOR[kind]
+    _step(a, f"running the {pid.replace('_', ' ')} pipeline")
+    kw: dict = {}
+    if kind == "sheet":
+        m = _re.search(r"(?:^\|.*\|[ \t]*\n){3,}", ctx_text or "", _re.M)     # a Markdown table from a teammate
+        if m:
+            kw["table"] = m.group(0)
+    elif kind == "brief":
+        kw["theme"] = theme if theme in ("paper", "mono") else "paper"
+    elif kind == "images":
+        kw["variants"] = 2
+    elif kind == "video":
+        kw["shots"] = 4
+    r = pipelines.run(pid, brief[:3000], out_root=folder / f"{a['name']} {kind}", **kw)
+    if r.status not in ("done", "degraded"):
+        raise RuntimeError(f"{pid} {r.status}: {r.error[:160]}")
+    files = [Path(x["path"]) for x in r.artefacts if x["kind"] not in ("json", "text", "csv")]
+    main = files[0] if files else Path(r.artefacts[0]["path"])
+    note = f" Caveats: {'; '.join(r.warnings)}" if r.warnings else ""
+    body = ""
+    md = r.dir / "report.md"
+    if md.exists():
+        body = "\n" + md.read_text(encoding="utf-8")[:5000]
+    _keep(a, main, f"{pid} {r.status}: {r.summary}{note}{body}")
+    a["out"].extend(f for f in files[1:])
 
 
 def _web(query: str) -> str:
@@ -234,7 +304,7 @@ def write_files(root: Path, files: list) -> list[str]:
 
 
 # ── the run ────────────────────────────────────────────────────────────────
-def execute(folder: Path, work=_work) -> None:
+def execute(folder: Path, work=_work, ctx=None) -> None:
     agents, cancel = M["agents"], M["cancel"]
     done = lambda x: x["status"] in ("done", "failed")
     with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
@@ -250,10 +320,20 @@ def execute(folder: Path, work=_work) -> None:
             finished, _ = wait(list(running), timeout=0.5, return_when=FIRST_COMPLETED)
             for fu in finished:
                 running.pop(fu)
+                if ctx is not None:
+                    try:
+                        ctx.gui(lambda: _push_mission(ctx))
+                    except Exception:
+                        pass
             for fu, a in list(running.items()):                    # a stuck agent never holds the mission
                 if time.time() - a.get("t0", time.time()) > AGENT_TIMEOUT:
                     a["status"], a["step"], a["error"] = "failed", "timed out", "timed out"
                     running.pop(fu)
+                    if ctx is not None:
+                        try:
+                            ctx.gui(lambda: _push_mission(ctx))
+                        except Exception:
+                            pass
         for a in agents:
             if a["status"] in ("queued", "working") and cancel.is_set():
                 a["status"], a["step"] = "failed", "stopped"
@@ -295,11 +375,13 @@ def report(folder: Path) -> Path:
 def _mission(ctx, goal: str) -> None:
     try:
         M.update(plan(goal))
+        ctx.gui(lambda: _push_mission(ctx))
         folder = S.OUT / "Missions" / f"{datetime.now():%Y-%m-%d %H-%M} {S.safe_name(M['title'], 40)}"
         folder.mkdir(parents=True, exist_ok=True)
         M["folder"], M["phase"] = folder, "working"
-        execute(folder)
+        execute(folder, ctx=ctx)
         M["ended"], M["phase"] = time.time(), "done"
+        ctx.gui(lambda: _push_mission(ctx))
         try:                                                   # the boss's own word on what was delivered
             M["summary"] = S.llm_text("You led this mission. In 4-6 crisp bullets, say what was delivered and the key "
                                       f"findings/decisions -- no fluff.\nMission: {goal}\n\n" + "\n\n".join(
@@ -322,7 +404,24 @@ def _mission(ctx, goal: str) -> None:
 
 
 # ── mission control: the team, drawn ───────────────────────────────────────
+# Mission theme palettes. Each theme tints the boss centre, the agent dots,
+# the dependency links and the packet flow so a mission reads as one visual
+# identity rather than a default-colour diagram.
+_THEME_COL = {
+    "nebula":  ("#7c4dff", "#00d4ff"),   # purple -> cyan
+    "aurora":  ("#00ff88", "#00d4ff"),   # green -> cyan
+    "sunset":  ("#ff6b00", "#ff3355"),   # orange -> red
+    "carbon":  ("#5a6b7a", "#3a8a9a"),   # slate -> steel
+    "jarvis":  ("#00d4ff", "#007a99"),   # cyan -> dim cyan
+    "paper":   ("#ffcc00", "#e8fbff"),   # gold -> ice
+    "mono":    ("#ffffff", "#d8f8ff"),   # white -> pale
+}
 _COL = {"queued": QColor(120, 140, 160), "working": None, "done": QColor("#3dffa2"), "failed": QColor("#ff5577")}
+
+
+def _theme_pair(theme: str) -> tuple[QColor, QColor]:
+    a, b = _THEME_COL.get(theme, _THEME_COL["jarvis"])
+    return QColor(a), QColor(b)
 
 
 def paint_team(p: QPainter, r: QRectF, col: QColor, now: float) -> None:
@@ -333,30 +432,36 @@ def paint_team(p: QPainter, r: QRectF, col: QColor, now: float) -> None:
         return
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     agents = M["agents"]
+    theme = M.get("theme", "jarvis")
+    tcol, tcol2 = _theme_pair(theme)
+    # Mission-coloured boss centre overrides the passed-in hub accent.
+    boss = tcol
     c = QPointF(r.center().x(), r.center().y() + 8)
     R = min(r.width() * .38, r.height() * .36)
     pos = {a["id"]: QPointF(c.x() + R * math.cos(-math.pi / 2 + 2 * math.pi * i / len(agents)),
                             c.y() + R * .82 * math.sin(-math.pi / 2 + 2 * math.pi * i / len(agents))) for i, a in enumerate(agents)}
     for a in agents:                                            # dependency links
         for d in a["depends_on"]:
-            pen = QPen(QColor(col.red(), col.green(), col.blue(), 70), 1, Qt.PenStyle.DashLine); p.setPen(pen)
+            pen = QPen(QColor(tcol.red(), tcol.green(), tcol.blue(), 70), 1, Qt.PenStyle.DashLine); p.setPen(pen)
             p.drawLine(pos[d], pos[a["id"]])
     for a in agents:                                            # command lines from the boss, with packets
         q, live = pos[a["id"]], a["status"] == "working"
-        p.setPen(QPen(QColor(col.red(), col.green(), col.blue(), 160 if live else 55), 1.6 if live else 1)); p.drawLine(c, q)
+        acol = _COL.get(a["status"]) or tcol
+        p.setPen(QPen(QColor(acol.red(), acol.green(), acol.blue(), 160 if live else 55), 1.6 if live else 1)); p.drawLine(c, q)
         if live:
             for k in range(3):
                 f = (now * .7 + k / 3) % 1
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(col.lighter(150))
+                p.setPen(Qt.PenStyle.NoPen); p.setBrush(tcol.lighter(150))
                 p.drawEllipse(QPointF(c.x() + (q.x() - c.x()) * f, c.y() + (q.y() - c.y()) * f), 2.6, 2.6)
-    g = QRadialGradient(c, 34); g.setColorAt(0, col.lighter(170)); g.setColorAt(1, QColor(col.red(), col.green(), col.blue(), 0))
+    g = QRadialGradient(c, 34); g.setColorAt(0, boss.lighter(170)); g.setColorAt(1, QColor(boss.red(), boss.green(), boss.blue(), 0))
     p.setPen(Qt.PenStyle.NoPen); p.setBrush(g); p.drawEllipse(c, 34, 34)
-    p.setPen(QPen(col, 1.5)); p.setBrush(QColor(3, 14, 22)); p.drawEllipse(c, 17 + 1.5 * math.sin(now * 3), 17 + 1.5 * math.sin(now * 3))
+    p.setPen(QPen(boss, 1.5)); p.setBrush(QColor(3, 14, 22)); p.drawEllipse(c, 17 + 1.5 * math.sin(now * 3), 17 + 1.5 * math.sin(now * 3))
     p.setFont(F(7, mono=True)); p.setPen(QColor("#e8fbff"))
     p.drawText(QRectF(c.x() - 40, c.y() - 7, 80, 14), Qt.AlignmentFlag.AlignCenter, "JARVIS")
     for a in agents:
         q, st = pos[a["id"]], a["status"]
-        k = _COL.get(st) or col
+        k = _COL.get(st) or tcol
+        # status ring: pulses while working, steady when done/failed.
         if st == "working":
             ring = 13 + 3 * (.5 + .5 * math.sin(now * 5))
             p.setPen(QPen(QColor(k.red(), k.green(), k.blue(), 90), 5)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawEllipse(q, ring, ring)
@@ -371,7 +476,9 @@ def paint_team(p: QPainter, r: QRectF, col: QColor, now: float) -> None:
     p.setFont(F(7, mono=True)); p.setPen(QColor(col.red(), col.green(), col.blue(), 200))
     p.drawText(QRectF(r.left(), r.top(), r.width(), 14), Qt.AlignmentFlag.AlignLeft,
                p.fontMetrics().elidedText(M.get("title", "").upper(), Qt.TextElideMode.ElideRight, int(r.width() - 60)))
-    p.drawText(QRectF(r.left(), r.top(), r.width(), 14), Qt.AlignmentFlag.AlignRight, f"{done}/{len(agents)}")
+    p.setFont(F(7, mono=True)); p.setPen(QColor(tcol.red(), tcol.green(), tcol.blue(), 210))
+    p.drawText(QRectF(r.left(), r.top(), r.width(), 14), Qt.AlignmentFlag.AlignRight,
+               p.fontMetrics().elidedText(f"{done}/{len(agents)}  {theme.upper()}", Qt.TextElideMode.ElideRight, int(r.width() - 60)))
 
 
 class MissionHUD(QWidget):
@@ -454,6 +561,7 @@ def run(parameters, player=None):
     M.clear()
     M.update(goal=goal, phase="planning", started=time.time(), cancel=threading.Event(), agents=[], title="")
     ctx.gui(lambda: _hud(ctx, True))
+    ctx.gui(lambda: _push_mission(ctx))
     threading.Thread(target=_mission, args=(ctx, goal), daemon=True, name="agent-team").start()
     return ("The team is assembling: I'm planning the mission and briefing the agents now -- mission control is on screen. "
             "Tell the user that in one line; I'll announce when they're done.")

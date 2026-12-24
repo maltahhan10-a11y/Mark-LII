@@ -125,6 +125,9 @@ def save_memory(memory: dict) -> None:
             json.dumps(memory, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+    # The hybrid recall index must not serve facts that were just changed or
+    # forgotten; the next recall rebuilds and re-syncs it.
+    globals()["_index"] = None
 
 
 def _truncate_value(val: str) -> str:
@@ -347,11 +350,39 @@ def _score(query_words: list[str], cat: str, key: str, value: str) -> int:
     return score
 
 
+# ── Hybrid recall (Phase 8a integration) ─────────────────────────────────────
+# The SQLite index (memory/semantic_index.py) adds ranked keyword+vector hits
+# on top of the lexical scan below. It is strictly optional: if it is missing
+# or fails, recall behaves exactly as it did before.
+_index = None
+_index_lock = Lock()
+
+
+def _get_index():
+    """The hybrid index, synced once. None when unavailable."""
+    global _index
+    with _index_lock:
+        if _index is None:
+            try:
+                try:
+                    from .semantic_index import MemoryIndex
+                except ImportError:
+                    from memory.semantic_index import MemoryIndex
+                idx = MemoryIndex()
+                idx.sync()
+                _index = idx
+            except Exception as e:
+                print(f"[Memory] hybrid index unavailable: {e}")
+                return None
+        return _index
+
+
 def search_memory(query: str, limit: int = 8) -> str:
     """Find stored facts matching `query`. Backs the recall_memory tool.
 
-    An empty query is treated as "show me everything you know", capped - the
-    model asks that when the user says "what do you remember about me?"."""
+    Lexical scoring first (instant, no dependencies), then hybrid index hits
+    that the scan missed. An empty query is treated as "show me everything
+    you know", capped - what the model asks for "what do you remember?"."""
     memory = load_memory()
     words  = [w for w in re.split(r"[^\w]+", (query or "").lower()) if len(w) > 1]
 
@@ -366,6 +397,19 @@ def search_memory(query: str, limit: int = 8) -> str:
             s = _score(words, cat, key, val) if words else 1
             if s > 0:
                 rows.append((s, cat, key, val))
+
+    if words:
+        idx = _get_index()
+        if idx is not None:
+            try:
+                seen = {(c, k) for _s, c, k, _v in rows}
+                for hit in idx.search(query, limit=limit):
+                    cat, key = hit.get("category"), hit.get("key")
+                    if cat and key and (cat, key) not in seen:
+                        seen.add((cat, key))
+                        rows.append((1, cat, key, hit.get("value", "")))
+            except Exception:
+                pass                     # recall must never depend on the index
 
     if not rows:
         return (f"Nothing stored about '{query}'." if query

@@ -1,0 +1,53 @@
+{
+  "model_arg": "qwen3-8b",
+  "served_models": [
+    "qwen3-8b",
+    "qwen3.5-9b-mlx",
+    "qwen/qwen2.5-coder-14b",
+    "hunyuan3d-2.1-mlx-serve",
+    "text-embedding-nomic-embed-text-v1.5"
+  ],
+  "rss_mb_before": 6179.5,
+  "probes": {
+    "warmup": {
+      "ttft_s": 0.398,
+      "total_s": 1.11,
+      "text": "Hello! How can I assist you today?",
+      "tool_calls": []
+    },
+    "generation": {
+      "ttft_s": 0.686,
+      "total_s": 16.21,
+      "text": "Watches measure time in a standardized way to ensure consistency and accuracy across different regions and cultures. The modern watch is based on the 24-hour day, which divides time into hours, minutes, and seconds\u2014units that have been refined over centuries for precision. This system originated from ancient civilizations like the Babylonians and Egyptians, who used celestial movements to track ti",
+      "tool_calls": []
+    },
+    "throughput": {
+      "seconds": 15.61,
+      "completion_tokens": 194,
+      "tok_per_s": 12.4,
+      "prompt_tokens": 33
+    },
+    "structured_output": {
+      "ttft_s": 0.527,
+      "total_s": 1.96,
+      "text": "{\"city\": \"Riyadh\", \"population_millions\": 7.7}",
+      "tool_calls": [],
+      "parsed_ok": true
+    },
+    "tool_call": {
+      "ttft_s": null,
+      "total_s": 2.3,
+      "text": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Riyadh\"}"
+        }
+      ],
+      "called": true
+    }
+  },
+  "first_request_s": 1.11,
+  "rss_mb_after_load": 6235.1,
+  "rss_mb_end": 6512.9
+}

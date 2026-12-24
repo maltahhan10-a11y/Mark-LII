@@ -84,6 +84,19 @@ body.pen .it,body.hl .it,body.erase .it{pointer-events:none}
 #snip .hint{position:absolute;left:50%;bottom:3vh;transform:translateX(-50%);font:12px JBM;opacity:.8}
 html[data-theme=light] #page{background-color:#010101;filter:invert(1) hue-rotate(180deg)}html[data-theme=light] #page .it.img img{filter:invert(1) hue-rotate(180deg)}
 html[data-theme=light] #colors .sw{filter:invert(1) hue-rotate(180deg)}
+#cad{position:fixed;right:14px;top:62px;bottom:14px;width:min(560px,62vw);display:none;flex-direction:column;z-index:30;background:var(--panel);border:1px solid var(--line2);border-radius:12px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.4)}
+#cad.on{display:flex}
+#cad .hd{display:flex;align-items:center;gap:4px;padding:8px 8px 8px 16px}#cad .hd b{flex:1;font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cadView{flex:1;min-height:0;position:relative;background:var(--dark);cursor:grab}#cadView:active{cursor:grabbing}
+#cadView canvas{display:block;width:100%;height:100%}
+#cadView .none{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:0 40px;color:var(--dim);pointer-events:none}
+#cadInfo{padding:10px 16px 0;color:var(--med);font-variant-numeric:tabular-nums}
+#cadForm{display:flex;flex-wrap:wrap;gap:8px 14px;padding:10px 16px 0;max-height:132px;overflow:auto}
+#cadForm label{display:flex;align-items:center;gap:6px;color:var(--med)}
+#cad input{font:13px Inter,sans-serif;color:var(--text);background:var(--dark);border:1px solid var(--line);border-radius:7px;height:30px;padding:0 9px;outline:none;user-select:text}
+#cad input:focus{border-color:var(--pri)}#cadForm input{width:66px}
+#cad .ft{display:flex;gap:6px;padding:12px}#cadAsk{flex:1;min-width:0;height:34px!important}
+.caret{white-space:pre-wrap}
 </style></head><body class="pen">
 <div id="app">
   <aside id="side">
@@ -108,6 +121,7 @@ html[data-theme=light] #colors .sw{filter:invert(1) hue-rotate(180deg)}
         <button id="bPaste" title="Paste (Ctrl or ⌘ V)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /></svg>Paste</button>
         <button id="bCopy" title="Copy the page as an image"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>Copy</button>
         <button id="bImport" title="Import part of the screen"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M12 13V7" /> <path d="m15 10-3 3-3-3" /> <rect width="20" height="14" x="2" y="3" rx="2" /> <path d="M12 17v4" /> <path d="M8 21h8" /></svg>Screen</button>
+        <button id="bCad" title="Model something in 3D"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="m21.12 6.4-6.05-4.06a2 2 0 0 0-2.17-.05L2.95 8.41a2 2 0 0 0-.95 1.7v5.82a2 2 0 0 0 .88 1.66l6.05 4.07a2 2 0 0 0 2.17.05l9.95-6.12a2 2 0 0 0 .95-1.7V8.06a2 2 0 0 0-.88-1.66Z" /> <path d="M10 22v-8L2.25 9.15" /> <path d="m10 14 11.77-6.87" /> </svg>3D</button>
         <button id="bAsk" class="ask" title="JARVIS explains the problem on your screen"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /> <path d="M20 2v4" /> <path d="M22 4h-4" /> <circle cx="4" cy="20" r="2" /></svg>Explain</button>
       </div>
       <div class="grp">
@@ -119,9 +133,16 @@ html[data-theme=light] #colors .sw{filter:invert(1) hue-rotate(180deg)}
     <div id="scroller"><div id="sizer"><div id="page"><canvas id="ink"></canvas><div id="items"></div></div></div></div>
   </main>
 </div>
+<section id="cad" aria-label="3D model">
+  <div class="hd"><b id="cadName">3D model</b><button id="cadNew" title="Start a new model"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M5 12h14" /> <path d="M12 5v14" /></svg></button><button id="cadDrop" title="Put a drawing of it on the page"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /> <path d="m15 5 4 4" /></svg></button><button id="cadFiles" title="Show the files"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg></button><button id="cadX" title="Close"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M18 6 6 18" /> <path d="m6 6 12 12" /></svg></button></div>
+  <div id="cadView"><div class="none">Say what to make, with sizes if you know them. “A phone stand, 80 mm wide, with a cable slot.”</div></div>
+  <div id="cadInfo"></div>
+  <div id="cadForm"></div>
+  <div class="ft"><input id="cadAsk" placeholder="What should I model, or change?"><button class="ask" id="cadGo">Make</button></div>
+</section>
 <div id="status"></div>
 <div id="snip"><img><div class="sel"></div><div class="hint">Drag to select. Enter takes the whole screen, Esc cancels.</div></div>
 <script src="katex/katex.min.js"></script><script src="katex/auto-render.min.js"></script>
 <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
-<script src="sketch.js"></script>
+<script src="sketch.js"></script><script src="cad.js"></script>
 </body></html>

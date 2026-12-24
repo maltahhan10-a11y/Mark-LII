@@ -86,7 +86,8 @@ def ensure_models(log=None) -> str | None:
 
 def _load(log=None):
     """Build the detector and recogniser once."""
-    global _engine
+    global _engine, _used_at
+    _used_at = time.monotonic()                      # core/memory_watch.py lets the models go when idle
     if _engine is not None:
         return _engine, None
 

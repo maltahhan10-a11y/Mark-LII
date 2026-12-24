@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Helix Core</title>
+<style>html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;transition:opacity .2s}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;color:#e7eaee}
+.hub,.hub body{background:#04070c}
+#ui,#parts{position:fixed;inset:0;pointer-events:none;display:none}.hub #ui,.hub #parts{display:block}
+#badge{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);font-size:13px;color:#a9b2bd}
+#cap{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);max-width:min(720px,80%);text-align:center;font-size:16px;line-height:1.45;opacity:0;transition:opacity .25s;text-shadow:0 1px 6px #000}
+#cap.on{opacity:1}
+#word{position:fixed;left:0;right:0;bottom:7%;text-align:center;font:500 clamp(11px,4.2vmin,26px)/1 "Share Tech Mono",monospace;letter-spacing:.22em;text-indent:.22em;color:#dff9ff;text-shadow:0 0 10px #38e8ff,0 1px 3px #000;opacity:0;transition:opacity .25s;pointer-events:none}
+#word.on{opacity:1}
+#parts{opacity:0;transition:opacity .22s}#parts.on{opacity:1;transition:opacity .45s}
+#parts svg{position:absolute;inset:0;width:100%;height:100%}#parts path{fill:none;stroke:#63c9de;stroke-width:1;opacity:.75}#parts circle{fill:#f2fdff;stroke:#63c9de;stroke-width:1}
+.part{position:absolute;transform:translateX(-50%);text-align:center;font-size:12px;line-height:1.35;color:#8fc9d8}
+.part b{display:block;font-weight:600;font-size:13px;color:#e6fbff}.part i{font-style:normal;color:#63c9de;font-variant-numeric:tabular-nums}
+.brief .part span{display:none}.brief .part b{font-size:12px}</style></head>
+<body><canvas id="c"></canvas><div id="parts"></div><div id="word"></div><div id="ui"><div id="cap"></div><div id="badge"></div></div>
+<script>if(/[?&]hub/.test(location.search))document.documentElement.classList.add('hub')</script>
+<script src="exploded.js"></script></body></html>

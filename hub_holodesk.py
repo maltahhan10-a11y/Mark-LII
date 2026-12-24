@@ -12,6 +12,7 @@ handled with your hands:
     pinch on a wheel item     that display materialises
     pinch on a display        grab it; move your hand to move it
     drop it on the ✕ zone     it collapses away
+    throw it                  let go mid-swipe and it flies off the desk and collapses
     two hands pinch it        pull apart / together to resize
     clap                      wheel at the centre      swipe right  next display
     palm push                 clear the desk           swipe left   close the last one
@@ -34,6 +35,26 @@ from PyQt6.QtWidgets import QWidget
 from core.face_track import FaceWorker
 from hub_holo_paint import DISPLAYS, PALM_HOLD_S, PANEL_H, PANEL_W, PINCH_OFF, PINCH_ON, HoloPaint, _C, _qc
 
+FLICK_WINDOW_S = 0.16        # the last stretch of a drag that says how fast it was thrown
+FLICK_W_PER_S = 1.6          # desk widths per second; a plain drag stays well under 1
+FLICK_MIN_FRAC = 0.05        # and it must have gone somewhere: at least this much of the desk width
+
+
+def release_velocity(hist, now: float, width: float) -> tuple[float, float] | None:
+    """(vx, vy) in desk widths per second from the last (t, x, y) samples of a drag, when it was fast enough
+    to be a throw; None for a normal let-go. Reads only pinched frames, so the finger jumping to the
+    fingertip as the pinch opens does not count as speed."""
+    pts = [h for h in hist if now - h[0] <= FLICK_WINDOW_S + 0.05]
+    if len(pts) < 3:
+        return None
+    t0, x0, y0 = pts[0]
+    t1, x1, y1 = pts[-1]
+    dt = t1 - t0
+    if dt < 0.04 or math.hypot(x1 - x0, y1 - y0) < FLICK_MIN_FRAC * width:
+        return None
+    vx, vy = (x1 - x0) / dt / width, (y1 - y0) / dt / width
+    return (vx, vy) if math.hypot(vx, vy) >= FLICK_W_PER_S else None
+
 class Panel:
     def __init__(self, kind: str, title: str, x: float, y: float, size: tuple | None = None):
         self.kind, self.title = kind, title
@@ -42,6 +63,7 @@ class Panel:
         self.scale = 1.0
         self.born = time.monotonic()
         self.closing = -1.0                 # >=0: collapsing away
+        self.fling: tuple[float, float] | None = None   # desk widths per second while a thrown panel flies off
         self.grab: dict | None = None
         self.used = time.monotonic()
 
@@ -233,8 +255,11 @@ class HoloDeskView(HoloPaint, QWidget):
                 continue
             a = states[g["hand"]] if g["hand"] < len(states) else None
             if a is None or not a["pinch"]:
-                if a is not None and a.get("ended") and self._in_trash(a["x"], a["y"]):
-                    pnl.closing = 0.0
+                if a is not None and a.get("ended"):
+                    if self._in_trash(a["x"], a["y"]):
+                        pnl.closing = 0.0
+                    elif g.get("two") is None and (v := release_velocity(g.get("hist", ()), now, W)) is not None:
+                        pnl.closing, pnl.fling = 0.0, v                      # thrown: it keeps going while it collapses
                 pnl.grab = None
                 continue
             if g.get("two") is not None and g["two"] < len(states) and states[g["two"]]["pinch"]:
@@ -244,6 +269,7 @@ class HoloDeskView(HoloPaint, QWidget):
                 g.pop("two", None)
                 pnl.x = min(0.98, max(0.02, (a["x"] + g["dx"]) / W))
                 pnl.y = min(0.96, max(0.04, (a["y"] + g["dy"]) / H))
+                g.setdefault("hist", deque(maxlen=8)).append((now, a["x"], a["y"]))
 
     def _in_trash(self, x: float, y: float) -> bool:
         return math.hypot(x - self.width() / 2, y - (self.height() - 82)) < 60
@@ -324,10 +350,22 @@ class HoloDeskView(HoloPaint, QWidget):
     def _step(self) -> None:
         for p in list(self.panels):
             if p.closing >= 0:
+                if p.fling:
+                    p.x += p.fling[0] * 0.033 * (1 - p.closing * .6)         # leaves the way it was thrown, slowing as it shrinks
+                    p.y += p.fling[1] * 0.033 * (1 - p.closing * .6) * self.width() / max(1, self.height())
                 p.closing += 0.033 / 0.32
                 if p.closing >= 1:
                     self.panels.remove(p)
+        if self._px is None and not self.panels and self.wheel is None:
+            self._still = getattr(self, "_still", 0) + 1            # nothing on the desk moves: once a second is plenty
+            if self._still % 30:
+                return
         self.update()
+
+    def unload(self) -> None:
+        """The panel closed: let the picture and the cached glass go. What was on the desk stays."""
+        self._px = self._static = None
+        self._chrome.clear(); self._hands = []; self._faces = []; self._fps.clear()
 
     # ── paint ────────────────────────────────────────────────────────────────
     def paintEvent(self, _):

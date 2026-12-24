@@ -90,21 +90,9 @@ from config import OWNER_CHECK  # noqa: E402
 from core.timefmt import strf  # noqa: E402
 
 
-class C:
-    """The colours of the interface. Values come from theme.py and change
-    with the theme; read them when painting, not once at import."""
-    BG = DARK = PANEL = PANEL2 = HOVER = BAR_BG = BORDER = BORDER_A = BORDER_B = "#000000"
-    TEXT = TEXT_DIM = TEXT_MED = WHITE = PRI = PRI_DIM = PRI_GHO = FILL = ON_FILL = "#ffffff"
-    GREEN = GREEN_D = RED = MUTED_C = ACC = ACC2 = SHADOW = "#000000"
+from theme import C
 
-
-def _load_theme() -> None:
-    for k, v in theme.tokens().items():
-        setattr(C, k, v)
-
-
-theme.configure("dark")
-_load_theme()
+_load_theme = theme.load
 DEFAULT_UI_COLOR = theme.DEFAULT_ACCENT
 
 
@@ -144,6 +132,8 @@ def retheme_all_widgets(old: dict[str, str], new: dict[str, str]) -> None:
         except Exception:
             pass
     theme.refresh_icons()
+    import hub_theme
+    hub_theme.changed()
 
 
 def qcol(h: str, a: int = 255) -> QColor:

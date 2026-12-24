@@ -461,6 +461,7 @@ class _BrowserSession:
         self._pw:      Playwright     | None = None
         self._context: BrowserContext | None = None
         self._page:    Page           | None = None
+        self._last_snapshot: dict     | None = None   # structured view for ref actions
 
     def start(self):
         if self._thread and self._thread.is_alive():
@@ -817,6 +818,65 @@ class _BrowserSession:
         except Exception as e:
             return f"Screenshot error: {e}"
 
+    # ── structured interaction (a11y/DOM first, no coordinate guessing) ─────
+    async def snapshot(self) -> str:
+        """Read the page as structured elements with stable refs."""
+        from actions.page_snapshot import capture, to_text
+        page = await self._get_page()
+        self._last_snapshot = await capture(page)
+        if self._last_snapshot.get("ok") is False:
+            return f"Could not read the page: {self._last_snapshot.get('error')}"
+        return to_text(self._last_snapshot)
+
+    def _ref_element(self, ref: str) -> dict:
+        from actions.page_snapshot import ref_for
+        el = ref_for(getattr(self, "_last_snapshot", None) or {}, str(ref or ""))
+        if el is None:
+            raise RuntimeError(f"Unknown element ref {ref!r} -- take a snapshot first.")
+        return el
+
+    def _ref_locator(self, page, el: dict):
+        role = (el.get("role") or "").strip() or "generic"
+        name = (el.get("name") or "").strip()
+        if name:
+            return page.get_by_role(role, name=name, exact=False)
+        return page.locator(el.get("tag") or "*")
+
+    async def _after_ref_action(self, page, what: str) -> str:
+        from actions.page_snapshot import capture, describe
+        await asyncio.sleep(0.4)
+        self._last_snapshot = await capture(page)
+        return f"{what} Verified now: {describe(self._last_snapshot)}"
+
+    async def click_ref(self, ref: str) -> str:
+        try:
+            el = self._ref_element(ref)
+        except RuntimeError as e:
+            return str(e)
+        page = await self._get_page()
+        try:
+            await self._ref_locator(page, el).first.click(timeout=8000)
+        except Exception as e:
+            return f"Click on {ref} failed: {e}"
+        return await self._after_ref_action(page, f"Clicked {ref} ({el.get('role')} '{el.get('name')}').")
+
+    async def type_ref(self, ref: str, text: str, clear_first: bool = True) -> str:
+        try:
+            el = self._ref_element(ref)
+        except RuntimeError as e:
+            return str(e)
+        page = await self._get_page()
+        try:
+            loc = self._ref_locator(page, el).first
+            if clear_first:
+                await loc.fill(str(text), timeout=8000)
+            else:
+                await loc.click(timeout=8000)
+                await loc.type(str(text), delay=40)
+        except Exception as e:
+            return f"Typing into {ref} failed: {e}"
+        return await self._after_ref_action(page, f"Typed into {ref}.")
+
     async def back(self) -> str:
         page = await self._get_page()
         try:
@@ -1041,6 +1101,13 @@ def browser_control(
             result = sess.run(sess.close_tab())
         elif action == "screenshot":
             result = sess.run(sess.screenshot(params.get("path")))
+        elif action == "snapshot":
+            result = sess.run(sess.snapshot())
+        elif action == "click_ref":
+            result = sess.run(sess.click_ref(params.get("ref", "")))
+        elif action == "type_ref":
+            result = sess.run(sess.type_ref(
+                params.get("ref", ""), params.get("text", ""), params.get("clear_first", True)))
         elif action == "back":
             result = sess.run(sess.back())
         elif action == "forward":

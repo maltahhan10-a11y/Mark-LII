@@ -36,7 +36,7 @@ CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 # skipped (see _dead below), so a paid-only name in front is cheap.
 _REGISTRY: dict[str, tuple[str, ...]] = {
     # Conversation, summaries, rewriting: the default for anything textual.
-    "text":   ("gemini-helium", "gemini-3.6-flash", "gemini-flash-latest"),
+    "text":   ("gemini-helium", "gemini-3.6-flash", "gemini-flash-latest", "gemini-flash-lite-latest"),
 
     # Writing and repairing code: Blender build scripts, dev_agent, code_helper.
     # A long chain on purpose. Writing a build script is the one task with no
@@ -44,7 +44,7 @@ _REGISTRY: dict[str, tuple[str, ...]] = {
     # neon is the stronger model but needs a paid key; without one it answers
     # 403/404 once, is remembered as unavailable, and costs nothing after that.
     "code":   ("gemini-4-neon", "gemini-helium", "gemini-4-hydrogen",
-               "gemini-3.6-flash", "gemini-flash-latest"),
+               "gemini-3.6-flash", "gemini-flash-latest", "gemini-flash-lite-latest"),
 
     # Text -> picture, through generate_content; the picture comes back as an
     # inline_data part. Imagen is absent because it has been shut down.
@@ -52,7 +52,7 @@ _REGISTRY: dict[str, tuple[str, ...]] = {
                "gemini-3.1-flash-lite-image"),
 
     # Looking at pixels: screenshots, renders, camera frames, PDFs.
-    "vision": ("gemini-helium", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"),
+    "vision": ("gemini-helium", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-flash-lite-latest"),
 
     # Driving the computer. `operate` takes the ordinary step and has to be
     # quick; `operate_hard` is what the screen agent moves to when it is stuck.
@@ -64,7 +64,7 @@ _REGISTRY: dict[str, tuple[str, ...]] = {
     "fast":   ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-helium"),
 
     # Grounded web answers.
-    "search": ("gemini-helium", "gemini-3.6-flash", "gemini-flash-latest"),
+    "search": ("gemini-helium", "gemini-3.6-flash", "gemini-flash-latest", "gemini-flash-lite-latest"),
 
     # The realtime voice session. Not used through call(): main.py connects to
     # these in order and keeps the first one the key is allowed to use.
@@ -99,6 +99,14 @@ def thinking(model: str, level: str) -> dict | None:
     return {"thinking_level": level}
 
 DEFAULT_TASK = "text"
+
+def _safe_local_only() -> bool:
+    try:
+        from core import inference
+        return inference.local_only()
+    except Exception:
+        return False
+
 
 # Aliases, so a caller can say what it is doing rather than look up a key.
 _ALIASES = {
@@ -230,9 +238,43 @@ def client(api_key: str = ""):
         with _client_lock:
             got = _clients.get(key)
             if got is None:
-                got = genai.Client(api_key=key, http_options=_http_options())
+                # A request with no deadline can stall forever; call() falls back by
+                # itself, so a stall now moves on to the next model.
+                got = genai.Client(api_key=key, http_options={
+                    **(_http_options() or {}), "timeout": REQUEST_TIMEOUT_MS})
                 _clients[key] = got
     return got
+
+
+# ── route cool-down ─────────────────────────────────────────────────────────
+# A free-tier key that has spent a model's DAILY allowance answers 429 for the
+# rest of the day, and an overloaded model 503s/504s for minutes. Without a
+# memory of that, every call paid for the same failures again before reaching
+# a route that works (measured 2026-12-09: 3 x 429 + a 40-60 s 504 before
+# flash-lite answered in 0.6 s). Shared by call() and core.pet_agent.
+REQUEST_TIMEOUT_MS = 300_000
+_cool: dict[tuple[str, int | None], float] = {}
+
+
+def cooling(model: str, key_index: int) -> bool:
+    now = time.monotonic()
+    return _cool.get((model, key_index), 0) > now or _cool.get((model, None), 0) > now
+
+
+def penalise(model: str, key_index: int, error: str) -> None:
+    """Remember a failure that will not clear in seconds."""
+    now = time.monotonic()
+    if _QUOTA in error or "RESOURCE_EXHAUSTED" in error:
+        _cool[(model, key_index)] = now + (3600 if "PerDay" in error else 60)
+    elif any(t in error for t in ("503", "504", "UNAVAILABLE", "DEADLINE", "timed out", "Timeout")):
+        _cool[(model, None)] = now + 90         # overloaded for everyone: skip it on every key
+
+
+def reset_cooldowns() -> None:
+    _cool.clear()
+    _dead.clear()
+
+
 
 
 # ── the convenience path ────────────────────────────────────────────────────
@@ -244,7 +286,6 @@ _GONE = ("404", "NOT_FOUND", "403", "PERMISSION_DENIED")
 # (model, key) pairs that answered "not for you", with the time to ask again.
 _dead: dict[tuple[str, str], float] = {}
 _DEAD_FOR_S = 6 * 3600.0
-_QUOTA_REST_S = 45.0
 
 
 def _rest(model: str, key: str, seconds: float) -> None:
@@ -272,7 +313,7 @@ def _routes(task: str, api_key: str = "") -> list[tuple[str, str, int]]:
     if not keys:
         raise RuntimeError("No Gemini API key is configured.")
     routes = [(m, k, n) for m in candidates(task) for n, k in enumerate(keys, 1)]
-    return sorted(routes, key=lambda r: _resting(r[0], r[1]))
+    return sorted(routes, key=lambda r: _resting(r[0], r[1]) or cooling(r[0], r[2] - 1))
 
 
 def _shape(model: str, overrides: dict | None, level: str | None) -> dict | None:
@@ -309,7 +350,32 @@ def call(task: str, contents, config_overrides: dict | None = None,
     next one instead of surfacing as an error. `level` is a thinking level
     (MINIMAL to HIGH) translated for whichever model answers. Returns the raw
     genai response; raises RuntimeError only when every candidate has failed.
+
+    Plain-text tasks may go to the local model (core/inference.py) when it is
+    preferred, and must when Local Only Mode is on: there a local failure is an
+    error, never a silent trip to the cloud.
     """
+    try:
+        from core import inference as _inf
+        if _inf.should_use_local(task, contents):
+            try:
+                return _inf.local_response(task, contents, config_overrides)
+            except _inf.LocalOnlyError:
+                raise
+            except Exception:
+                if _inf.local_only():
+                    raise
+                # prefer_local only: local failed, fall through to cloud.
+    except RuntimeError:
+        raise
+    except Exception:
+        pass  # inference layer unavailable — behave exactly as before
+    if _safe_local_only():
+        raise RuntimeError(
+            "Local Only Mode is on and this task cannot be completed locally "
+            "(tool history or images require a cloud model). Disable Local "
+            "Only Mode in config to allow it.")
+    from core import budget
     failures: list[str] = []
     for model, key, number in _routes(task, api_key):
         cl = client(key)
@@ -317,6 +383,7 @@ def call(task: str, contents, config_overrides: dict | None = None,
         attempt = 0
         while True:
             try:
+                budget.spend(model)
                 return cl.models.generate_content(model=model, contents=contents, config=cfg)
             except Exception as exc:
                 text = str(exc)
@@ -324,7 +391,7 @@ def call(task: str, contents, config_overrides: dict | None = None,
                     cfg = _without_thinking(cfg)
                     continue
                 if _QUOTA in text or "RESOURCE_EXHAUSTED" in text:
-                    _rest(model, key, _QUOTA_REST_S)
+                    penalise(model, number - 1, text)
                     failures.append(f"{model}/key{number}: quota")
                     break
                 if any(t in text for t in _GONE):
@@ -333,6 +400,8 @@ def call(task: str, contents, config_overrides: dict | None = None,
                     attempt += 1
                     time.sleep(1.5 * attempt)
                     continue
+                else:
+                    penalise(model, number - 1, text)
                 failures.append(f"{model}/key{number}: {(text.splitlines() or ['no detail'])[0][:90]}")
                 break
 
@@ -355,7 +424,8 @@ def stream(task: str, contents, config_overrides: dict | None = None,
     when the first is on time, and saves the wait when it is having a bad day.
     """
     routes = _routes(task)
-    others = [r for r in routes if r[0] != routes[0][0] and not _resting(r[0], r[1])]
+    others = [r for r in routes if r[0] != routes[0][0] and not _resting(r[0], r[1])
+              and not cooling(r[0], r[2] - 1)]
     if hedge is None or not others:
         yield from _walk(task, routes, contents, config_overrides, level)
         return
@@ -405,12 +475,14 @@ def stream(task: str, contents, config_overrides: dict | None = None,
 
 def _walk(task: str, routes, contents, config_overrides: dict | None, level: str | None):
     """Stream from the first of `routes` that answers."""
+    from core import budget
     failures: list[str] = []
     for model, key, number in routes:
         cfg = _shape(model, config_overrides, level)
         while True:
             started = False
             try:
+                budget.spend(model)
                 for chunk in client(key).models.generate_content_stream(
                         model=model, contents=contents, config=cfg):
                     piece = getattr(chunk, "text", None)
@@ -429,9 +501,11 @@ def _walk(task: str, routes, contents, config_overrides: dict | None, level: str
                     cfg = _without_thinking(cfg)
                     continue
                 if _QUOTA in text or "RESOURCE_EXHAUSTED" in text:
-                    _rest(model, key, _QUOTA_REST_S)
+                    penalise(model, number - 1, text)
                 elif any(t in text for t in _GONE):
                     _rest(model, key, _DEAD_FOR_S)
+                else:
+                    penalise(model, number - 1, text)
                 failures.append(f"{model}/key{number}: {(text.splitlines() or ['no detail'])[0][:90]}")
                 break
     raise RuntimeError(

@@ -1,0 +1,54 @@
+{
+  "model_arg": "qwen3-14b",
+  "served_models": [
+    "qwen3-14b",
+    "qwen3-8b",
+    "qwen3.5-9b-mlx",
+    "qwen/qwen2.5-coder-14b",
+    "hunyuan3d-2.1-mlx-serve",
+    "text-embedding-nomic-embed-text-v1.5"
+  ],
+  "rss_mb_before": 1710.7,
+  "probes": {
+    "warmup": {
+      "ttft_s": 1.56,
+      "total_s": 3.21,
+      "text": "Hello! How can I assist you today?",
+      "tool_calls": []
+    },
+    "generation": {
+      "ttft_s": 1.796,
+      "total_s": 34.12,
+      "text": "Watches measure time using a system based on the division of hours, minutes, and seconds, a convention that originated from ancient civilizations and was refined during the development of mechanical clocks in the Middle Ages. This method is rooted in the need for a standardized way to track the passage of time, which became increasingly important with the rise of industrialization and global commu",
+      "tool_calls": []
+    },
+    "throughput": {
+      "seconds": 31.66,
+      "completion_tokens": 171,
+      "tok_per_s": 5.4,
+      "prompt_tokens": 33
+    },
+    "structured_output": {
+      "ttft_s": 1.859,
+      "total_s": 4.86,
+      "text": "{\"city\": \"Riyadh\", \"population_millions\": 7.7}",
+      "tool_calls": [],
+      "parsed_ok": true
+    },
+    "tool_call": {
+      "ttft_s": null,
+      "total_s": 6.33,
+      "text": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Riyadh\"}"
+        }
+      ],
+      "called": true
+    }
+  },
+  "first_request_s": 3.21,
+  "rss_mb_after_load": 1696.4,
+  "rss_mb_end": 1722.4
+}
