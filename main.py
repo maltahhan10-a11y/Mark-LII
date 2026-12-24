@@ -102,6 +102,7 @@ def _windows_start() -> None:
         env = {**os.environ, "MARKLII_UTF8": "1", "PYTHONUTF8": "1"}
         _sys.exit(_subprocess.call([_sys.executable, "-X", "utf8", *_sys.argv], env=env))
     os.environ["PYTHONUTF8"] = "1"                   # and for the programs started from here
+    os.environ["PATH"] = os.path.dirname(_sys.executable) + os.pathsep + os.environ.get("PATH", "")      # ffmpeg.exe is there
     if _sys.stdout is None:
         from core.win import log_path
         out = open(log_path(fresh=True), "w", encoding="utf-8", buffering=1)
@@ -1804,6 +1805,30 @@ class JarvisLive:
             await self.session.send_client_content(turns={"parts": parts})
             return
         await live_config.send_text(self.session, self._live_model, text, image=image, mime=mime)
+
+    def _fetch_parts(self) -> None:
+        """Windows, first start: his own ears, voice and command model come down in the background. Until
+        they are here (and whenever they fail) Gemini Live does the talking."""
+        import os
+        import shutil
+
+        from core import models as _m
+        from core import native
+        from core.win import parts
+        want = str(_m.config().get("voice_engine") or "auto").lower()
+        if want == "live" or native.built() or os.environ.get("JARVIS_NO_DOWNLOADS"):
+            return
+        parts.root().mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(parts.root()).free < 12e9:
+            self.ui.write_log("SYS: There isn't enough free disk space for my own voice (12 GB), so Gemini Live stays.")
+            return
+        self.ui.write_log("SYS: Downloading my own ears, voice and command model in the background. You can keep talking to me.")
+        if not parts.fetch(log=self.ui.write_log):
+            return
+        while self._is_speaking or self._running_tools:
+            time.sleep(1.0)
+        self.ui.write_log("SYS: My own voice is ready. From now on commands are heard and carried out on this PC.")
+        self.request_reconnect(keep_context=True, reason="local voice")
 
     def request_reconnect(self, keep_context: bool = True, reason: str = ""):
         """Thread-safe: ask the run loop to tear down and rebuild the Live
@@ -3677,6 +3702,7 @@ class JarvisLive:
             from core.win import apps as _apps, uia as _uia
             _apps.warm()
             _uia.warm()
+            when_quiet(self._fetch_parts, name="local-voice", delay=20.0)
         self._start_guardian()
         from core import memory_watch, remote
         from core.remote import health

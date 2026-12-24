@@ -38,4 +38,5 @@ def for_this_machine(text: str) -> str:
     if not is_windows():
         return text
     import re
-    return re.sub(r"\bM(?:ac|AC)\b", "PC", text.replace("Touch ID", OWNER_CHECK))
+    text = text.replace("Touch ID", OWNER_CHECK).replace("the macOS Keychain", "the Credential Manager").replace("Keychain", "Credential Manager")
+    return re.sub(r"\bM(?:ac|AC)\b", "PC", text.replace("macOS", "Windows"))

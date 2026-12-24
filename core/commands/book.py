@@ -1,12 +1,22 @@
 """Every skill. One call to S() each: name, what it does, tool, fixed arguments, arguments, phrases."""
 from __future__ import annotations
 
+import re
+
+from config import for_this_machine, is_windows
 from core.commands.registry import Arg, Skill
 
 SKILLS: list[Skill] = []
 
 
+def _here(phrase: str) -> str:
+    """An example the way somebody at a PC would say it."""
+    return re.sub(r"\bsafari\b", "chrome", re.sub(r"\bxcode\b", "word", re.sub(r"\bmac\b", "pc", phrase)))
+
+
 def S(name, about, tool, fixed=None, args=(), say=(), reply="sound", rename=None):
+    if is_windows():
+        about, say = for_this_machine(about).replace("Cmd-Z", "Ctrl+Z"), [_here(p) for p in say]
     SKILLS.append(Skill(name, about, tool, fixed or {}, tuple(args), tuple(say), reply, rename or {}))
 
 
@@ -36,8 +46,9 @@ S("close_app", "Quit a named app", "mac_app", {"action": "close"}, [T("name", "t
   ["close notes", "quit spotify", "shut down chrome", "exit safari"])
 S("hide_app", "Hide a named app's windows", "mac_app", {"action": "hide"}, [T("name", "the app")], ["hide discord", "hide safari"])
 S("list_open_apps", "Say which apps are open", "mac_app", {"action": "list"}, (), ["what apps are open", "what's running"], "answer")
-S("run_shortcut", "Run one of the user's Apple Shortcuts", "mac_app", {"action": "shortcut"}, [T("name", "the Shortcut's name")],
-  ["run my leaving home shortcut", "run the shortcut battery saver"])
+if not is_windows():                                 # Shortcuts are Apple's; on a PC the same wish is a routine
+    S("run_shortcut", "Run one of the user's Apple Shortcuts", "mac_app", {"action": "shortcut"}, [T("name", "the Shortcut's name")],
+      ["run my leaving home shortcut", "run the shortcut battery saver"])
 _setting("close_window", "Close the front window", "close this window", "close the window")
 _setting("full_screen", "Make the front window full screen", "full screen", "make it full screen", "exit full screen")
 _setting("minimize", "Minimise the front window", "minimize this", "minimise the window")

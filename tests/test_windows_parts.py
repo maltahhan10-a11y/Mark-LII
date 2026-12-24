@@ -1,95 +1,113 @@
-"""The parts of the Windows edition that are plain logic, checked anywhere."""
-import sys
-import threading
+"""The Windows ears, voice, brain, OCR, Escape key and awake switch, without Windows and without a model."""
 import time
-from datetime import datetime
-from pathlib import Path
+from types import SimpleNamespace as NS
 
+import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from core.win import apps, notes, search, todo  # noqa: E402
-
-APPS = [("Word", "w"), ("WordPad", "wp"), ("Google Chrome", "c"), ("Visual Studio Code", "v"),
-        ("Visual Studio 2022", "vs"), ("Spotify", "s")]
+from core import escape_stop, ocr
+from core.win import awake, parts
 
 
-@pytest.mark.parametrize("said,ident", [
-    ("word", "w"), ("chrome", "c"), ("visual studio code", "v"), ("spotfy", "s"), ("Photoshop", None), ("", None)])
-def test_the_program_that_was_meant(said, ident):
-    hit = apps.match(said, APPS)
-    assert (hit[1] if hit else None) == ident
+def test_a_long_sentence_starts_with_its_first_clause():
+    a = "The weather in Doha is clear today, and it will stay that way until the evening."
+    assert parts.clauses(a) == ["The weather in Doha is clear today,", "and it will stay that way until the evening."]
+    assert parts.clauses("Yes, done.") == ["Yes, done."]
 
 
-def test_a_search_cannot_carry_sql():
-    sql = search.statement("x' OR 1=1 --", [Path("C:/Users/O'Neil")], "pdf", 7, 5)
-    assert "x OR 11 --" in sql and "O''Neil" in sql and "TOP 5" in sql and "'.pdf'" in sql
+def test_the_schema_keeps_a_field_called_title_and_loses_apples_keys():
+    s = {"type": "object", "title": "note_new", "properties": {"body": {"type": "string"}, "title": {"type": "string"}, "skill": {"enum": ["note_new"]}},
+         "order": ["skill", "title"], "required": ["skill"]}
+    got = parts._plain({"anyOf": [s]})["anyOf"][0]
+    assert list(got["properties"]) == ["skill", "title", "body"] and "order" not in got and "title" not in got
 
 
-def test_notes_there_and_back(tmp_path, monkeypatch):
-    monkeypatch.setattr(notes, "root", lambda: tmp_path)
-    notes.create_note("Einkauf: Äpfel?", "Brot und Käse")
-    assert "Käse" in notes.read_note("einkauf")
-    assert "Einkauf" in notes.search_notes("käse") and "Einkauf" in notes.list_notes()
+def test_the_strong_card_is_picked():
+    listed = "Available devices:\n  Vulkan0: Intel(R) UHD Graphics 770 (32570 MiB, 31000 MiB free)\n  Vulkan1: NVIDIA GeForce RTX 3060 (12053 MiB, 11200 MiB free)\n"
+    assert parts.Brain.pick_card(listed) == ["-dev", "Vulkan1"]
+    assert parts.Brain.pick_card("  (none)") == []
 
 
-def test_a_note_title_stays_inside_the_folder(tmp_path, monkeypatch):
-    (tmp_path / "in").mkdir()
-    monkeypatch.setattr(notes, "root", lambda: tmp_path / "in")
-    notes.create_note("..\\..\\evil/../x", "body")
-    assert [p for p in tmp_path.rglob("*.md")] == list((tmp_path / "in").rglob("*.md"))
+def test_a_download_that_is_not_the_file_is_thrown_away(tmp_path):
+    import functools
+    import http.server
+    import threading
+    (tmp_path / "srv").mkdir()
+    (tmp_path / "srv" / "x.bin").write_bytes(b"not it" * 100)
+    h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path / "srv"))
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{s.server_address[1]}/x.bin"
+    with pytest.raises(OSError):
+        parts._download(url, "0" * 64, tmp_path / "x.bin", lambda a, t: None)
+    assert not (tmp_path / "x.bin").exists() and not list(tmp_path.glob("*.partial"))
+    parts._download(url, "", tmp_path / "x.bin", lambda a, t: None)
+    assert (tmp_path / "x.bin").stat().st_size == 600
+    s.shutdown()
 
 
-def test_reminders_there_and_back(tmp_path, monkeypatch):
-    monkeypatch.setattr(todo, "STORE", tmp_path / "reminders.json")
-    monkeypatch.setattr(todo, "_notify_at", lambda title, dt: "task")
-    monkeypatch.setattr(todo, "_unschedule", lambda r: None)
-    todo.reminders_add("Buy milk", "2099-01-02 09:00")
-    todo.reminders_add("Call Sam", list_name="Work")
-    assert "Buy milk" in todo.reminders_open() and "Call Sam" not in todo.reminders_open("Reminders")
-    todo.reminders_complete("milk")
-    assert "Buy milk" not in todo.reminders_open()
+def test_the_voice_stops_when_nobody_listens_any_more():
+    made = []
+
+    class Tts:
+        def generate(self, text, sid, speed, callback):
+            for _ in range(50):
+                made.append(1)
+                if callback(np.zeros(240, np.float32), 0) == 0:
+                    return
+                time.sleep(.005)
+    v = parts.Voice("voice")
+    v._it = Tts()
+    s = v.stream("say", text="Hello there.", voice="bm_george")
+    head, pcm = next(s)
+    assert len(pcm) == 480
+    s.close()
+    time.sleep(.1)
+    assert len(made) < 20
 
 
-def test_a_damaged_list_is_kept(tmp_path, monkeypatch):
-    monkeypatch.setattr(todo, "STORE", tmp_path / "reminders.json")
-    todo.STORE.write_text("{broken", encoding="utf-8")
-    assert todo._load() == [] and (tmp_path / "reminders.damaged.json").exists()
+def test_escape_twice_stops_but_our_own_escape_does_not(monkeypatch):
+    from core.win import input as winput
+    down, hits = [False], []
+    stop = escape_stop._watch_windows(lambda: hits.append(1), .6, look=lambda: down[0], every=.002)
+
+    def press(ours=False):
+        if ours:
+            winput.pressed_at[0x1B] = time.monotonic()
+        down[0] = True
+        time.sleep(.02)
+        down[0] = False
+        time.sleep(.02)
+    try:
+        press(ours=True); press(ours=True)
+        assert not hits
+        time.sleep(.2)
+        press(); press()
+        assert hits == [1]
+    finally:
+        stop()
+        winput.pressed_at.clear()
 
 
-def test_the_live_view_sends_changes_only(monkeypatch):
-    from actions import screen_agent, screen_processor
-    from core import screen_share
-    monkeypatch.setattr(screen_share, "EVERY_S", 0.01)
-    pictures, sent = iter([1, 1, 1, 2, 2]), []
-    monkeypatch.setattr(screen_processor, "watched_area", lambda: None)
-    monkeypatch.setattr(screen_processor, "thumbnail", lambda area: next(pictures, 2))
-    monkeypatch.setattr(screen_processor, "_capture_screen", lambda: (b"jpeg", "image/jpeg"))
-    monkeypatch.setattr(screen_agent, "_moved", lambda a, b: float(a != b))
-    share = screen_share.ScreenShare(sent.append).start()
-    time.sleep(0.4)
-    share.stop()
-    assert len(sent) == 2
+def test_windows_text_lines_become_ours():
+    def word(x, y, w, h):
+        return NS(bounding_rect=NS(x=x, y=y, width=w, height=h))
+    r = NS(lines=[NS(text="second row", words=[word(10, 60, 40, 10)]), NS(text="first row", words=[word(10, 10, 20, 10), word(40, 10, 30, 12)])])
+    lines = ocr.reading_order(ocr._windows_lines(r, 100, 100))
+    assert [l.text for l in lines] == ["first row", "second row"] and lines[0].w == pytest.approx(.6)
 
 
-def test_the_live_view_sees_nothing_while_locked(monkeypatch):
-    from core import screen_share
-    monkeypatch.setattr(screen_share, "EVERY_S", 0.01)
-    sent, over = [], threading.Event()
-    share = screen_share.ScreenShare(sent.append, may_send=lambda: False, ended=lambda why: over.set(),
-                                     minutes=0.2 / 60).start()
-    assert over.wait(3) and not sent and not share.running
+def test_the_lid_setting_is_put_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(awake, "_NOTE", tmp_path / "lid.json")
+    monkeypatch.setattr(awake, "FOLDER", tmp_path)
+    monkeypatch.setattr(awake, "laptop", lambda: True)
+    ran = []
 
-
-def test_wording_follows_the_machine(monkeypatch):
-    import config
-    monkeypatch.setattr(config, "is_windows", lambda: True)
-    monkeypatch.setattr(config, "OWNER_CHECK", "Windows Hello")
-    assert config.for_this_machine("Lock the Mac with Touch ID") == "Lock the PC with Windows Hello"
-    assert config.for_this_machine("MacBook, machine") == "MacBook, machine"
-
-
-def test_times_read_the_same_everywhere():
-    from core.timefmt import strf
-    assert strf(datetime(2026, 3, 4, 9, 5), "%-I:%M %p, %-d %B") == "9:05 AM, 4 March"
+    def run(*cmd):
+        ran.append(cmd)
+        return 0, "GUID...\n  Index: 0x00000001\n  Index: 0x00000002\n" if "/query" in cmd else ""
+    a = awake.Awake(run=run)
+    assert a._switch(True) and a.on and (tmp_path / "lid.json").exists()
+    a._switch(False)
+    assert not a.on and not (tmp_path / "lid.json").exists()
+    assert [c[-1] for c in ran if c[1].startswith("/set") and "index" in c[1]] == ["0", "0", "1", "2"]

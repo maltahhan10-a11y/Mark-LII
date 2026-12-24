@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  JARVIS_NO_DOWNLOADS: "1"      # the local voice models are 3 GB; tests/windows covers them
+
 concurrency:
   group: app-${{ github.ref }}
   cancel-in-progress: true
@@ -52,7 +55,8 @@ jobs:
           $up = @(Get-CimInstance Win32_Process -Filter "Name='Jarvis.exe'" | Where-Object { $_.CommandLine -notmatch 'curtain|core\.geo_source|-c ' })
           "Jarvis processes: $($up.Count)"; $up | ForEach-Object { $_.CommandLine }
           if ($up.Count -ne 1) { throw "expected exactly one Jarvis" }
-          if (-not (Select-String $log -Pattern '22 active, 0 rejected' -Quiet)) { throw "a plugin did not load" }
+          $n = @(Get-ChildItem "$app\plugins\*.py" | Where-Object Name -NotLike '_*').Count
+          if (-not (Select-String $log -Pattern "$n active, 0 rejected" -Quiet)) { throw "a plugin did not load (of $n)" }
           Stop-Process -Id $up[0].ProcessId -Force; Start-Sleep 3
           if (Get-Process Jarvis -ErrorAction SilentlyContinue) { throw "a helper outlived Jarvis" }
       - name: Screen control, with the installed files

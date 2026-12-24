@@ -35,7 +35,7 @@ _VERB = re.compile(rf"^{_LEAD}(?:open|launch|start|run|close|quit|exit|kill|hide
 _TURKISH = re.compile(r"\b(?:aç|kapat|başlat|durdur|çal|ayarla|gönder|hatırlat|ara|göster|kıs|yükselt)\s*$", re.I)      # the verb comes last
 # What can be said to nobody but JARVIS, even in the middle of somebody's message or note.
 _SURE = re.compile(rf"^{_LEAD}(?:remind me\b|set (?:an? |the |my )?(?:\w+ )?(?:timer|alarm|volume|brightness)\b|(?:start|cancel|stop) (?:an? |the |my )(?:\w+ )?(?:timer|alarm|pomodoro|focus)\b|"
-                   r"(?:take|grab) a screenshot|(?:turn|switch) (?:the |my |on |off |up |down )|(?:un)?mute (?:the|my)?|lock (?:the|my) (?:mac|screen|computer)|what(?:'s| is) (?:the (?:weather|time|news)|my |on my )|"
+                   r"(?:take|grab) a screenshot|(?:turn|switch) (?:the |my |on |off |up |down )|(?:un)?mute (?:the|my)?|lock (?:the|my) (?:mac|pc|laptop|screen|computer)|what(?:'s| is) (?:the (?:weather|time|news)|my |on my )|"
                    r"how(?:'s| is) my battery|check my |read my |add .+ (?:note|list|calendar)\b|put .+ (?:note|list|calendar)\b|make a (?:new )?note|take a note|play .+ on (?:youtube|spotify)|"
                    r"search \w+ for |(?:text|message|tell|email) \w+ (?:that|saying)\b|(?:open|close|quit) (?:the|my) )", re.I)
 # Everything after these is somebody's words, a title, or what to look for.

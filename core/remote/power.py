@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import threading
 import time
 
 LOW, EMPTY, BACK = 20, 15, 25
 CHECK_S = 60
+WINDOWS = sys.platform == "win32"
 
 
 def _run(*cmd: str, timeout: float = 8) -> tuple[int, str]:
@@ -24,7 +26,10 @@ def _run(*cmd: str, timeout: float = 8) -> tuple[int, str]:
 
 
 def battery(text: str | None = None) -> tuple[int, bool]:
-    """(percent, plugged in). 100, True on a Mac without a battery."""
+    """(percent, plugged in). 100, True on a computer without a battery."""
+    if WINDOWS and text is None:
+        from core.win import awake
+        return awake.battery()
     text = _run("/usr/bin/pmset", "-g", "batt")[1] if text is None else text
     m = re.search(r"(\d+)%", text)
     return (int(m.group(1)) if m else 100), ("AC Power" in text or not m)
@@ -37,7 +42,9 @@ def sleep_disabled(text: str | None = None) -> bool:
 
 
 def heat(text: str | None = None) -> str:
-    """"cool", or what macOS says about holding the processor back."""
+    """"cool", or what macOS says about holding the processor back. Windows says nothing without administrator rights."""
+    if WINDOWS and text is None:
+        return "cool"
     text = _run("/usr/bin/pmset", "-g", "therm")[1] if text is None else text
     if m := re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", text):
         return "cool" if int(m.group(1)) >= 100 else f"hot: running at {m.group(1)}% speed"
@@ -46,11 +53,16 @@ def heat(text: str | None = None) -> str:
 
 
 def lid_closed(text: str | None = None) -> bool:
+    if WINDOWS and text is None:
+        return False                                 # a picture of the screen that fails says so itself
     text = _run("/usr/sbin/ioreg", "-r", "-k", "AppleClamshellState", "-d", "1")[1] if text is None else text
     return bool(re.search(r'"AppleClamshellState"\s*=\s*Yes', text))
 
 
 def screen_locked() -> bool:
+    if WINDOWS:
+        from core.win import system
+        return bool(system.is_locked())
     from core import guardian
     return bool(guardian.screen_is_locked())
 
@@ -158,6 +170,14 @@ class Awake:
         percent, plugged = battery()
         state = "awake, lid or no lid" if self.on else "awake while the lid is open" if self.wanted else "normal sleep"
         return f"Battery {percent}%{', charging' if plugged else ''}. {heat().capitalize()}. {state.capitalize()}."
+
+
+def awake(tell, log) -> Awake:
+    """The one for this computer."""
+    if WINDOWS:
+        from core.win.awake import Awake as ForWindows
+        return ForWindows(tell, log)
+    return Awake(tell, log)
 
 
 def wait_for(test, seconds: float, step: float = .2) -> bool:

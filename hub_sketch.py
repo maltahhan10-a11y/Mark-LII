@@ -230,10 +230,10 @@ class Bridge(QObject):
 
     @pyqtSlot()
     def cadFiles(self):
-        import subprocess
+        from core import opener
         files = self._cad().CAD.get("files") or []
         if files:
-            subprocess.Popen(["open", "-R", files[0]])
+            opener.reveal(files[0])
 
 
 class SketchView(QWidget):

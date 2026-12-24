@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import queue
 import re
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +23,7 @@ from types import SimpleNamespace as NS
 
 from rapidfuzz import fuzz
 
+from config import for_this_machine
 from core import about, native
 from core.commands import answer, context, direct, log, picker, router, words
 from core.commands.addressed import Window, for_jarvis, named, strip_name
@@ -37,9 +39,9 @@ ARABIC = re.compile(r"[\u0600-\u06ff]")
 
 def available() -> tuple[bool, str]:
     if not native.supported():
-        return False, "needs an Apple silicon Mac"
+        return False, "needs an Apple silicon Mac or 64-bit Windows"
     if not native.built():
-        return False, "the speech helper is not built"
+        return False, "still downloading" if sys.platform == "win32" else "the speech helper is not built"
     return True, ""
 
 
@@ -72,7 +74,7 @@ class Voice:
 
     def say(self, text: str, turn: int) -> bool:
         """Blocks until the sentence has been handed over. False when it was cut off."""
-        text = re.sub(r"[*_#`]|https?://\S+", "", str(text or "")).strip()
+        text = for_this_machine(re.sub(r"[*_#`]|https?://\S+", "", str(text or ""))).strip()
         if not text or turn != self.turn:
             return turn == self.turn
         self.recent = (self.recent + " " + text)[-500:]
@@ -95,14 +97,20 @@ class Voice:
 
 
 def _mac_voice(text: str) -> bytes:
-    """Kokoro does not speak Arabic; macOS does."""
+    """Kokoro does not speak Arabic; macOS does, and so does Windows with its Arabic voice installed."""
     import os
     import subprocess
     import tempfile
     import wave
-    f = tempfile.mktemp(suffix=".wav")
+    fd, f = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
     try:
-        subprocess.run(["say", "-v", "Majed", "-o", f, f"--data-format=LEI16@{RATE}", text], timeout=20, check=True, capture_output=True)
+        if sys.platform == "win32":
+            from core.win import speech
+            speech.to_wav(text, f)
+        else:
+            subprocess.run(["say", "-v", "Majed", "-o", f, f"--data-format=LEI16@{RATE}", text],
+                           timeout=20, check=True, capture_output=True)
         with wave.open(f) as w:
             return w.readframes(w.getnframes())
     except (OSError, subprocess.SubprocessError, wave.Error) as exc:
@@ -158,9 +166,11 @@ class LocalSession:
         self._aside.shutdown(wait=False, cancel_futures=True)
         return False
 
-    async def send_realtime_input(self, media=None, **_kw):
-        if media and media.get("data"):
-            self.ears.feed(media["data"])
+    async def send_realtime_input(self, media=None, audio=None, **_kw):
+        sound = audio if audio is not None else media
+        data = sound.get("data") if isinstance(sound, dict) else getattr(sound, "data", None)
+        if data:
+            self.ears.feed(data)
 
     async def send_client_content(self, turns=None, turn_complete=True, **_kw):
         """Text from the app itself: a timer that rang, a warning, a picture to look at."""

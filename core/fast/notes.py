@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import html
 import json
+import sys
 import threading
 import time
 from pathlib import Path
@@ -109,11 +110,20 @@ def _save() -> None:
     tmp.replace(STORE)
 
 
+def _windows() -> bool:
+    """On a PC notes are plain files (core/win/notes.py); a note's id is its path."""
+    return sys.platform == "win32"
+
+
 def refresh() -> int:
     """Read every title, id and date in one trip. Returns how many changed."""
     global _index, _read_at
-    rows = [r.split("\t") for r in scripts.run(_ALL, timeout=60).split("\n") if r]
-    new = {r[0]: {"title": r[1], "when": r[2]} for r in rows if len(r) == 3}
+    if _windows():
+        from core.win import notes as files
+        new = {str(p): {"title": p.stem, "when": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(p.stat().st_mtime))} for p in files._all()}
+    else:
+        rows = [r.split("\t") for r in scripts.run(_ALL, timeout=60).split("\n") if r]
+        new = {r[0]: {"title": r[1], "when": r[2]} for r in rows if len(r) == 3}
     with _lock:
         changed = sum(1 for k, v in new.items() if _index.get(k) != v) + sum(1 for k in _index if k not in new)
         _index, _read_at = new, time.monotonic()
@@ -158,12 +168,18 @@ def find(said: str) -> tuple[str, str]:
 
 def open_note(said: str) -> str:
     i, title = find(said)
+    if _windows():
+        from core import opener
+        return f"Opened {title}." if opener.open_path(i) else f"{title} would not open."
     scripts.run(_OPEN, i)
     return f"Opened {title}."
 
 
 def read(said: str) -> str:
     i, title = find(said)
+    if _windows():
+        from core.win import notes as files
+        return f"{title}\n{files._text(Path(i))}"
     return f"{title}\n{scripts.run(_READ, i)}"
 
 
@@ -173,6 +189,11 @@ def _html(text: str) -> str:
 
 def create(title: str, body: str = "", folder: str = "") -> str:
     title = " ".join(str(title or body or "New note").split())[:120]
+    if _windows():
+        from core.win import notes as files
+        files.create_note(title, body, folder or None)
+        refresh()
+        return f"Created {title}."
     out = scripts.run(_NEW, title, f"<div><h1>{html.escape(title)}</h1></div>" + (_html(body) if body else ""), folder)
     i, _, name = out.partition("\n")
     with _lock:
@@ -193,6 +214,10 @@ def append(said: str, text: str) -> str:
     if not text:
         return "What should I add?"
     i, title = find(said)
+    if _windows():
+        from core.win import notes as files
+        files.append_note(title, text)
+        return f"Added to {title}."
     out = scripts.run(_LOOK, i)
     body, _, attachments = out.rpartition("\n")
     if body == "locked":

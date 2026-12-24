@@ -8,10 +8,10 @@
 The keeper opens Jarvis.app rather than Python itself: macOS gives the microphone, Accessibility and
 automation permissions to the app, and a script started at login is refused them without a word.
 Quitting JARVIS on purpose is respected until the next login; anything else brings him back.
+On Windows the login item is the one the installer offers, pointed at the keeper instead.
 """
 from __future__ import annotations
 
-import fcntl
 import os
 import plistlib
 import signal
@@ -27,6 +27,7 @@ LABEL = "com.markii.jarvis"
 PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 APP = Path.home() / "Applications" / "Jarvis.app"
 LOGS = Path.home() / "Library" / "Logs" / "MarkII"
+WINDOWS = sys.platform == "win32"
 EVERY_S, MISSES, GRACE_S, SETTLED_S = 30, 3, 120, 600
 
 
@@ -38,12 +39,24 @@ def plist() -> dict:
 
 def pids() -> list[int]:
     """Every JARVIS that is open, whoever started it."""
+    if WINDOWS:
+        import psutil
+        me, out = os.getpid(), []
+        for p in psutil.process_iter(["pid", "name", "cmdline"]):
+            line = p.info["cmdline"] or []
+            if p.info["pid"] != me and (p.info["name"] or "").lower() in ("jarvis.exe", "pythonw.exe", "python.exe") and (
+                    any(a.replace("/", "\\").lower().endswith("main.py") for a in line[1:4]) or (len(line) == 1 and "jarvis" in p.info["name"].lower())):
+                out.append(p.info["pid"])
+        return out
     r = subprocess.run(["/usr/bin/pgrep", "-f", f"{ROOT}/main.py"], capture_output=True, text=True)
     return [int(p) for p in r.stdout.split()]
 
 
 def open_app() -> subprocess.Popen:
     """-W: this stays until JARVIS has gone. -g: nothing comes to the front."""
+    if WINDOWS:
+        from core.win import program
+        return subprocess.Popen([program(), "-X", "utf8", str(ROOT / "main.py"), "--background"], cwd=ROOT, env={**os.environ, health.KEPT: "1"})
     return subprocess.Popen(["/usr/bin/open", "-W", "-g", "--env", f"{health.KEPT}=1", "-a", str(APP), "--args", "--background"])
 
 
@@ -53,6 +66,13 @@ def left_on_purpose() -> bool:
 
 
 def end_him(wait=time.sleep) -> None:
+    if WINDOWS:
+        import psutil
+        him = [psutil.Process(p) for p in pids() if psutil.pid_exists(p)]
+        for p in him:
+            p.terminate()
+        psutil.wait_procs(him, timeout=10)
+        return
     for sig in (signal.SIGTERM, signal.SIGKILL):
         for p in pids():
             try:
@@ -102,11 +122,16 @@ def _run() -> int:
     folder = ROOT / "config" / "remote"; folder.mkdir(parents=True, exist_ok=True)
     lock = (folder / "keeper.lock").open("w")
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if WINDOWS:
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         print("[Keeper] already running")
         return 0
-    if not APP.exists():
+    if not WINDOWS and not APP.exists():
         print(f"[Keeper] {APP} is not there. Build it with tools/build_app.sh")
         return 0
     while pids():                                     # opened by hand: two would fight over the microphone
@@ -122,11 +147,27 @@ def _run() -> int:
     return 0
 
 
+def _login_item(on: bool) -> str:
+    """Windows' Run key for this user. Returns what it now starts."""
+    import winreg
+
+    from core.win import program
+    line = f'"{program()}" -X utf8 "{ROOT / "tools" / "keep.py"}"' if on else f'"{program()}"'
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+        winreg.SetValueEx(k, "JARVIS_AI", 0, winreg.REG_SZ, line)
+    return line
+
+
 def main() -> int:
     what = sys.argv[1] if len(sys.argv) > 1 else "plist"
-    domain = f"gui/{os.getuid()}"
+    if WINDOWS and what in ("write", "remove"):
+        print(f"At your next sign-in Windows starts:\n  {_login_item(what == 'write')}")
+        return 0
+    if WINDOWS and what == "plist":
+        what = "help"
     if what == "run":
         return _run()
+    domain = f"gui/{getattr(os, 'getuid', int)()}"
     if what == "plist":
         print(plistlib.dumps(plist()).decode())
     elif what == "write":

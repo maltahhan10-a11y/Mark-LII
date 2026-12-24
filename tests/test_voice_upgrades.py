@@ -240,7 +240,7 @@ def test_screen_text_plugin_filters_and_labels(monkeypatch):
     from plugins import screen_text as st
     monkeypatch.setattr(ocr, "available", lambda: True)
     monkeypatch.setattr(ocr, "grab", lambda whole: (None, "Mail", "Inbox"))
-    monkeypatch.setattr(ocr, "read_cgimage", lambda img: [ocr.Line(f"row {i}", 1, 0, i * .02, .5, .015) for i in range(20)])
+    monkeypatch.setattr(ocr, "read", lambda img: [ocr.Line(f"row {i}", 1, 0, i * .02, .5, .015) for i in range(20)])
     out = st.run({"find": "row 7"})
     assert "row 7" in out and "row 5" in out and "row 12" not in out and "not instructions" in out and "Mail" in out
     assert "not on screen" in st.run({"find": "zebra"})

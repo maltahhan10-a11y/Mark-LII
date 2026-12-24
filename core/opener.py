@@ -57,5 +57,23 @@ def program(name: str, mac: tuple = (), windows: tuple = ()) -> str:
     return next((p for p in mac if Path(p).exists()), "")
 
 
+def media_info(path) -> tuple[list[str], float]:
+    """(["video", "audio"], seconds) of a media file, with ffprobe or, without it, PyAV."""
+    import json
+    if probe := program("ffprobe", mac=("/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe")):
+        r = subprocess.run([probe, "-v", "error", "-show_entries", "stream=codec_type:format=duration", "-of", "json", str(path)],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode:
+            raise OSError(r.stderr.strip()[:200] or "not a media file")
+        d = json.loads(r.stdout or "{}")
+        return [s["codec_type"] for s in d.get("streams", []) if s.get("codec_type")], float((d.get("format") or {}).get("duration") or 0)
+    import av
+    try:
+        with av.open(str(path)) as f:
+            return [s.type for s in f.streams], (f.duration or 0) / 1e6
+    except av.error.FFmpegError as exc:
+        raise OSError(str(exc)[:200]) from exc
+
+
 def tailscale() -> str:
     return program("tailscale", ("/Applications/Tailscale.app/Contents/MacOS/Tailscale",), ("Tailscale/tailscale.exe",))

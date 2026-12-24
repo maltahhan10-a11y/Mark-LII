@@ -1,6 +1,7 @@
 """Open, close, hide and list Mac apps, and run Apple Shortcuts."""
 import re
 import subprocess
+import sys
 
 PLUGIN = {
     "name": "mac_app",
@@ -17,11 +18,21 @@ def _shortcuts() -> list[str]:
     return [s for s in r.stdout.splitlines() if s.strip()]
 
 
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    PLUGIN["description"] = ("Windows programs by name, instantly: open, close (as its X does, so unsaved work still asks), hide (minimise), "
+                             "list (what is open). Use close here to quit a NAMED app.")
+    PLUGIN["parameters"]["properties"]["action"]["description"] = "open | close | hide | list"
+    PLUGIN["parameters"]["properties"]["name"]["description"] = "The app. Several apps at once: names with commas"
+
+
 def run(parameters: dict, player=None) -> str:
     from core.fast import apps
     act, name = str(parameters.get("action") or "open").lower(), str(parameters.get("name") or "").strip()
     if act == "list":
         return "Open now: " + ", ".join(apps.open_apps()) + "."
+    if WINDOWS and act.startswith("shortcut"):
+        return "Shortcuts are an Apple thing. On this PC make a routine and I'll run that by name."
     if act == "shortcuts":
         return "Your Shortcuts: " + (", ".join(_shortcuts()[:40]) or "none yet") + "."
     if not name:

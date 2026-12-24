@@ -10,6 +10,7 @@ Falls back to osascript when the helper is not there.
 from __future__ import annotations
 
 import subprocess
+import sys
 
 from core import native
 
@@ -21,6 +22,8 @@ class ScriptError(RuntimeError):
 def run(source: str, *args, timeout: float = 15.0) -> str:
     """Call the script's `go` with `args` (as text). Returns text; lists come back one item a line."""
     words = [str(a) for a in args]
+    if sys.platform != "darwin":
+        raise ScriptError("AppleScript runs only on a Mac")
     if native.built():
         try:
             head, body = native.part("hands").fetch("script", timeout=timeout, source=source, args=words)

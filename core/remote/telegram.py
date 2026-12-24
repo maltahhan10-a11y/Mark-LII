@@ -15,6 +15,7 @@ from pathlib import Path
 
 import httpx
 
+from config import for_this_machine
 from core.commands import compound
 from core.remote import power, settings
 from core.remote.orders import ASK_S, Order, Phone, listed
@@ -138,9 +139,9 @@ class Bot(Phone):
     def say(self, text: str, buttons=None, quiet: bool = False) -> int | None:
         if not self.chat:
             return None
-        data = {"chat_id": self.chat, "text": scrub(text)[:LONGEST] or "…", "disable_notification": quiet, "link_preview_options": {"is_disabled": True}}
+        data = {"chat_id": self.chat, "text": scrub(for_this_machine(text))[:LONGEST] or "…", "disable_notification": quiet, "link_preview_options": {"is_disabled": True}}
         if buttons:                                            # up to three in a row
-            data["reply_markup"] = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in buttons[i:i + 3]] for i in range(0, len(buttons), 3)]}
+            data["reply_markup"] = {"inline_keyboard": [[{"text": for_this_machine(t), "callback_data": d} for t, d in buttons[i:i + 3]] for i in range(0, len(buttons), 3)]}
         try:
             return self.api("sendMessage", **data)["message_id"]
         except TelegramError as exc:
@@ -150,7 +151,7 @@ class Bot(Phone):
     def _edit(self, message: int | None, text: str) -> None:
         if message:
             try:
-                self.api("editMessageText", chat_id=self.chat, message_id=message, text=scrub(text)[:LONGEST])
+                self.api("editMessageText", chat_id=self.chat, message_id=message, text=scrub(for_this_machine(text))[:LONGEST])
             except TelegramError as exc:
                 if "not modified" not in str(exc):
                     self.desk.log(f"[Telegram] edit: {exc}")
@@ -161,7 +162,7 @@ class Bot(Phone):
         method = {"document": "sendDocument", "photo": "sendPhoto", "voice": "sendVoice"}[kind]
         try:
             with path.open("rb") as f:
-                self.api(method, files={kind: (path.name, f)}, chat_id=str(self.chat), caption=scrub(caption)[:1000])
+                self.api(method, files={kind: (path.name, f)}, chat_id=str(self.chat), caption=scrub(for_this_machine(caption))[:1000])
             return True
         except TelegramError as exc:
             self.desk.log(f"[Telegram] {kind} not sent: {exc}")
@@ -244,7 +245,7 @@ class Bot(Phone):
             try:
                 if self.state != "on":
                     me = self.api("getMe")
-                    self.api("setMyCommands", commands=[{"command": c, "description": d} for c, d in COMMANDS])
+                    self.api("setMyCommands", commands=[{"command": c, "description": for_this_machine(d)} for c, d in COMMANDS])
                     self.state = "on"
                     self.desk.log(f"[Telegram] @{me.get('username')} is listening")
                 got = self.api("getUpdates", offset=settings.load()["update_id"] + 1, timeout=50, allowed_updates=["message", "callback_query"])
@@ -384,7 +385,7 @@ class Bot(Phone):
         elif kind == "drop" and what.isdigit():
             note = self.desk.worker.cancel(int(what))
         try:
-            self.api("answerCallbackQuery", callback_query_id=press["id"], text=note[:190])
+            self.api("answerCallbackQuery", callback_query_id=press["id"], text=for_this_machine(note)[:190])
         except TelegramError:
             pass                                               # it only stops the button from spinning
 
@@ -437,13 +438,39 @@ class Bot(Phone):
             self.say(HELP)
 
 
+def _av_audio(source: Path, rate: int):
+    """Mono 16-bit blocks of a sound file, through PyAV: it comes with faster-whisper, so a PC needs no ffmpeg."""
+    import av
+    with av.open(str(source)) as f:
+        to = av.AudioResampler(format="s16", layout="mono", rate=rate)
+        for frame in f.decode(audio=0):
+            yield from to.resample(frame)
+        yield from to.resample(None)
+
+
+def _av_ogg(wav: Path, ogg: Path) -> bool:
+    import av
+    with av.open(str(ogg), "w", format="ogg") as out:
+        s = out.add_stream("libopus", rate=48_000, layout="mono")
+        s.bit_rate = 32_000
+        for frame in _av_audio(wav, 48_000):
+            frame.pts = None
+            out.mux(s.encode(frame))
+        out.mux(s.encode(None))
+    return ogg.stat().st_size > 0
+
+
 def to_ogg(wav: Path, ogg: Path) -> bool:
+    if not ffmpeg():
+        return _av_ogg(wav, ogg)
     r = subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", str(wav), "-c:a", "libopus", "-b:a", "32k", str(ogg)], capture_output=True, timeout=120)
     return r.returncode == 0
 
 
 def to_pcm(sound: Path) -> bytes:
     """16 kHz mono, the way the ears want it."""
+    if not ffmpeg():
+        return b"".join(f.to_ndarray().tobytes() for f in _av_audio(sound, 16_000))
     r = subprocess.run([ffmpeg(), "-loglevel", "error", "-i", str(sound), "-ar", "16000", "-ac", "1", "-f", "s16le", "-"], capture_output=True, timeout=120)
     if r.returncode:
         raise RuntimeError("ffmpeg could not read the voice note")
@@ -451,5 +478,6 @@ def to_pcm(sound: Path) -> bytes:
 
 
 def ffmpeg() -> str:
-    import shutil
-    return shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    """"" where there is none."""
+    from core import opener
+    return opener.program("ffmpeg", mac=("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"))

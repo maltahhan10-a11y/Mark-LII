@@ -16,6 +16,9 @@ Move-Item "$work\python\tools" $rt
 & "$rt\python.exe" -m pip install --upgrade pip --quiet --disable-pip-version-check
 & "$rt\python.exe" -m pip install -r "$root\requirements.txt" --quiet --disable-pip-version-check --no-warn-script-location
 if ($LASTEXITCODE) { throw 'pip failed' }
+# One ffmpeg next to the program, where every "ffmpeg" Jarvis starts is looked for first.
+Get-ChildItem "$rt\Lib\site-packages\imageio_ffmpeg\binaries\ffmpeg-*.exe" | Select-Object -First 1 | Move-Item -Destination "$rt\ffmpeg.exe"
+if (-not (Test-Path "$rt\ffmpeg.exe")) { throw 'no ffmpeg' }
 
 # The program: what git tracks, without what only a Mac, a phone or a developer needs.
 Push-Location $root

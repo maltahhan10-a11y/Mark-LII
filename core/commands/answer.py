@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import datetime
 
-from core import about, native
+from core import about, native, timefmt
 
 SHORT = 200                                          # a result this short is said as it is
 _FAILED = re.compile(r"^\W*(?:\[|error|failed|could ?n[o']t|couldn't|cannot|can't|tool '|unknown|sorry|sir, |no such|there is no|"
@@ -39,7 +40,7 @@ def stream(prompt: str, long: bool = False):
     done = 0
     text = ""
     for head, _ in native.part("brain").stream("say", timeout=20.0, instructions=_rules(long),
-                                               prompt=f"Now: {time.strftime('%A %-d %B %Y, %-I:%M %p')}\n{prompt}",
+                                               prompt=f"Now: {timefmt.strf(datetime.now(), '%A %-d %B %Y, %-I:%M %p')}\n{prompt}",
                                                max_tokens=400 if long else 120, greedy=True):
         text = re.sub(r"^\s*JARVIS:\s*", "", head.get("text") or text, flags=re.I)
         while m := re.match(r".+?[.!?…](?=\s)", text[done:], re.S):

@@ -474,6 +474,7 @@ class FloatingOrb(QWidget):
     Left click toggles the hub, drag moves it, right click opens the menu.
     Hovering reveals three hit zones under the orb: HUB, MIC, STOP.
     """
+    _live3d = False                                  # the three.js reactor is drawing, not the painter
 
     hub_toggled = pyqtSignal()
     wake_requested = pyqtSignal()

@@ -60,18 +60,16 @@ def _check_image(p: Path) -> str:
 
 
 def _check_media(p: Path, need_video: bool = True) -> str:
-    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type:format=duration",
-                          "-of", "json", str(p)], capture_output=True, text=True, timeout=30)
-    if out.returncode != 0:
-        raise StageError(f"ffprobe rejected {p.name}: {out.stderr.strip()[:200]}")
-    info = json.loads(out.stdout or "{}")
-    kinds = [s.get("codec_type") for s in info.get("streams", [])]
-    dur = float((info.get("format") or {}).get("duration") or 0)
+    from core import opener
+    try:
+        kinds, dur = opener.media_info(p)
+    except OSError as exc:
+        raise StageError(f"{p.name} is not a playable file: {exc}") from exc
     if need_video and "video" not in kinds:
         raise StageError(f"{p.name} has no video stream")
     if dur <= 0:
         raise StageError(f"{p.name} has zero duration")
-    return f"{dur:.1f}s, streams={','.join(k for k in kinds if k)}"
+    return f"{dur:.1f}s, streams={','.join(kinds)}"
 
 
 def _check_xlsx(p: Path) -> str:

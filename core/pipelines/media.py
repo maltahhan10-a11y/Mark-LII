@@ -19,6 +19,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 W, H, FPS = 1920, 1080, 30
@@ -138,7 +139,7 @@ def title_card(text: str, out: Path, index: int) -> Path:
         a = max(0, 60 - r // 15)
         d.ellipse((W * 0.7 - r, H * 0.3 - r, W * 0.7 + r, H * 0.3 + r), outline=tuple(min(255, c + a // 3) for c in pal[0]))
     font = None
-    for f in ("/System/Library/Fonts/Supplemental/Avenir Next.ttc", "/System/Library/Fonts/Helvetica.ttc"):
+    for f in ("/System/Library/Fonts/Supplemental/Avenir Next.ttc", "/System/Library/Fonts/Helvetica.ttc", "segoeui.ttf"):
         try:
             font = ImageFont.truetype(f, 64)
             break
@@ -170,9 +171,8 @@ def _ff(args: list[str], timeout: int = 300) -> None:
 
 
 def _duration(p: Path) -> float:
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(p)],
-                       capture_output=True, text=True, timeout=30)
-    return float(json.loads(r.stdout or "{}").get("format", {}).get("duration") or 0)
+    from core import opener
+    return opener.media_info(p)[1]
 
 
 def _srt_time(t: float) -> str:
@@ -213,10 +213,17 @@ def video_pipeline(run, request: str, shots: int = 4, seconds: int = 20, voice: 
             run.degrade(st, f"{len(fallbacks)} shot(s) used a title card because image generation failed "
                             f"({fallbacks[0]})")
     audio = []
-    with run.stage("narration", "speak each shot's line (macOS say, offline)") as st:
+    with run.stage("narration", "speak each shot's line (the system's voice, offline)") as st:
         for i, s in enumerate(sb["shots"], 1):
             a = None
-            if narrate and s["narration"] and shutil.which("say"):
+            if narrate and s["narration"] and sys.platform == "win32":
+                from core.win import speech
+                wav = run.path(f"shot-{i}.wav")
+                try:
+                    a = wav if speech.to_wav(s["narration"], wav) and wav.exists() else None
+                except Exception as exc:
+                    print(f"[Pipelines] narration: {exc}")
+            elif narrate and s["narration"] and shutil.which("say"):
                 aiff = run.path(f"shot-{i}.aiff")
                 cmd = ["say", "-o", str(aiff)] + (["-v", voice] if voice else []) + [s["narration"]]
                 if subprocess.run(cmd, capture_output=True, timeout=120).returncode == 0 and aiff.exists():

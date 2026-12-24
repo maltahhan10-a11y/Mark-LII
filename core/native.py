@@ -12,6 +12,8 @@ login when installed (core/services.py); otherwise the first call starts the
 process and it leaves when JARVIS does. One crash never takes JARVIS down: the
 next call starts the part again, with a growing pause so a broken part cannot
 restart in a tight loop.
+
+On Windows the same calls are answered by core/win/parts.py.
 """
 from __future__ import annotations
 
@@ -41,15 +43,23 @@ class Unavailable(RuntimeError):
 
 
 def supported() -> bool:
+    if sys.platform == "win32":
+        return sys.maxsize > 2 ** 32
     return sys.platform == "darwin" and os.uname().machine == "arm64"
 
 
 def built() -> bool:
+    if sys.platform == "win32":
+        from core.win import parts
+        return all(parts.ready(job) for job in ("ears", "voice", "brain"))
     return BINARY.exists()
 
 
 def build(log=print) -> bool:
     """Compile the helper and put it where launchd can find it. Minutes the first time, seconds after."""
+    if sys.platform == "win32":
+        from core.win import parts
+        return parts.fetch(log=log)
     if not supported() or not shutil.which("swift"):
         log("The speech helper needs an Apple silicon Mac with Xcode's command line tools.")
         return False
@@ -255,6 +265,9 @@ _parts_lock = threading.Lock()
 def part(job: str) -> Part:
     from core import models
     with _parts_lock:
+        if job not in _parts and sys.platform == "win32":
+            from core.win import parts
+            _parts[job] = parts.make(job)
         if job not in _parts:
             cfg = models.config()
             options = {"ears": ("--model", str(cfg.get("ears_model") or "ultra")),

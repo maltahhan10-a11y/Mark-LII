@@ -224,6 +224,9 @@ def key_code(name: str) -> int | None:
     return None
 
 
+pressed_at: dict[int, float] = {}        # when we last pressed each key ourselves (core/escape_stop.py)
+
+
 def hotkey(*names: str) -> None:
     check_failsafe()
     codes = []
@@ -232,6 +235,7 @@ def hotkey(*names: str) -> None:
         if vk is None:
             raise ValueError(f"unknown key {n!r}")
         codes.append(vk)
+    pressed_at.update(dict.fromkeys(codes, time.monotonic()))
     _send([_key(c) for c in codes] + [_key(c, up=True) for c in reversed(codes)])
 
 

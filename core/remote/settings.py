@@ -1,10 +1,12 @@
-"""Settings in config/remote/settings.json (not in git); secrets only in the macOS Keychain."""
+"""Settings in config/remote/settings.json (not in git); secrets only in the macOS Keychain, or in
+the Credential Manager on Windows."""
 from __future__ import annotations
 
 import json
 import os
 import re
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -41,12 +43,21 @@ def save(**changes) -> dict:
 
 
 def secret(service: str) -> str:
-    """One password from the Keychain, or "". It is never written anywhere by JARVIS."""
+    """One password from the Keychain, or "". It is never written into a file by JARVIS."""
+    if sys.platform == "win32":
+        from core.win import vault
+        return vault.get(service).strip()
     try:
         r = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", service, "-w"], capture_output=True, text=True, timeout=10)
         return r.stdout.strip() if r.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""
+
+
+def keep_secret(service: str, value: str) -> None:
+    """Windows only: what the user typed on the Phone page, straight into the Credential Manager."""
+    from core.win import vault
+    vault.put(service, value.strip())
 
 
 _SECRETS = re.compile(r"(?<!\d)\d{6,12}:[A-Za-z0-9_-]{30,}|\bAIza[A-Za-z0-9_-]{30,}\b|\b(?:sk|ghp|gho|xox[abp])[-_][A-Za-z0-9_-]{16,}\b|(?i:(?:password|token|secret|api[_-]?key)\W{1,4})\S+")

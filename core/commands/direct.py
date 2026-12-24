@@ -38,7 +38,7 @@ def tidy(text: str) -> str:
 _EXACT = {
     "volume_up": r"(?:turn (?:it|the (?:volume|sound|music)) up|turn up (?:the )?(?:volume|sound|music)|volume up|louder|make it louder)(?: a (?:bit|little))?",
     "volume_down": r"(?:turn (?:it|the (?:volume|sound|music)) down|turn down (?:the )?(?:volume|sound|music)|volume down|quieter|lower the volume|make it quieter)(?: a (?:bit|little))?",
-    "mute": r"(?:un)?mute(?: (?:it|the (?:sound|volume|mac)))?|silence the sound",
+    "mute": r"(?:un)?mute(?: (?:it|the (?:sound|volume|mac|pc|computer)))?|silence the sound",
     "brightness_up": r"(?:turn (?:the )?brightness up|brightness up|brighter|make (?:it|the screen) brighter)",
     "brightness_down": r"(?:turn (?:the )?brightness down|brightness down|dim (?:it|the screen)|dimmer|make (?:it|the screen) (?:dimmer|darker))",
     "music_pause": r"(?:pause|stop|pause it)(?: the)?(?: music| song| spotify)|pause(?: it)?",
@@ -47,7 +47,7 @@ _EXACT = {
     "music_previous": r"(?:previous|last) (?:song|track)|go back a (?:song|track)",
     "music_now": r"what(?:'s| is) (?:this song|playing|this track)(?: called)?|what song is (?:this|playing)",
     "screenshot": r"(?:take|grab) a screenshot|screenshot(?: this)?",
-    "lock_mac": r"lock (?:my |the |this )?(?:mac|macbook|laptop|computer|screen)|lock it",
+    "lock_mac": r"lock (?:my |the |this )?(?:mac|macbook|pc|laptop|computer|screen)|lock it",
     "undo": r"undo(?: that| it)?|put (?:it|that) back(?: the way it was)?|take that back",
     "timer_list": r"how (?:long|much time)(?: is)? (?:is )?left(?: on (?:the|my) timer)?|what timers do i have",
     "timer_cancel": r"(?:cancel|stop|end|turn off) (?:the|my) (?:timer|alarm)",

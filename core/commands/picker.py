@@ -6,7 +6,7 @@ out. The arguments are still checked in code (registry.check): the right shape
 is not the same as the right value.
 
 Two models can do it: Apple's, which macOS already has in memory, and Gemma 4
-E2B through MLX. tools/command_bench.py compares them; `skill_picker` in config
+E2B through MLX. On Windows Gemma answers in Apple's place (core/win/parts.py). tools/command_bench.py compares them; `skill_picker` in config
 chooses (apple | gemma).
 """
 from __future__ import annotations
@@ -16,6 +16,7 @@ import threading
 import time
 from dataclasses import dataclass
 
+from config import for_this_machine
 from core import native
 from core.commands import registry
 from core.commands.addressed import remark
@@ -23,14 +24,14 @@ from core.commands.addressed import remark
 # What a sentence can be when it is not a command.
 CHAT, QUESTION = "chat", "question"
 
-INSTRUCTIONS = """You turn one spoken sentence into one action for JARVIS, a voice assistant on the user's Mac.
+INSTRUCTIONS = for_this_machine("""You turn one spoken sentence into one action for JARVIS, a voice assistant on the user's Mac.
 Pick the single skill that does what the user asked and fill its arguments from their words.
 Rules:
 - Pick a skill only if the user is asking for that to happen now.
 - "question": they want to know something general that needs no tool (a definition, advice, an opinion, maths).
 - "chat": small talk, thinking aloud, feelings, thanks, or talking to somebody else.
 - Copy names, titles and messages exactly as said. Do not invent details. Leave out what was not said.
-- "big_task": the request needs several different steps."""
+- "big_task": the request needs several different steps.""")
 
 
 @dataclass

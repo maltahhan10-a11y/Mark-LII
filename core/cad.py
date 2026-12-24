@@ -129,9 +129,10 @@ class _Worker:
     def _start(self) -> None:
         if self.proc is not None and self.proc.poll() is None:
             return
-        env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR")}       # no keys or tokens
+        env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT", "SYSTEMDRIVE", "USERPROFILE",
+                                                            "LOCALAPPDATA", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS")}       # no keys or tokens
         self.proc = subprocess.Popen(self._argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                                     env={**env, "TMPDIR": str(self.box), "PYTHONDONTWRITEBYTECODE": "1"}, cwd=self.box)
+                                     env={**env, "TMPDIR": str(self.box), "TEMP": str(self.box), "TMP": str(self.box), "PYTHONDONTWRITEBYTECODE": "1"}, cwd=self.box)
         self._read(60)                                            # {"ready": true}
 
     def _read(self, timeout: float) -> dict:

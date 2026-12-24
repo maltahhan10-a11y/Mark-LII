@@ -12,6 +12,13 @@ from core.voice import ears, phrases, session, turn
 W = ears.WINDOW
 
 
+@pytest.fixture(autouse=True)
+def _apps_here(monkeypatch):
+    """"Open notes" is a command only where there is something called Notes to open."""
+    from core.fast import apps
+    monkeypatch.setattr(apps, "installed", lambda refresh=False: {"notes": "/Applications/Notes.app", "safari": "/Applications/Safari.app"})
+
+
 def _run(e, pattern):
     """pattern: seconds of voice (positive) and quiet (negative)."""
     t = 0.0

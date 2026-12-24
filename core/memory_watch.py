@@ -1,4 +1,4 @@
-"""Gives memory back before the Mac has to swap.
+"""Gives memory back before the computer has to swap.
 
 macOS says how tight memory is: 1 green, 2 yellow, 4 red, the same reading as
 Activity Monitor's graph. When it leaves green, whatever can be loaded again
@@ -16,7 +16,16 @@ EVERY_S, REST_S, FACE_IDLE_S = 5.0, 60.0, 120.0
 NAMES = {1: "green", 2: "yellow", 4: "red"}
 
 
+def _windows_pressure() -> int:
+    """Windows has no such gauge, but what is free in memory and in the page file says the same."""
+    import psutil
+    left = psutil.virtual_memory().available / 1e9
+    return 4 if left < 1.0 else 2 if left < 2.0 else 1
+
+
 def pressure() -> int:
+    if sys.platform == "win32":
+        return _windows_pressure()
     if sys.platform != "darwin":
         return 1
     v, n = ctypes.c_int(0), ctypes.c_size_t(4)
@@ -34,6 +43,16 @@ def free_gemma() -> bool:
     if not g or g._m is None:
         return False
     g.unload()
+    return True
+
+
+def free_brain() -> bool:
+    """Windows: the command model's server. The next question starts it again in a few seconds."""
+    m = _loaded("core.native")
+    p = m and sys.platform == "win32" and m._parts.get("brain")
+    if not p or not p.running:
+        return False
+    p.stop()
     return True
 
 
@@ -86,7 +105,7 @@ class Watch:
             return []
         self._acted = self._clock()
         gone = []
-        for name, free in (("Gemma", free_gemma), ("the old command model", free_router), ("Whisper", free_whisper), ("face recognition", free_faces), *self.extra):
+        for name, free in (("Gemma", free_gemma), ("the command model", free_brain), ("the old command model", free_router), ("Whisper", free_whisper), ("face recognition", free_faces), *self.extra):
             try:
                 if free():
                     gone.append(name)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -15,6 +16,9 @@ from core.remote.orders import OPEN, Queue, Worker
 from core.remote.settings import scrub
 
 LOG = Path.home() / "Library" / "Logs" / "Jarvis.log"
+if sys.platform == "win32":
+    from core.win import log_path
+    LOG = Path(log_path())
 
 
 class Desk:
@@ -23,7 +27,7 @@ class Desk:
     def __init__(self, host, log=print, queue: Queue | None = None):
         self.host, self.log = host, lambda text: log(scrub(text))
         self.queue = queue
-        self.awake = power.Awake(self._tell, self.log)
+        self.awake = power.awake(self._tell, self.log)
         self.worker = self.bot = self.siri = None
         self.problem = ""                                     # why it is on but not working, in words
         self.on_change = lambda: None                         # the hub redraws
@@ -173,6 +177,14 @@ class Desk:
 
     def screenshot(self) -> Path | None:
         f = self.scratch() / f"screen-{time.time_ns()}.jpg"
+        if sys.platform == "win32":
+            from core.win import capture
+            try:
+                capture.image().save(f, "JPEG", quality=85)
+                return f
+            except OSError as exc:
+                self.log(f"[Remote] no picture of the screen: {exc}")
+                return None
         r = subprocess.run(["/usr/sbin/screencapture", "-x", "-t", "jpg", str(f)], capture_output=True, timeout=20)
         return f if r.returncode == 0 and f.exists() and f.stat().st_size > 1000 else None
 
@@ -242,7 +254,7 @@ class Desk:
         return self.queue.count(*OPEN) if self.queue else 0
 
 
-_PATH = re.compile(r"(?:/Users/[^\n\"'“”<>|*?]+?|~/[^\n\"'“”<>|*?]+?)\.(?:pdf|docx|pptx|xlsx|md|txt|csv|png|jpe?g|heic|svg|stl|step|zip|mp3|m4a|mp4|mov|html)\b", re.I)
+_PATH = re.compile(r"(?:/Users/[^\n\"'“”<>|*?]+?|\b[A-Za-z]:\\[^\n\"'“”<>|*?:]+?|~/[^\n\"'“”<>|*?]+?)\.(?:pdf|docx|pptx|xlsx|md|txt|csv|png|jpe?g|heic|svg|stl|step|zip|mp3|m4a|mp4|mov|html)\b", re.I)
 _SHARE = ("Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Jarvis Inbox", "Jarvis")
 _WANTS = re.compile(r"\b(?:send|give|share|attach|show)\b.{0,40}\b(?:me|it|file|copy|pdf|photo|picture|document)\b", re.I)
 
@@ -251,12 +263,13 @@ def files_for(order_text: str, results: list[str], since: float) -> list[Path]:
     """Files to attach to a report: what this order made, or what it was told to send. Only from his own
     folders, never anything hidden."""
     asked, out = bool(_WANTS.search(order_text)), []
-    home = Path.home()
+    home = Path.home().resolve()
     for r in results:
         for m in _PATH.finditer(r):
             p = Path(m.group(0)).expanduser()
             try:
                 p = p.resolve(); rel = p.relative_to(home)
+                rel = Path(*rel.parts[1:]) if rel.parts[0] == "OneDrive" else rel      # Windows often keeps Documents in there
                 if rel.parts[0] in _SHARE and not any(x.startswith(".") for x in rel.parts) and p.is_file() and (asked or p.stat().st_mtime >= since) and p not in out:
                     out.append(p)
             except (OSError, ValueError, IndexError):

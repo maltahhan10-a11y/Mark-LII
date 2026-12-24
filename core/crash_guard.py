@@ -27,7 +27,8 @@ import traceback
 from collections import deque
 from pathlib import Path
 
-_LOGS = Path.home() / "Library" / "Logs" if sys.platform == "darwin" else Path.home() / ".jarvis"
+_LOGS = (Path.home() / "Library" / "Logs" if sys.platform == "darwin"
+         else Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Jarvis" if sys.platform == "win32" else Path.home() / ".jarvis")
 STATE = _LOGS / "Jarvis-running.json"
 TRACES = _LOGS / "Jarvis-crash.log"
 
@@ -43,6 +44,9 @@ _REPEAT_S = 60.0                        # the same error again within this is co
 
 
 def _alive(pid: int) -> bool:
+    if sys.platform == "win32":                      # os.kill(pid, 0) would end the process there
+        import psutil
+        return bool(pid) and psutil.pid_exists(int(pid))
     try:
         os.kill(int(pid), 0)
         return True
@@ -77,7 +81,7 @@ def start(handlers: bool = True) -> dict | None:
     global last, _started, _file, _on
     last, _on = None, True
     try:
-        prev = json.loads(STATE.read_text())
+        prev = json.loads(STATE.read_text(encoding="utf-8"))
         if not _alive(prev.get("pid", 0)) and not _before_boot(float(prev.get("at") or 0)):
             last = prev
     except (OSError, ValueError):
@@ -88,7 +92,7 @@ def start(handlers: bool = True) -> dict | None:
             TRACES.parent.mkdir(parents=True, exist_ok=True)
             if TRACES.exists() and TRACES.stat().st_size > 2_000_000:
                 TRACES.replace(TRACES.with_suffix(".log.1"))
-            _file = open(TRACES, "a")
+            _file = open(TRACES, "a", encoding="utf-8")
             faulthandler.enable(_file, all_threads=True)
             signal.signal(signal.SIGTERM, lambda *_a: (clean_exit(), os._exit(0)))     # asked to stop: not a crash
             if hasattr(signal, "SIGTRAP"):      # how Chromium and AppKit abort; not in faulthandler's own list
@@ -117,7 +121,8 @@ def doing(what: str):
 # ── Python errors nobody caught ─────────────────────────────────────────────
 def _where(tb) -> str:
     """The innermost of our own lines, like "hub_pages.py:437 in _show"."""
-    ours = [f for f in traceback.extract_tb(tb) if "site-packages" not in f.filename and "/lib/python" not in f.filename]
+    ours = [f for f in traceback.extract_tb(tb) if "site-packages" not in f.filename and "/lib/python" not in f.filename.lower().replace("\\", "/")
+            and "/runtime/lib/" not in f.filename.lower().replace("\\", "/")]
     f = ours[-1] if ours else None
     return f"{Path(f.filename).name}:{f.lineno} in {f.name}" if f else "an unknown place"
 

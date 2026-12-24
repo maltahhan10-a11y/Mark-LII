@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from rapidfuzz import fuzz, process
 
+from core.timefmt import strf
 from core.fast import when
 
 # Cities with several airports, or whose airport has another name.
@@ -92,9 +93,9 @@ class Trip:
         return "" if self.depart else "What day do you want to leave?"
 
     def spoken(self) -> str:
-        s = f"{self.origin} to {self.destination}, {self.depart:%A %-d %B}"
+        s = f"{self.origin} to {self.destination}, {strf(self.depart, '%A %-d %B')}"
         if self.back:
-            s += f", back {self.back:%A %-d %B}"
+            s += f", back {strf(self.back, '%A %-d %B')}"
         n = self.adults + self.children
         return s + (f", {n} people" if n > 1 else "")
 

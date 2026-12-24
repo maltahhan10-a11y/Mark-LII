@@ -16,7 +16,13 @@ _UTILITY = 0x11                     # QOS_CLASS_UTILITY, from <sys/qos.h>
 
 
 def low_priority() -> None:
-    """Drop the calling thread to utility priority (macOS; a no-op elsewhere)."""
+    """Drop the calling thread to utility priority (macOS), or below normal (Windows)."""
+    if sys.platform == "win32":
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.GetCurrentThread.restype = ctypes.c_void_p
+        k.SetThreadPriority(ctypes.c_void_p(k.GetCurrentThread()), -1)
+        return
     if sys.platform != "darwin":
         return
     try:

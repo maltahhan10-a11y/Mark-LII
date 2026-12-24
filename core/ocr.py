@@ -4,6 +4,9 @@ Vision runs on the Neural Engine, needs no network and no quota, and reads a
 full Retina window in a few hundred milliseconds. The picture goes in at full
 resolution -- the JPEG the vision model gets is a third of it, which is why
 small print used to come back wrong. Nothing is uploaded or stored.
+
+On Windows the same is done by the recogniser that is part of Windows 10 and 11
+(the one behind the Snipping Tool), also on this computer only.
 """
 from __future__ import annotations
 
@@ -23,6 +26,12 @@ class Line:
 
 
 def available() -> bool:
+    if sys.platform == "win32":
+        try:
+            import winrt.windows.media.ocr as w
+            return w.OcrEngine.try_create_from_user_profile_languages() is not None
+        except Exception:
+            return False
     if sys.platform != "darwin":
         return False
     import importlib.util
@@ -53,6 +62,49 @@ def read_cgimage(image, fast: bool = False) -> list[Line]:
             out.append(Line(str(top[0].string()), float(top[0].confidence()), b.origin.x,
                             1 - b.origin.y - b.size.height, b.size.width, b.size.height))
     return reading_order(out)
+
+
+def _windows_lines(result, w: int, h: int) -> list[Line]:
+    """Its lines are lists of words with boxes. Kept apart from the call, so it can be tested."""
+    out = []
+    for ln in result.lines:
+        boxes = [x.bounding_rect for x in ln.words]
+        if not boxes:
+            continue
+        left, top = min(b.x for b in boxes), min(b.y for b in boxes)
+        right, bottom = max(b.x + b.width for b in boxes), max(b.y + b.height for b in boxes)
+        out.append(Line(str(ln.text), 1.0, left / w, top / h, (right - left) / w, (bottom - top) / h))   # it gives no confidence
+    return out
+
+
+def read_frame(frame, fast: bool = False) -> list[Line]:
+    """Every line of text in a core.win.capture frame, in reading order."""
+    import asyncio
+
+    import winrt.windows.graphics.imaging as im
+    import winrt.windows.media.ocr as mo
+    import winrt.windows.storage.streams as st
+    w, h = frame.size
+    engine = mo.OcrEngine.try_create_from_user_profile_languages()
+    if engine is None:
+        raise RuntimeError("Windows has no text recognition for your languages (Settings > Time & language > Language)")
+    pixels, most = frame.pixels, mo.OcrEngine.max_image_dimension
+    if max(w, h) > most:
+        step = -(-max(w, h) // most)
+        pixels = pixels[::step, ::step]
+        h, w = pixels.shape[:2]
+    data = st.DataWriter()
+    data.write_bytes(pixels.tobytes())
+    bmp = im.SoftwareBitmap.create_copy_from_buffer(data.detach_buffer(), im.BitmapPixelFormat.BGRA8, w, h, im.BitmapAlphaMode.IGNORE)
+
+    async def go():
+        return await engine.recognize_async(bmp)
+    return reading_order(_windows_lines(asyncio.run(go()), w, h))
+
+
+def read(image, fast: bool = False) -> list[Line]:
+    """What grab() returned, as lines."""
+    return read_frame(image, fast) if sys.platform == "win32" else read_cgimage(image, fast)
 
 
 def reading_order(lines: list[Line]) -> list[Line]:
@@ -97,7 +149,14 @@ def front_window() -> tuple[int, str, str]:
 
 
 def grab(whole_screen: bool = False):
-    """(CGImage, app, title): the front window, or everything on the main display."""
+    """(picture, app, title): the front window, or everything on the main display."""
+    if sys.platform == "win32":
+        from core.win import capture, windows
+        w = None if whole_screen else windows.working()
+        if w is not None:
+            left, top, right, bottom = w.rect
+            return windows.without_us(lambda: capture.grab((left, top, right - left, bottom - top))), windows.app_name(w), w.title
+        return windows.without_us(lambda: capture.grab(None)), "", ""
     import Quartz
     if not whole_screen:
         wid, app, title = front_window()

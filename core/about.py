@@ -7,10 +7,12 @@ Both are read into every prompt. They stay on this Mac and out of git.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parent.parent / "memory"
 ABOUT, RULES = FOLDER / "about_me.md", FOLDER / "common_sense.md"
+WINDOWS = sys.platform == "win32"
 LIMIT = 1500                                        # characters of each that reach a prompt
 
 DEFAULT_RULES = """# Common sense
@@ -24,6 +26,10 @@ One rule a line. JARVIS reads these before every answer.
 - "This", "that" and "it" mean what is selected, or else what is in the front window.
 - If I only say an app's name, open it.
 """
+if WINDOWS:
+    DEFAULT_RULES = DEFAULT_RULES.replace("Notes means Apple Notes. Reminders means Apple Reminders. Calendar means the Mac's Calendar.",
+                                          "Notes, reminders and the calendar mean my own on this PC.").replace(
+                                              '"Text" means iMessage unless', '"Text" means a message through my phone or WhatsApp unless')
 _seen: dict[Path, tuple[float, str]] = {}
 
 

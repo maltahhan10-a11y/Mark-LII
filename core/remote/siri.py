@@ -23,9 +23,14 @@ WAIT_S = 15.0                                        # Siri gives a Shortcut abo
 _TOOLS = ("/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
 
 
+def _tools() -> tuple:
+    from core import opener
+    return tuple(t for t in (*_TOOLS, opener.tailscale()) if t)
+
+
 def tailscale_ip(run=subprocess.run) -> str:
     """This Mac's address on the private network, or ""."""
-    for tool in _TOOLS:
+    for tool in _tools():
         try:
             r = run([tool, "ip", "-4"], capture_output=True, text=True, timeout=8)
         except (OSError, subprocess.SubprocessError):

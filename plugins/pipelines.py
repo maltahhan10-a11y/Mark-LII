@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from core import opener
+
 PLUGIN = {
     "name": "pipeline",
     "description": (
@@ -110,8 +112,7 @@ def run(parameters, player=None, session_memory=None):
             runs = engine.latest_runs(1)
             if not runs:
                 return "No pipeline runs yet."
-            import subprocess
-            subprocess.Popen(["open", runs[0]["dir"]])
+            opener.open_path(runs[0]["dir"])
             return f"Opened {_pretty(runs[0]['dir'])}."
         name = str(p.get("pipeline") or "").strip()
         request = str(p.get("request") or "").strip()
@@ -135,11 +136,7 @@ def run(parameters, player=None, session_memory=None):
             d = r.to_dict()
             _LAST.update(d)
             if d["status"] in ("done", "degraded"):
-                try:
-                    import subprocess
-                    subprocess.Popen(["open", d["dir"]])
-                except Exception:
-                    pass
+                opener.open_path(d["dir"])
             _tell(player, describe(d))
         r = pipelines.start(name, request, on_done=done, **inputs)
         return (f"Started the {name.replace('_', ' ')} pipeline ({pipelines.PIPELINES[name]['calls']}). I'll report "
