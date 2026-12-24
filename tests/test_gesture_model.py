@@ -845,3 +845,34 @@ def test_with_no_hand_in_view_only_wanted_pictures_are_copied_out():
         assert frame >= asked and seq2 == seq + 1 and cam.copied == before + 1
     finally:
         eng._stop_grabber()
+
+
+def test_a_camera_that_does_not_wait_is_not_asked_flat_out():
+    """DirectShow answers grab() at once and waits in retrieve(). Skipping
+    pictures there once kept a whole processor core busy."""
+    from core.gestures import GestureEngine
+
+    class Camera:
+        n = 0
+
+        def grab(self):
+            self.n += 1
+            return True
+
+        def retrieve(self):
+            time.sleep(0.03)
+            return True, self.n
+
+    cam, eng = Camera(), GestureEngine(lambda *a, **k: None)
+    eng._start_grabber(cam)
+    try:
+        eng._grab_all = False
+        time.sleep(0.1)
+        before = cam.n
+        time.sleep(0.5)
+        assert cam.n - before < 40
+        t = time.perf_counter()
+        frame, _ = eng._next_frame(eng._grab_seq, timeout=1.0)
+        assert frame and time.perf_counter() - t < 0.15          # and a picture still comes at once when wanted
+    finally:
+        eng._stop_grabber()

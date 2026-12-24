@@ -886,10 +886,15 @@ class GestureEngine:
             while not self._grab_stop.is_set():
                 # Keep the camera's queue empty, but copy a picture out only
                 # when it will be looked at: with no hand in view most are not.
+                began = time.monotonic()
                 if not cap.grab():
                     time.sleep(0.05)
                     continue
                 if not self._grab_all and not self._grab_want.is_set():
+                    # Some cameras (DirectShow) wait in retrieve(), not here,
+                    # and going straight round again would take a whole core.
+                    if time.monotonic() - began < _CAMERA_PERIOD / 2:
+                        self._grab_want.wait(_CAMERA_PERIOD)
                     continue
                 self._grab_want.clear()
                 ok, frame = cap.retrieve()
