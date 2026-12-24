@@ -99,9 +99,15 @@ def _quiet(trouble) -> None:
     if sys.platform != "darwin":
         import socket
 
+        import asyncio  # noqa: F401  (on Windows it builds on the real Popen, replaced below)
+        real = socket.socket.connect
+
         def no_network(*_a, **_k):
             raise OSError("no network in the crash test")
-        socket.socket.connect = no_network
+
+        def connect(self, to):                            # asyncio talks to itself over 127.0.0.1 on Windows
+            return real(self, to) if isinstance(to, tuple) and to[0] in ("127.0.0.1", "::1") else no_network()
+        socket.socket.connect = connect
         socket.getaddrinfo = no_network
     sp.Popen = sp.run = sp.call = sp.check_output = sp.check_call = no_program
     os.system = lambda *_a: 1
