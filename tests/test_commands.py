@@ -313,3 +313,9 @@ def test_a_reminder_or_alarm_with_a_plain_time_needs_no_model():
         assert direct.match(s) is None
     assert direct.match("what's on my calendar tomorrow").skill == "calendar_list"
     assert router.plain_question("how zzz qqq") == "model"          # no word any skill knows
+
+
+def test_undo_that_is_not_waited_on():
+    from core.voice import ears
+    assert not ears.unfinished("Jarvis, undo that.") and not ears.unfinished("close the window")
+    assert ears.unfinished("Jarvis, open the") and ears.unfinished("remind me to")

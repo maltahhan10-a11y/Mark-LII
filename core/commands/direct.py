@@ -109,6 +109,12 @@ def _num(s: str) -> float | None:
     return None if v is None else int(v) if v == int(v) else v
 
 
+def exact(text: str) -> bool:
+    """One of the set phrases, word for word."""
+    s = tidy(text).lower()
+    return any(p.match(s) for _k, p in _EXACT_RE)
+
+
 def match(text: str) -> Match | None:
     s = tidy(text)
     low = s.lower()

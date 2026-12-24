@@ -48,7 +48,10 @@ class Heard:
 
 
 def unfinished(text: str) -> bool:
-    return bool(_DANGLING.search(text or ""))
+    if not _DANGLING.search(text or ""):
+        return False
+    from core.commands import direct
+    return not direct.exact(text)                    # "undo that" is all there is to say
 
 
 def fragment(text: str) -> bool:
