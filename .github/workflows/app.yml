@@ -32,7 +32,7 @@ jobs:
       - name: Install it
         shell: pwsh
         run: |
-          $t = Measure-Command { $p = Start-Process dist/Jarvis-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NOBROWSER=1 /LOG=setup.log /TASKS="desktop"' -Wait -PassThru }
+          $t = Measure-Command { $p = Start-Process dist/Jarvis-Setup.exe '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /NOBROWSER=1 /LOG=setup.log /TASKS="desktop"' -Wait -PassThru }
           "Installed in {0:N0} s, exit {1}" -f $t.TotalSeconds, $p.ExitCode
           if ($p.ExitCode) { Get-Content setup.log -Tail 40; throw "Setup failed" }
           foreach ($f in "$env:LOCALAPPDATA\Programs\Jarvis\runtime\Jarvis.exe", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Jarvis.lnk", "$([Environment]::GetFolderPath('Desktop'))\Jarvis.lnk") {
@@ -66,9 +66,9 @@ jobs:
         shell: pwsh
         run: |
           $app = "$env:LOCALAPPDATA\Programs\Jarvis"
-          Start-Process dist/Jarvis-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NOBROWSER=1' -Wait
+          Start-Process dist/Jarvis-Setup.exe '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /NOBROWSER=1' -Wait
           if ((Get-Content "$app\config\api_keys.json") -notmatch 'not-a-key') { throw "an update lost the settings" }
-          Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait; Start-Sleep 5
+          Start-Process "$app\unins000.exe" '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES' -Wait; Start-Sleep 5
           if (Test-Path "$app\runtime\Jarvis.exe") { throw "still installed" }
           if (-not (Test-Path "$app\config\api_keys.json")) { throw "removing it silently must keep personal data" }
           "Update kept the settings; uninstall removed the program and kept personal data."
@@ -119,6 +119,14 @@ jobs:
           $solid = python -X utf8 tests/orb_run.py orb-3d.png 2>&1 | Select-String -CaseSensitive $keep
           $solid
           if ("$painted" -notmatch "ORB PASSED" -or "$solid" -notmatch "ORB PASSED") { throw "the orb did not do as it was told" }
+      - name: A first start, with no key yet
+        if: always()
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $env:TOUR_TO_LOG = "1"
+          python -X utf8 tests/setup_run.py setup.png 2>&1 | Select-String -CaseSensitive "^SETUP|^PICTURE|Traceback|^  File"
+          if ($LASTEXITCODE) { throw "a new user could not set Jarvis up" }
       - name: Photograph every page
         if: always()
         timeout-minutes: 8

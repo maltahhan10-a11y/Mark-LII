@@ -45,6 +45,7 @@ function swing(dt) {
   return stir;
 }
 const lim = (v, a = 1) => Math.max(-a, Math.min(a, +v || 0));
+let front = true;
 let gripped = '', clenched = false, handOn = false, pointer = [0, 0], stir = 0;
 const aim = (x, y) => { S.lookX.to = lim(x); S.lookY.to = lim(y); };
 const hold = () => { S.grip.to = clenched ? .86 : gripped ? .93 : 1; };
@@ -186,6 +187,8 @@ const api = {
   gauge(v) { gauge.to = Math.max(0, lim(v)); if (gauge.t <= 0) gauge.x = gauge.to; gauge.t = 1.8; wake(); },
   setBackground(css) { document.body.style.background = css || 'transparent'; },
   setVisible(v) { visible = !!v; wake(); },
+  setFront(on) { front = !!on; },                              // behind other windows it rests at 20 a second
+
   setName() {}, setTelemetry() {},
   // run the clock on without drawing (the icon, and tests)
   advance(sec) { for (let i = 0; i < sec*60; i++) { skew += 1/60; real = 0; step(performance.now()/1000 + skew, 1/60); } },
@@ -318,7 +321,7 @@ function frame(now) {
     || (timer && timerU.uUrgent.value > .05) || plugBusy || R.asmPhase() >= 0 || stir > .02 || gauge.t > 0 || now - born < 3500;
   if (busy) lastBusy = now;
   const deep = now - lastBusy > 45000;
-  const want = busy ? (eco || held ? 33.3 : 16.7) : (mode === 'sleeping' || deep || eco) ? 50 : 33.3;
+  const want = busy ? (eco || held ? 33.3 : 16.7) : (mode === 'sleeping' || deep || eco || !front) ? 50 : 33.3;
   if (want !== interval) { interval = want; avg = want; slow = 0; }
 }
 const born = performance.now();

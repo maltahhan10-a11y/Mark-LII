@@ -811,3 +811,37 @@ def test_face_guard_is_off_by_default():
     """
     from core.gestures import GestureEngine
     assert GestureEngine(lambda *a, **k: None)._use_face_guard is False
+
+
+def test_with_no_hand_in_view_only_wanted_pictures_are_copied_out():
+    """The camera's queue is always emptied, but a copy costs time and is only
+    made for a picture somebody will look at, and that one must be fresh."""
+    from core.gestures import GestureEngine
+
+    class Camera:
+        n = copied = 0
+
+        def grab(self):
+            time.sleep(0.005)
+            self.n += 1
+            return True
+
+        def retrieve(self):
+            self.copied += 1
+            return True, self.n
+
+    cam, eng = Camera(), GestureEngine(lambda *a, **k: None)
+    eng._start_grabber(cam)
+    try:
+        time.sleep(0.1)
+        assert cam.copied > 5                              # a hand is about: every one
+        eng._grab_all = False
+        time.sleep(0.05)
+        before, seq = cam.copied, eng._grab_seq
+        time.sleep(0.1)
+        assert cam.copied == before                        # nobody asked
+        asked = cam.n
+        frame, seq2 = eng._next_frame(seq, timeout=1.0)
+        assert frame >= asked and seq2 == seq + 1 and cam.copied == before + 1
+    finally:
+        eng._stop_grabber()

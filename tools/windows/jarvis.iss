@@ -21,6 +21,9 @@ SolidCompression=yes
 LZMANumBlockThreads=4
 WizardStyle=modern
 CloseApplications=force
+; Never restart the computer, not even in a silent install, which would not ask.
+AlwaysRestart=no
+RestartIfNeededByRun=no
 
 [Tasks]
 Name: desktop; Description: "Put Jarvis on the desktop"

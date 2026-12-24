@@ -2617,7 +2617,8 @@ class MainWindow(QMainWindow):
 
         self._gesture_engine = None
         self._dial: _SettingsDial | None = None   # built on the first dial step
-        QTimer.singleShot(1200, self._start_gestures)
+        if self._ready:                           # the camera stays off until Jarvis has been set up
+            QTimer.singleShot(1200, self._start_gestures)
 
         # Highlight anything, press the ask hotkey (Option+Space by default).
         self._ask_bubble = None
@@ -4302,19 +4303,20 @@ class MainWindow(QMainWindow):
             self._auto_folded = False
             self._rail.toggle()
 
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == event.Type.ActivationChange and getattr(self, "hud", None) is not None:
+            self.hud._js(f"window.hub.setFront({str(self.isActiveWindow()).lower()})")
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._fit_rail()
         if getattr(self, "_panel_tab", None) is not None:
             QTimer.singleShot(0, self._place_panel_tab)
         cw = self.centralWidget()
-        if self._overlay and self._overlay.isVisible():
-            ow, oh = SetupOverlay._OW, SetupOverlay._OH
-            self._overlay.setGeometry(
-                (cw.width()  - ow) // 2,
-                (cw.height() - oh) // 2,
-                ow, oh,
-            )
+        self._place_setup()
+        if self._overlay is not None:
+            QTimer.singleShot(0, self._place_setup)      # and once the layout has settled
         if self._remote_overlay and self._remote_overlay.isVisible():
             ow, oh = RemoteKeyOverlay._OW, RemoteKeyOverlay._OH
             self._remote_overlay.setGeometry(
@@ -5109,17 +5111,20 @@ class MainWindow(QMainWindow):
             return False
 
     def _show_setup(self):
-        ov = SetupOverlay(self.centralWidget())
-        cw = self.centralWidget()
-        ow, oh = SetupOverlay._OW, SetupOverlay._OH
-        ov.setGeometry(
-            (cw.width()  - ow) // 2,
-            (cw.height() - oh) // 2,
-            ow, oh,
-        )
-        ov.done.connect(self._on_setup_done)
-        ov.show()
-        self._overlay = ov
+        if self._overlay is None:
+            self._overlay = SetupOverlay(self.centralWidget())
+            self._overlay.done.connect(self._on_setup_done)
+        self._overlay.show()
+        self._place_setup()
+
+    def _place_setup(self):
+        """The setup card in the middle, above everything: the reactor's page is
+        made after it on a first start, and would otherwise cover it."""
+        ov, cw = self._overlay, self.centralWidget()
+        if ov is not None:
+            ow, oh = SetupOverlay._OW, SetupOverlay._OH
+            ov.setGeometry((cw.width() - ow) // 2, (cw.height() - oh) // 2, ow, oh)
+            ov.raise_()
 
     def _on_setup_done(self, key: str, os_name: str):
         os.makedirs(CONFIG_DIR, exist_ok=True)
@@ -5130,7 +5135,10 @@ class MainWindow(QMainWindow):
         self._ready = True
         if self._overlay:
             self._overlay.hide()
+            self._overlay.deleteLater()
             self._overlay = None
+        if self._gesture_engine is None:
+            QTimer.singleShot(1200, self._start_gestures)
         self._apply_state("LISTENING")
         self.orb.hub_open = True
         self._assistant_name = _read_full_config().get("assistant_name", "JARVIS") or "JARVIS"
@@ -5183,6 +5191,8 @@ class JarvisUI:
         if not self._win._ready:
             self._win.show()
             self._win.orb.hub_open = True
+            QTimer.singleShot(0, self._win._place_setup)
+            QTimer.singleShot(0, self._win._overlay._key_input.setFocus)
         self.root = _RootShim(self._app)
 
     # ── hub visibility ──────────────────────────────────────────────────

@@ -141,6 +141,8 @@ _CAMERA_PERIOD = 1.0 / CAPTURE_FPS
 # itself is then seen at full speed.
 IDLE_FPS = 10
 HOT_AFTER_S = 2.0        # keep full rate this long after the last hand
+REST_FPS = 5              # nobody has raised a hand for REST_AFTER_S: look less often
+REST_AFTER_S = 45.0
 
 GHOST_BIRTH_SPEED = 900.0 / _BH_WIDTH   # v19.2 birth-speed gate
 FAST_HAND_SPEED = 800.0 / _BH_WIDTH     # v3.9.8 speed-aware release
@@ -488,6 +490,8 @@ class GestureEngine:
         self._grab_new = threading.Condition()
         self._grab_frame = None
         self._grab_seq = 0
+        self._grab_all = True               # copy every picture out, or only those asked for
+        self._grab_want = threading.Event()
         self._last_hand_at = 0.0
         self._stop = threading.Event()
         self._paused = threading.Event()
@@ -699,6 +703,9 @@ class GestureEngine:
         frame_budget = 1.0 / max(self._target_fps, 1)
         last_seq = 0
         cap = None
+        opened = time.monotonic()
+        if sys.platform == "win32":
+            cv2.setNumThreads(2)           # mirroring one picture on 20 cores costs more in waking them than it saves
         print(
             f"[Gestures] Armed (camera {self._camera_index}, {self._target_fps} fps). "
             "Clap = wake/hub, palm swipe right = open panel then agents, "
@@ -743,6 +750,7 @@ class GestureEngine:
                             continue
                         self._start_grabber(cap)
                         last_seq = 0
+                        opened = time.monotonic()
 
                     frame, last_seq = self._next_frame(last_seq)
                     if frame is None:
@@ -819,7 +827,9 @@ class GestureEngine:
                     if self.hands_seen:
                         self._last_hand_at = time.monotonic()
                     hot = (time.monotonic() - self._last_hand_at) < HOT_AFTER_S
-                    budget = frame_budget if hot else max(frame_budget, 1.0 / IDLE_FPS)
+                    self._grab_all = hot
+                    rest = (time.monotonic() - max(self._last_hand_at, opened)) > REST_AFTER_S
+                    budget = frame_budget if hot else max(frame_budget, 1.0 / (REST_FPS if rest else IDLE_FPS))
                     if budget > _CAMERA_PERIOD:
                         elapsed = time.monotonic() - started
                         if elapsed < budget:
@@ -848,10 +858,20 @@ class GestureEngine:
         self._grab_frame = None
         self._grab_seq = 0
         self._grab_new = threading.Condition()
+        self._grab_all = True
+        self._grab_want = threading.Event()
 
         def _run():
             while not self._grab_stop.is_set():
-                ok, frame = cap.read()
+                # Keep the camera's queue empty, but copy a picture out only
+                # when it will be looked at: with no hand in view most are not.
+                if not cap.grab():
+                    time.sleep(0.05)
+                    continue
+                if not self._grab_all and not self._grab_want.is_set():
+                    continue
+                self._grab_want.clear()
+                ok, frame = cap.retrieve()
                 if not ok:
                     time.sleep(0.05)
                     continue
@@ -876,6 +896,9 @@ class GestureEngine:
     def _next_frame(self, last_seq: int, timeout: float = 1.0):
         """The newest frame, waiting only if it is one we have already seen."""
         with self._grab_new:
+            if not self._grab_all:
+                last_seq = self._grab_seq             # the one lying there is old by now: ask for a fresh one
+                self._grab_want.set()
             if self._grab_seq == last_seq:
                 self._grab_new.wait(timeout)
             return self._grab_frame, self._grab_seq
