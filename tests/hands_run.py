@@ -104,7 +104,9 @@ def scene(*hands):
 
 
 class Camera:
-    """Plays `play(seconds)` at 30 pictures a second."""
+    """Plays `play(seconds)`, `fps` pictures a second."""
+    fps = 30
+
     def __init__(self):
         self.play, self.t0, self.next = lambda t: scene(), time.monotonic(), time.monotonic()
 
@@ -113,7 +115,7 @@ class Camera:
         time.sleep(seconds)
 
     def grab(self):
-        self.next = max(self.next + 1 / 30, time.monotonic() - 0.05)
+        self.next = max(self.next + 1 / self.fps, time.monotonic() - 0.05)
         time.sleep(max(0.0, self.next - time.monotonic()))
         return True
 
@@ -172,14 +174,16 @@ def main() -> int:
             bad.append(name)
 
     act("a palm held still does nothing", lambda t: scene((LEFT, .5, .5, .55, 0)), 2.0, None)
-    act("a palm swept right", lambda t: scene((LEFT, ease(t, .2, .8, .5, .45), .5, .5, 0)), 1.6,
-        lambda e: e[1:] == ("dismiss", "right"), ("halt", "summon", "wake"))
-    act("a palm swept left", lambda t: scene((LEFT, ease(t, .8, .2, .5, .45), .5, .5, 0)), 1.6,
-        lambda e: e[1:] == ("dismiss", "left"), ("halt", "summon", "wake"))
-    act("a palm pushed at the camera", lambda t: scene((LEFT, .5, .5, ease(t, .42, .95, .5, .35), 0)), 1.5,
-        lambda e: e[1] == "halt", ("dismiss", "summon", "wake"))
-    act("two palms clapped", lambda t: scene((RIGHT, ease(t, .28, .475, .5, .35), .5, .5, 0), (LEFT, ease(t, .72, .525, .5, .35), .5, .5, 0)), 1.6,
-        lambda e: e[1] == "summon", ("halt", "wake"))
+    def moves(where):
+        act(where + "a palm swept right", lambda t: scene((LEFT, ease(t, .2, .8, .5, .45), .5, .5, 0)), 1.6,
+            lambda e: e[1:] == ("dismiss", "right"), ("halt", "summon", "wake"))
+        act(where + "a palm swept left", lambda t: scene((LEFT, ease(t, .8, .2, .5, .45), .5, .5, 0)), 1.6,
+            lambda e: e[1:] == ("dismiss", "left"), ("halt", "summon", "wake"))
+        act(where + "a palm pushed at the camera", lambda t: scene((LEFT, .5, .5, ease(t, .42, .95, .5, .35), 0)), 1.5,
+            lambda e: e[1] == "halt", ("dismiss", "summon", "wake"))
+        act(where + "two palms clapped", lambda t: scene((RIGHT, ease(t, .28, .475, .5, .35), .5, .5, 0), (LEFT, ease(t, .72, .525, .5, .35), .5, .5, 0)), 1.6,
+            lambda e: e[1] == "summon", ("halt", "wake"))
+    moves("")
     act("a fist held", lambda t: scene((FIST, .5, .5, .7, 0)), 1.5, lambda e: e[1:] == ("fist", True), ("halt", "summon", "wake", "dismiss"))
     act("two fingers slid up", lambda t: scene((TWO, .5, ease(t, .68, .4, .6, .8), .6, 0)), 2.0,
         lambda e: e[1:] == ("brightness", 1), ("halt", "summon", "wake", "dismiss", "fist"))
@@ -202,7 +206,7 @@ def main() -> int:
     act("two pinches pulled apart", lambda t: scene((PINCH_R, ease(t, .36, .18, 1.0, .8), .5, .5, 0), (PINCH, ease(t, .64, .82, 1.0, .8), .5, .5, 0)), 2.2,
         lambda e: e[1:] == ("grip", "two", True), ("wake", "halt", "dismiss", "summon", "drag"))
     grown = float(np.prod([e[2] for e in log if e[1] == "resize"] or [1]))
-    need(1.8 < grown < 3.6, f"the orb grew with them ({grown:.2f} times)")
+    need(1.45 < grown < 2.0, f"the orb grew with them ({grown:.2f} of 1.71 times)")      # the fingertips lie outside the palms
     act("two pinches turned like a wheel", lambda t: scene(
         (PINCH_R, .5 - .22 * np.cos(ease(t, 0, .7, 1, .9)), .5 - .22 * np.sin(ease(t, 0, .7, 1, .9)) * W / H, .45, 0),
         (PINCH, .5 + .22 * np.cos(ease(t, 0, .7, 1, .9)), .5 + .22 * np.sin(ease(t, 0, .7, 1, .9)) * W / H, .45, 0)), 2.3,
@@ -210,7 +214,8 @@ def main() -> int:
     turned = total("twist")
     need(.45 < turned < .9, f"the reactor turned with them ({turned:.2f} of .70)")
     room[0] = lambda im: np.clip(im * .3 + grain, 0, 255).astype(np.uint8)
-    act("in a dim room, a palm swept right", lambda t: scene((LEFT, ease(t, .2, .8, .5, .45), .5, .5, 0)), 1.6, lambda e: e[1:] == ("dismiss", "right"))
+    cam.fps = 15                                         # what many webcams fall to when it is dim
+    moves("in a dim room, ")
     act("in a dim room, a fist held", lambda t: scene((FIST, .5, .5, .7, 0)), 1.5, lambda e: e[1:] == ("fist", True))
     act("in a dim room, pinch and drag", lambda t: scene((PINCH if .4 < t < 2.2 else LEFT, ease(t, .35, .65, 1.0, .7), .5, .6, 0)), 2.8,
         lambda e: e[1:] == ("grip", "one", True), ("wake", "halt", "dismiss"))

@@ -337,7 +337,7 @@ class _Hand:
     mcp: tuple[float, float] = (0.0, 0.0)
 
     span_hist: list[tuple[float, float]] = field(default_factory=list)
-    open_hist: list[tuple[float, float]] = field(default_factory=list)
+    open_hist: list[tuple[float, float, bool]] = field(default_factory=list)
     resized: bool = False           # this pinch is half of a two-hand resize
 
 
@@ -1526,7 +1526,12 @@ class GestureEngine:
         cur.span_hist.append((now, cur.span))
         while cur.span_hist and now - cur.span_hist[0][0] > THRUST_WINDOW_MS:
             cur.span_hist.pop(0)
-        cur.open_hist.append((now, cur.x if cur.palm_open else math.nan))
+        # In a fast sweep the thumb is read a little close for a frame or two;
+        # with all four fingers out it is still the same open palm. Without
+        # this no swipe survived a camera giving 15 pictures a second, which
+        # is what many give in a dim room.
+        open_ = cur.palm_open or (all(cur.ext) and not cur.pinched)
+        cur.open_hist.append((now, cur.x if open_ else math.nan, cur.palm_open))
         while cur.open_hist and now - cur.open_hist[0][0] > SWIPE_WINDOW_MS:
             cur.open_hist.pop(0)
 
@@ -1691,9 +1696,11 @@ class GestureEngine:
 
     def _detect_swipe(self, cur: _Hand, now: float) -> None:
         """An open palm thrown sideways = hide the hub."""
-        samples = [(t, x) for t, x in cur.open_hist if not math.isnan(x)]
+        samples = [(t, x) for t, x, _ in cur.open_hist if not math.isnan(x)]
         if len(samples) < 4 or len(samples) != len(cur.open_hist):
             return  # the palm must stay open for the whole window
+        if sum(sure for _, _, sure in cur.open_hist) * 2 < len(samples):
+            return  # and plainly so for most of it
         travel = samples[-1][1] - samples[0][1]
         if abs(travel) >= SWIPE_MIN_TRAVEL:
             cur.open_hist.clear()
@@ -1701,7 +1708,7 @@ class GestureEngine:
 
     def _detect_thrust(self, cur: _Hand, now: float) -> None:
         """An open palm pushed at the camera = halt."""
-        if not cur.palm_open or len(cur.span_hist) < 5:
+        if not cur.palm_open or len(cur.span_hist) < 4:
             return
         spans = [s for _, s in cur.span_hist]
         first, last = spans[0], spans[-1]
