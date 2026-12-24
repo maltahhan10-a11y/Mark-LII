@@ -75,6 +75,11 @@ _EXACT_RE = [(k, re.compile(rf"^(?:{v})$", re.I)) for k, v in _EXACT.items()]
 _SHORT_OK = {"resume", "pause", "skip", "next", "louder", "quieter", "mute", "unmute", "undo", "battery", "brighter", "dimmer", "paste"}
 
 
+_AT = rf"(?:at|by) (?:\d{{1,2}}(?:[:.]\d\d)?|{when.NUM}(?: (?:ten|fifteen|twenty|thirty|forty five|forty|fifty))?)(?: ?(?:[ap]\.?m\.?|o'?clock))?(?: in the (?:morning|afternoon|evening))?"
+_ON = r"(?:today|tonight|tomorrow(?: (?:morning|afternoon|evening|night))?|(?:on |next )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)"
+_REMIND = re.compile(rf"^remind me to (.+?),? ((?:{_ON} )?{_AT}(?: {_ON})?)$", re.I)
+
+
 def _open(what: str, close: bool) -> Match | None:
     from core.fast import apps, links, notes
     raw = what.strip()
@@ -133,6 +138,12 @@ def match(text: str) -> Match | None:
         if t := when.clock(m[1]):
             rep = next((r for r in ("weekdays", "weekends", "daily") if r in m[1] or (r == "daily" and "every day" in m[1])), None)
             return Match("alarm_set", {"time": f"{t[0]:02d}:{t[1]:02d}", **({"repeat": rep} if rep else {})})
+    if m := _REMIND.match(s):
+        # Only "do X" and a time. "when I get home" or two things at once need reading, so the model has those.
+        if not re.search(r"\b(?:when|if|every|until|unless|and|then|that|this|it)\b", m[1], re.I) and not when.STARTS.search(m[1]):
+            return Match("remind", {"title": m[1], "due": " ".join(m[2].split())})
+    if m := re.match(r"^(?:what(?:'s| is)|show me what(?:'s| is)) on my calendar(?: (?:for )?(?:today|tomorrow|this week))?$", low):
+        return Match("calendar_list")
     if m := re.match(r"^(?:add|put|write|stick)\s+(.+?)\s+(?:to|on|in|into|onto)\s+(?:my |the )?(.+?)\s+note$", s, re.I):
         if not re.fullmatch(r"(?:this|that|it|these|those)", m[1], re.I):
             return Match("note_add", {"title": m[2], "text": m[1]})

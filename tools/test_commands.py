@@ -183,8 +183,11 @@ def run(fake: bool) -> int:
             skill = out.skill
         first = None
         if out.say is not None and not isinstance(out.say, str):
-            for _s in out.say:
-                first = first or time.monotonic()
+            try:
+                for _s in out.say:
+                    first = first or time.monotonic()
+            except native.Unavailable as exc:
+                print(f"       {exc}")
         end = done.get("acted") or first or time.monotonic()
         rows.append({"said": text, "heard": said, "miss": kind_of_miss(text, said), "errors": round(wrong_words(text, said), 3), "skill": skill or "",
                      "want": want, "right": skill == want, "by": out.by, "heard_ms": round((parts[-1].ready - t0) * 1000) if parts else None,

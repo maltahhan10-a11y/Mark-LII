@@ -299,3 +299,16 @@ def test_log_is_private_json_lines():
     log.write({"heard": "mute", "skill": "mute", "by": "direct", "ms": {"acted": 300}})
     assert json.loads(log.FILE.read_text())["skill"] == "mute" and oct(log.FILE.stat().st_mode)[-3:] == "600"
     assert log.timing()["direct"]["acted"]["typical"] == 300
+
+
+def test_a_reminder_or_alarm_with_a_plain_time_needs_no_model():
+    from core.fast import when
+    assert direct.match("Jarvis, wake me up at 6.30.").args["time"] == "06:30"
+    assert direct.match("wake me up at six thirty").args["time"] == "06:30"
+    assert when.clock("6 p.m.") == (18, 0) and when.clock("seven") == (7, 0)
+    m = direct.match("Jarvis, remind me to call the dentist tomorrow at 4.")
+    assert (m.skill, m.args) == ("remind", {"title": "call the dentist", "due": "tomorrow at 4"})
+    for s in ("remind me to call him when I get home at 6", "remind me to buy milk and call sam at 5", "remind me to look at this at 5"):
+        assert direct.match(s) is None
+    assert direct.match("what's on my calendar tomorrow").skill == "calendar_list"
+    assert router.plain_question("how zzz qqq") == "model"          # no word any skill knows

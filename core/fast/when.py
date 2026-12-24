@@ -81,7 +81,8 @@ def day(text: str, today: date | None = None, after: date | None = None) -> date
 
 def clock(text: str, now: datetime | None = None) -> tuple[int, int] | None:
     """(hour, minute) from "7:30 pm", "seven", "half past 6", "noon"."""
-    s = " ".join(str(text or "").lower().replace(".", "").split())
+    s = re.sub(r"\b(\d{1,2})\.([0-5]\d)\b", r"\1:\2", str(text or "").lower())     # "6.30", as some ears write it
+    s = " ".join(s.replace(".", "").split())
     if "noon" in s or "midday" in s:
         return 12, 0
     if "midnight" in s:
@@ -93,6 +94,8 @@ def clock(text: str, now: datetime | None = None) -> tuple[int, int] | None:
         h, mi = (int(number(m[2])), 15) if m[1] == "past" else (int(number(m[2])) - 1, 45)
     elif m := re.search(r"\b(\d{1,2})[: ]([0-5]\d)\b(?!\s*(?:minutes?|percent))", s):
         h, mi = int(m[1]), int(m[2])
+    elif m := re.search(rf"\b{NUM} (ten|fifteen|twenty|thirty|forty five|forty|fifty)\b(?!\s*(?:minutes?|percent))", s):
+        h, mi = int(number(m[1])), int(number(m[2]))
     elif m := re.search(rf"\b(?:at|for|to)?\s*{NUM}\s*(?:o'?clock|am|pm)?\b", s):
         h, mi = int(number(m[1])), 0
     else:

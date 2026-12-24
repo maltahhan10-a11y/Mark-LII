@@ -43,7 +43,8 @@ def plain_question(said: str) -> str:
     """"model" or "web" when this is a general question no skill covers, else ""."""
     if not _ASKS.match(said) or (_MINE.search(said) and not re.match(r"tell me", said, re.I)):
         return ""
-    if shortlist.scores(said)[0][1] >= PLAIN:
+    near = shortlist.scores(said)
+    if near and near[0][1] >= PLAIN:
         return ""
     return "web" if _LIVE.search(said) else "model"
 
