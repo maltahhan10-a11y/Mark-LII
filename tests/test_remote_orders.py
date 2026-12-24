@@ -434,6 +434,7 @@ def test_the_login_item_opens_nothing_by_itself(capsys, monkeypatch, tmp_path):
     assert p["RunAtLoad"] and p["ThrottleInterval"] == 15 and p["ProcessType"] == "Interactive" and p["ProgramArguments"][-1] == "run"
     monkeypatch.setattr(keeper, "PLIST", tmp_path / "x.plist"); monkeypatch.setattr(keeper, "APP", tmp_path); monkeypatch.setattr(keeper, "LOGS", tmp_path)
     monkeypatch.setattr(keeper.subprocess, "run", lambda *a, **k: pytest.fail("it ran something"))
+    monkeypatch.setattr(keeper, "_login_item", lambda on: "Jarvis.exe")          # not this computer's real sign-in entry
     monkeypatch.setattr(keeper.sys, "argv", ["keeper", "write"])
     assert keeper.main() == 0 and ("At your next sign-in" if keeper.WINDOWS else "launchctl bootstrap") in capsys.readouterr().out
 

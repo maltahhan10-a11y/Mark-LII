@@ -224,10 +224,10 @@ class Ears(_Part):
 _CLAUSE = re.compile(r"(?<=[,;:])\s+")
 
 
-def clauses(text: str, least: int = 24) -> list[str]:
+def clauses(text: str, least: int = 24, first: int = 9) -> list[str]:
     """`text` cut once, after its first comma that leaves a sensible piece on both sides."""
     for m in _CLAUSE.finditer(text):
-        if m.start() >= least and len(text) - m.end() >= least:
+        if m.start() >= first and len(text) - m.end() >= least:
             return [text[:m.start()], text[m.end():]]
         if m.start() >= 4 * least:
             break

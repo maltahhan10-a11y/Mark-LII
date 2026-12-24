@@ -28,6 +28,17 @@ Done #12:
 
 Closing an app no longer asks first: it is an ordinary Quit, and an app with unsaved work still asks on the Mac.
 
+## On the Windows PC
+
+The same orders, with these differences:
+
+- Make a **separate bot** for the PC. Telegram hands each message to whichever computer asks first, so two computers on one bot would steal each other's orders.
+- Paste the token into the **Phone** page and press Save. It is kept in the Windows Credential Manager. No Terminal step.
+- Staying awake with the lid shut needs no administrator rule. Jarvis asks Windows to stay awake only while orders are on.
+- "Always running" is a Windows sign-in entry: run `runtime\python.exe -m core.remote.keeper write` in the Jarvis folder, or `remove` to go back.
+
+The numbered steps below are for the Mac.
+
 ## Set it up
 
 Do the steps in order. Each one works without the ones after it.
