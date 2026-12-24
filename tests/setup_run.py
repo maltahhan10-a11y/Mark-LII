@@ -21,7 +21,9 @@ faulthandler.dump_traceback_later(60, exit=True)
 
 def main() -> int:
     import ui as ui_mod
-    from PyQt6.QtCore import QPoint
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtWidgets import QWidget
     from core import gestures
     started = []
     gestures.GestureEngine.start = lambda self: started.append(1) or True       # no camera in a test
@@ -48,9 +50,35 @@ def main() -> int:
                 hit = cw.childAt(at)
                 if hit is not card and not card.isAncestorOf(hit):
                     bad.append(f"{when}: covered by {type(hit).__name__}")
+    def seen(when):
+        """What is on the screen itself, not what Qt says is on top."""
+        if app.platformName() == "offscreen":
+            return
+        card = win._overlay
+        win.raise_()
+        win.activateWindow()
+        run(1)
+        blank = card.mapToGlobal(QPoint(card.width() // 2, int(card.height() * 0.66)))
+        want = QColor(ui_mod.C.PANEL)
+        got = app.primaryScreen().grabWindow(0, blank.x() - 40, blank.y() - 10, 80, 20).toImage()
+        off = sum(max(abs(c.red() - want.red()), abs(c.green() - want.green()), abs(c.blue() - want.blue())) > 12
+                  for c in (got.pixelColor(x, y) for x in range(0, got.width(), 4) for y in range(0, got.height(), 4)))
+        print("SETUP", when, "on the screen:", "clear" if not off else f"{off} spots covered", flush=True)
+        if off:
+            bad.append(f"{when}: something is drawn over the card on the screen")
+
     try:
         run(4)
         check("at first")
+        limit = time.time() + 15
+        while win.hud._web is not None and not win.hud._web_ready and time.time() < limit:
+            run(0.3)
+        run(2)
+        print("SETUP the reactor is", "3D" if win.hud._web_ready else "painted")
+        top = [type(w).__name__ for w in win.findChildren(QWidget) if w.testAttribute(Qt.WidgetAttribute.WA_AlwaysStackOnTop)]
+        if top:
+            bad.append(f"always drawn above every popup: {top}")
+        seen("at first")
         win.grab().save(sys.argv[1])
         win.resize(1500, 900)
         run(1)

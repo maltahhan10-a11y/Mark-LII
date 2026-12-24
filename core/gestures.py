@@ -384,6 +384,24 @@ def _canned(result) -> list[tuple[str, float]]:
     return out
 
 
+def for_tracker(frame):
+    """The picture the hand tracker is given: half size, calmed and lit up.
+
+    In a dim room it is the grain that hides a hand, not the darkness. On
+    photographs of hands darkened to 30% with a webcam's noise, the tracker
+    found none of 15 in the full picture and 12 in this one, with no hands
+    seen where there were none; and it takes less time.
+    """
+    import cv2
+    h, w = frame.shape[:2]
+    if w > 640:
+        frame = cv2.resize(frame, (640, round(640 * h / w)), interpolation=cv2.INTER_AREA)
+    light = float(frame[::8, ::8].mean())
+    if light >= 80:
+        return cv2.blur(frame, (3, 3))
+    return cv2.convertScaleAbs(cv2.GaussianBlur(frame, (0, 0), 1.2), alpha=min(4.0, 105 / max(light, 1.0)))
+
+
 def ensure_model(path: Path | None = None) -> Path:
     """Return the hand_landmarker model path, downloading it once if needed."""
     path = path or MODEL_PATH
@@ -661,8 +679,8 @@ class GestureEngine:
         common = dict(
             running_mode=vision.RunningMode.VIDEO,
             num_hands=2,
-            min_hand_detection_confidence=0.6,
-            min_tracking_confidence=0.6,
+            min_hand_detection_confidence=0.5,
+            min_tracking_confidence=0.5,
         )
 
         options = make = detect = None
@@ -762,7 +780,7 @@ class GestureEngine:
                     # Rescale y into barehands' 16:9 signature space. Exactly
                     # 1.0 when the camera honoured CAPTURE_SIZE.
                     y_scale = aspect / _BH_FRAME_ASPECT
-                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    rgb = cv2.cvtColor(for_tracker(frame), cv2.COLOR_BGR2RGB)
                     image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
                     try:

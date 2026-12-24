@@ -119,6 +119,13 @@ jobs:
           $solid = python -X utf8 tests/orb_run.py orb-3d.png 2>&1 | Select-String -CaseSensitive $keep
           $solid
           if ("$painted" -notmatch "ORB PASSED" -or "$solid" -notmatch "ORB PASSED") { throw "the orb did not do as it was told" }
+      - name: Every gesture, from photographs of hands
+        if: always()
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          python -X utf8 tests/hands_run.py 2>&1 | Select-String -CaseSensitive "^HANDS|Traceback|^  File"
+          if ($LASTEXITCODE) { throw "a gesture did not work" }
       - name: A first start, with no key yet
         if: always()
         timeout-minutes: 3
@@ -126,6 +133,10 @@ jobs:
         run: |
           $env:TOUR_TO_LOG = "1"
           python -X utf8 tests/setup_run.py setup.png 2>&1 | Select-String -CaseSensitive "^SETUP|^PICTURE|Traceback|^  File"
+          if ($LASTEXITCODE) { throw "a new user could not set Jarvis up" }
+          $env:JARVIS_REACTOR = "anyway"        # and with the 3D reactor behind the card
+          $env:QTWEBENGINE_CHROMIUM_FLAGS = "--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist"
+          python -X utf8 tests/setup_run.py setup-3d.png 2>&1 | Select-String -CaseSensitive "^SETUP|^PICTURE|Traceback|^  File"
           if ($LASTEXITCODE) { throw "a new user could not set Jarvis up" }
       - name: Photograph every page
         if: always()

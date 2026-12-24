@@ -48,7 +48,10 @@ def retire(view) -> None:
     QTimer.singleShot(1000, discard)
 
 
-def make(parent, page: str, ready, lost):
+def make(parent, page: str, ready, lost, background: str = ""):
+    """`background` is the colour behind it. Leave it out only for a window that
+    is see-through itself: Qt draws a see-through page over everything else in
+    its window, so nothing could ever be shown on top of the reactor."""
     try:
         from PyQt6.QtWebEngineWidgets import QWebEngineView
         v = QWebEngineView(parent)
@@ -56,12 +59,13 @@ def make(parent, page: str, ready, lost):
         print(f"[Reactor] 3D is not available here ({exc})")
         QTimer.singleShot(0, lost)
         return None
-    v.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    if not background:
+        v.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     v.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     v.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
     v.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-    v.setStyleSheet("background: transparent")
-    v.page().setBackgroundColor(QColor(0, 0, 0, 0))
+    v.setStyleSheet(f"background: {background or 'transparent'}")
+    v.page().setBackgroundColor(QColor(background) if background else QColor(0, 0, 0, 0))
     state = {"done": False}
 
     def settle(ok) -> None:

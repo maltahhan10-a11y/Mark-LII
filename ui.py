@@ -352,7 +352,7 @@ class HudCanvas(QWidget):
             flow.addWidget(b)
         lay.addWidget(self._ideas)
         if reactor_view.wanted():
-            self._web = reactor_view.make(self, "hub", self._web_up, self._web_lost)
+            self._web = reactor_view.make(self, "hub", self._web_up, self._web_lost, background=C.BG)
             if self._web is not None:
                 self._web.lower()
         self._tmr = QTimer(self)
@@ -424,6 +424,10 @@ class HudCanvas(QWidget):
         if abs(lv - self._web_level) >= 0.02:
             self._web_level = lv
             self._js(f"window.hub.setLevel({lv})")
+        if C.BG != getattr(self, "_web_bg", None):               # light or dark was chosen
+            self._web_bg = C.BG
+            self._web.setStyleSheet(f"background: {C.BG}")
+            self._web.page().setBackgroundColor(QColor(C.BG))
         light = presence.light(theme.accent())
         if light != self._web_accent:
             self._web_accent = light
