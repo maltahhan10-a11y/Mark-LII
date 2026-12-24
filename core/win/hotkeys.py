@@ -20,6 +20,8 @@ _NOREPEAT = 0x4000
 _MOD = {"Alternate": 0x1, "Control": 0x2, "Shift": 0x4, "Command": 0x8}
 # core/hotkey.py key names whose Windows key has another name. "delete" is the
 # Mac's backspace key, and Ctrl+Alt+Delete is not ours to take.
+# The two everyone reaches for, when another program (the Claude app, a mixer) already has the usual one.
+SPARE = {"ask": "ctrl+alt+a", "mute": "ctrl+alt+u"}
 _NAMES = {"return": "enter", "delete": "backspace", "minus": "-", "equal": "="}
 
 if IS_WIN:
@@ -110,10 +112,14 @@ class HotkeyHub:
         for i, ((vk, mods), (name, combo)) in enumerate(self._want.items(), 1):
             if _user32.RegisterHotKey(None, i, mods | _NOREPEAT, vk):
                 self._live[i] = (vk, mods, name)
+                continue
+            self.unavailable.append(combo)
+            spare = translate(SPARE.get(name, ""))
+            if spare and spare not in self._want and _user32.RegisterHotKey(None, i, spare[1] | _NOREPEAT, spare[0]):
+                self._live[i] = (*spare, name)
+                print(f"[Hotkey] {combo} belongs to another program, so {name} is on {SPARE[name]}")
             else:
-                self.unavailable.append(combo)
-        if self.unavailable:
-            print(f"[Hotkey] already used by another program: {', '.join(self.unavailable)}")
+                print(f"[Hotkey] {combo} ({name}) belongs to another program")
 
     def _run(self) -> None:
         self._thread_id = _kernel32.GetCurrentThreadId()

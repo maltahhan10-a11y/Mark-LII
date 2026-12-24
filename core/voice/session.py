@@ -210,12 +210,15 @@ class LocalSession:
         threading.Thread(target=self._warm_rest, daemon=True, name="voice-warm").start()
 
     def _warm_rest(self) -> None:
-        for what, go in (("voice", lambda: (native.part("voice").start(240), phrases.make(self.voice.voice))),
-                         ("brain", lambda: (picker.backend().warm(), answer.warm()))):
+        def one(what, go):
             try:
                 go()
             except Exception as exc:
                 print(f"[Local] {what}: {exc}")
+        # Side by side: the model takes longest to load, and the first question should not wait for the voice as well.
+        for what, go in (("voice", lambda: (native.part("voice").start(240), phrases.make(self.voice.voice))),
+                         ("brain", lambda: (picker.backend().warm(), answer.warm()))):
+            threading.Thread(target=one, args=(what, go), daemon=True, name=f"warm-{what}").start()
 
     def _hear(self, pcm):
         return ears_mod.transcribe(pcm)

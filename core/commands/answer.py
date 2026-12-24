@@ -25,7 +25,7 @@ def _rules(long: bool) -> str:
     how = ("Answer fully but tightly, in at most five sentences." if long
            else "Answer in one short spoken sentence, two at most.")
     return (f"You are JARVIS, the user's assistant: calm, exact, dry. {how} Say it the way a person would say it aloud: no lists, "
-            "no markdown, no emoji, no preamble, no offer of more help. If you do not know, say so in a few words; never invent "
+            "no markdown, numbers in digits, no emoji, no preamble, no offer of more help. If you do not know, say so in a few words; never invent "
             f"facts, names or numbers. You are only talking here: you have not done anything and will not, so never say you did or will. Answer in the language the user spoke.\n"
             + about.prompt())
 
@@ -50,6 +50,10 @@ def stream(prompt: str, long: bool = False):
                 break
             done += m.end()
             yield s
+        # The very first words are wanted soonest: a long sentence starts at its first comma.
+        if not done and (m := re.match(r".{16,}?[,;:](?=\s+\S+\s+\S)", text, re.S)):
+            done = m.end()
+            yield m[0].strip()
     if rest := text[done:].strip():
         yield rest
 

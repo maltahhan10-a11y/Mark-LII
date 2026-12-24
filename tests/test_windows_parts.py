@@ -111,3 +111,50 @@ def test_the_lid_setting_is_put_back(tmp_path, monkeypatch):
     a._switch(False)
     assert not a.on and not (tmp_path / "lid.json").exists()
     assert [c[-1] for c in ran if c[1].startswith("/set") and "index" in c[1]] == ["0", "0", "1", "2"]
+
+
+def test_a_long_answer_starts_at_its_first_comma(monkeypatch):
+    from core import native
+    from core.commands import answer
+    full = "Tomorrow is clear and warm, with a high of 31 degrees in the city. Your first meeting is at nine."
+
+    class Part:
+        def stream(self, *a, **k):
+            for i in range(0, len(full) + 4, 4):
+                yield {"text": full[:i + 4]}, b""
+    monkeypatch.setattr(native, "part", lambda job: Part())
+    assert list(answer.stream("x")) == ["Tomorrow is clear and warm,", "with a high of 31 degrees in the city.", "Your first meeting is at nine."]
+
+
+def test_the_model_is_not_let_go_while_it_answers_or_while_memory_is_only_a_little_tight(monkeypatch):
+    import sys
+    from core import memory_watch as mw, native
+    done = []
+
+    class P:
+        running, busy = True, True
+        def trim(self): done.append("trim")
+        def stop(self): done.append("stop")
+    p = P()
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(native._parts, "brain", p)
+    monkeypatch.setattr(mw.WATCH, "level", 4)
+    assert not mw.free_brain() and done == []
+    p.busy = False
+    monkeypatch.setattr(mw.WATCH, "level", 2)
+    assert not mw.free_brain() and done == ["trim"]
+    monkeypatch.setattr(mw.WATCH, "level", 4)
+    assert mw.free_brain() and done == ["trim", "stop"]
+
+
+def test_two_threads_never_open_the_camera_at_once(monkeypatch):
+    import threading
+    from core import camera
+    inside, most = [], []
+
+    def slow(*_a):
+        inside.append(1); most.append(len(inside)); time.sleep(.02); inside.pop()
+    monkeypatch.setattr(camera, "_open", slow)
+    ts = [threading.Thread(target=camera.open_camera) for _ in range(4)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert max(most) == 1

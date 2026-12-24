@@ -50,7 +50,10 @@ def free_brain() -> bool:
     """Windows: the command model's server. The next question starts it again in a few seconds."""
     m = _loaded("core.native")
     p = m and sys.platform == "win32" and m._parts.get("brain")
-    if not p or not p.running:
+    if not p or not p.running or p.busy:             # never in the middle of an answer
+        return False
+    if WATCH.level < 4:                              # not tight enough to make the next question wait for a reload
+        p.trim()
         return False
     p.stop()
     return True

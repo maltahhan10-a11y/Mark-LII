@@ -39,7 +39,8 @@ FILES = {
     "voice": (f"{_SHERPA}/tts-models/{VOICE}.tar.bz2", "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4", 350),
     "server": (f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA}/llama-{LLAMA}-bin-win-vulkan-x64.zip",
                "0e855df67a036ebfe473a6bbaec2b3a898534bcc32eb3bb3ce6fd0c638d39ee3", 31),
-    "model": (f"https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/main/{MODEL}", "", 0),
+    "model": (f"https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/main/{MODEL}",
+              "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634", 3350),
 }
 RATE = 24_000
 SPEAKERS = {"af_heart": 3, "af_bella": 2, "af_nicole": 6, "af_sarah": 9, "am_adam": 11, "am_michael": 16, "bf_alice": 20,
@@ -305,10 +306,29 @@ class Brain(_Part):
         super().__init__(job, options)
         self._proc = self._job = None
         self._url, self._starts, self._last = "", 0, -1e9
+        self._answering = 0
 
     @property
     def running(self) -> bool:
         return self._it is not None and self._proc is not None and self._proc.poll() is None
+
+    @property
+    def busy(self) -> bool:
+        return self._answering > 0
+
+    def trim(self) -> None:
+        """Hand back what it is not using. Windows reads it from the file again if it is needed."""
+        if IS_WIN and self.running:
+            import ctypes
+            ctypes.WinDLL("kernel32").K32EmptyWorkingSet(ctypes.c_void_p(int(self._proc._handle)))
+
+    @contextlib.contextmanager
+    def _at_work(self):
+        self._answering += 1
+        try:
+            yield
+        finally:
+            self._answering -= 1
 
     def _exe(self) -> Path:
         return next(_home("server").rglob("llama-server.exe" if IS_WIN else "llama-server"))
@@ -351,7 +371,9 @@ class Brain(_Part):
         # The key goes by environment: a command line can be read by every program of this user.
         self._proc = subprocess.Popen(
             [str(exe), "-m", str(_home("model")), "--host", "127.0.0.1", "--port", str(port), "-c", str(self.CONTEXT), "-np", "2",
-             "-ngl", "99", "--reasoning", "off", "--no-slots", "--offline", *card],
+             "-ngl", "99", "--reasoning", "off", "--no-slots", "--offline",
+             "--lazy-mode", "on",                    # about 2 GB of word tables: read from the file as needed, not kept in memory
+             *card],
             cwd=exe.parent, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env={**os.environ, "LLAMA_API_KEY": key},
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         log.close()
@@ -406,12 +428,31 @@ class Brain(_Part):
         if schema is not None:
             b["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": _plain(schema)}}
         try:
-            r = self._it.post("/v1/chat/completions", json=b, timeout=60 if op == "warm" else timeout)
+            with self._at_work():
+                try:
+                    r = self._it.post("/v1/chat/completions", json=b, timeout=60 if op == "warm" else timeout)
+                except (httpx.NetworkError, httpx.RemoteProtocolError):      # it was stopped under us: once more, with a new one
+                    self.start()
+                    r = self._it.post("/v1/chat/completions", json=b, timeout=60 if op == "warm" else timeout)
             r.raise_for_status()
             text = r.json()["choices"][0]["message"].get("content") or ""
         except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
             raise Unavailable(f"brain did not answer ({type(exc).__name__})") from exc
         return {"json": text, "text": text, "ms": (time.perf_counter() - t) * 1000}
+
+    @contextlib.contextmanager
+    def _asked(self, body: dict, timeout: float):
+        import httpx
+        ask = lambda: self._it.send(self._it.build_request("POST", "/v1/chat/completions", json=body, timeout=timeout), stream=True)  # noqa: E731
+        try:
+            r = ask()
+        except (httpx.NetworkError, httpx.RemoteProtocolError):              # it was stopped under us: once more, with a new one
+            self.start()
+            r = ask()
+        try:
+            yield r
+        finally:
+            r.close()
 
     def stream(self, op: str, timeout: float = 20.0, instructions: str = "", prompt: str = "", max_tokens: int = 200, **_kw):
         """({"text": everything so far}, b"") as it is written."""
@@ -421,8 +462,7 @@ class Brain(_Part):
         self.start()
         text = ""
         try:
-            with self._it.stream("POST", "/v1/chat/completions", json=self._body(instructions, prompt, max_tokens, stream=True),
-                                 timeout=timeout) as r:
+            with self._at_work(), self._asked(self._body(instructions, prompt, max_tokens, stream=True), timeout) as r:
                 r.raise_for_status()
                 for line in r.iter_lines():
                     if not line.startswith("data: ") or line == "data: [DONE]":
