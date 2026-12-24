@@ -1790,6 +1790,8 @@ class JarvisLive:
                 "Run: pip install fastapi \"uvicorn[standard]\" cryptography"
             )
             return None
+        from dashboard.server import allow_phone
+        threading.Thread(target=allow_phone, args=(self.ui.write_log,), daemon=True, name="allow-phone").start()
         key    = self._dashboard.new_key()
         # With a Tailscale certificate the trusted address works at home and away
         # (and is the only one iOS gives the microphone to), so the QR uses it.

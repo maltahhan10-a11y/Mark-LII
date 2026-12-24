@@ -198,7 +198,11 @@ def status(player=None, run_tests: bool = True) -> str:
         row("Disk", st.free > 2 * 1024**3, f"{st.free / 1024**3:.1f} GB free")
     except Exception:
         pass
-    log = Path.home() / "Library" / "Logs" / "Jarvis.log"
+    if sys.platform == "win32":
+        from core.win import log_path
+        log = Path(log_path())
+    else:
+        log = Path.home() / "Library" / "Logs" / "Jarvis.log"
     if log.exists():
         row("Log file", log.stat().st_size < 20 * 1024**2, f"{log.stat().st_size / 1024:.0f} KB")
 

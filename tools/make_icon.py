@@ -28,8 +28,8 @@ OUT_LAYERS = BASE / "assets" / "reactor"
 RENDER = 1024
 FLAT = {"tilt": 0, "turn": 0, "distance": 10.2}
 SHOTS = {
-    "icon": (RENDER, {"distance": 10.0}),
-    "small": (RENDER, {"distance": 9.6, "amp": 0.3, "energy": 0.8, "tilt": 0, "turn": 0}),     # 16 to 48 px: bolder light
+    "icon": (RENDER, {"distance": 9.9, "tilt": 0.24, "turn": -0.34, "amp": 0.12, "energy": 0.7}),     # turned, so its depth and the brass show
+    "small": (RENDER, {"distance": 9.6, "amp": 0.3, "energy": 0.8, "tilt": 0, "turn": 0}),     # 16 to 40 px: flat on, bolder light
     "metal": (640, {**FLAT, "glow": 0}),
     "full": (640, {**FLAT, "hex": 0xFFFFFF}),
 }
@@ -69,6 +69,33 @@ def render(shots: dict = SHOTS) -> dict:
     if todo:
         raise RuntimeError("the icon page did not render: " + ", ".join(n for n, _ in todo))
     return out
+
+
+def finish(reactor: "Image.Image", px: int) -> "Image.Image":              # noqa: F821
+    """One size of the icon: richer metal, an edge that shows on a dark
+    taskbar as well as a light one, and sharpened for exactly this size."""
+    import numpy as np
+    from PIL import Image, ImageChops, ImageEnhance, ImageFilter
+
+    rgb, solid = reactor.convert("RGB"), reactor.getchannel("A")
+    rgb = ImageEnhance.Color(ImageEnhance.Contrast(rgb).enhance(1.16)).enhance(1.18)
+    out = rgb.convert("RGBA")
+    out.putalpha(solid)
+    # the rim: the outermost sliver of the housing, lit blue and brightest at the top left
+    body = solid.point(lambda a: 255 if a > 200 else 0)
+    wide = max(7, round(reactor.width / px * (0.9 if px <= 48 else 1.3)))
+    inner = body.filter(ImageFilter.MinFilter(wide | 1)) if wide < 40 else body.resize((px, px)).filter(ImageFilter.MinFilter(3)).resize(body.size)
+    edge = np.asarray(ImageChops.subtract(body, inner).filter(ImageFilter.GaussianBlur(2)), float) / 255
+    y, x = np.indices(edge.shape) / edge.shape[0]
+    rim = np.zeros(edge.shape + (4,), np.uint8)
+    rim[..., :3] = (120, 214, 255)
+    rim[..., 3] = (edge * np.clip(1.05 - 0.55 * (x + y), 0.3, 1) * 235).astype(np.uint8)
+    out.alpha_composite(Image.fromarray(rim))
+    box = solid.point(lambda a: 255 if a > 40 else 0).getbbox()               # fill the square: other icons do
+    side = max(box[2] - box[0], box[3] - box[1])
+    mx, my = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
+    out = out.crop((mx - side // 2, my - side // 2, mx - side // 2 + side, my - side // 2 + side)).resize((px, px), Image.LANCZOS)
+    return out.filter(ImageFilter.UnsharpMask(radius=0.7, percent=70 if px <= 64 else 45, threshold=0))
 
 
 def squircle(reactor: "Image.Image", size: int = RENDER) -> "Image.Image":  # noqa: F821
@@ -130,9 +157,9 @@ def main() -> int:
     from PIL import Image
 
     shot = render()
-    ico = [(shot["icon"] if px > 48 else shot["small"]).resize((px, px), Image.LANCZOS) for px in (256, 128, 64, 48, 40, 32, 24, 20, 16)]
+    ico = [finish(shot["icon"] if px > 40 else shot["small"], px) for px in (256, 128, 96, 64, 48, 40, 32, 24, 20, 16)]
     ico[0].save(OUT_ICO, sizes=[i.size for i in ico], append_images=ico[1:])
-    squircle(shot["icon"]).save(OUT_ICNS)
+    squircle(finish(shot["icon"], RENDER)).save(OUT_ICNS)
     OUT_LAYERS.mkdir(parents=True, exist_ok=True)
     for name, img in layers(shot["metal"], shot["full"]).items():
         img.resize((512, 512), Image.LANCZOS).save(OUT_LAYERS / f"{name}.png", optimize=True)
