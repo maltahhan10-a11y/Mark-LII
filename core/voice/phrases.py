@@ -16,6 +16,7 @@ from core import native
 
 RATE = 24_000
 FOLDER = Path(__file__).resolve().parents[2] / "config" / "cache" / "phrases"
+MADE = Path(__file__).resolve().parents[2] / "assets" / "voices" / "phrases"
 COMMON = ("On it.", "Done.", "Yes?", "One moment.", "Left it.", "Stopped.", "I'm offline, so I'll do what I can from here.",
           "I didn't follow that. Say it another way?", "Looking it up.", "Are you sure?")
 
@@ -25,7 +26,8 @@ def _file(text: str, voice: str, speed: float) -> Path:
 
 
 def kept(text: str, voice: str, speed: float = 1.0) -> bytes | None:
-    f = _file(text, voice, speed)
+    f = MADE / _file(text, voice, 1.0).name                       # the designed voices bring theirs along
+    f = f if f.exists() else _file(text, voice, speed)
     return f.read_bytes() if f.exists() else None
 
 
@@ -34,7 +36,7 @@ def make(voice: str, speed: float = 1.0, texts=COMMON) -> int:
     FOLDER.mkdir(parents=True, exist_ok=True)
     new = 0
     for t in texts:
-        if not _file(t, voice, speed).exists():
+        if kept(t, voice, speed) is None:
             pcm = b"".join(b for _h, b in native.part("voice").stream("say", text=t, voice=voice, speed=speed))
             if pcm:
                 _file(t, voice, speed).write_bytes(pcm)

@@ -122,3 +122,46 @@ def test_local_speech_is_not_sped_up_twice():
         declarations = staticmethod(list)
     s = LocalSession(Host(), {"voice_name": "ultron", "voice_style": {"speed": 1.3}})
     assert (s.voice.voice, s.voice.speed) == (voices.ULTRON.kokoro, voices.ULTRON.rate)
+
+
+def _speechy(seconds=1.5, sr=24_000):
+    """Something the detail stage takes for a voice: a buzz with a moving vowel, and hiss between."""
+    t = np.arange(int(sr * seconds)) / sr
+    buzz = sum(np.sin(2 * np.pi * 120 * k * t) / k for k in range(1, 40))
+    hiss = np.random.default_rng(3).normal(0, 1, t.size)
+    gate = (np.sin(2 * np.pi * 3 * t) > 0)
+    return (.12 * np.where(gate, buzz, .5 * hiss)).astype(np.float32)
+
+
+def test_detail_adds_only_the_top_and_does_not_care_how_the_stream_is_cut():
+    from core import voice_detail as vd
+    x = _speechy()
+
+    def run(size):
+        d = vd.Detail()
+        return np.concatenate([d.process(x[i:i + size]) for i in range(0, x.size, size)] + [d.flush()])
+    a, b = run(960), run(7001)
+    n = 2 * x.size
+    assert a.size >= n
+    f = np.fft.rfftfreq(n, 1 / 48_000)
+    A, B = np.abs(np.fft.rfft(a[:n])) ** 2, np.abs(np.fft.rfft(b[:n])) ** 2
+    # What is made depends a little on how much was heard ahead; how much of it there is does not.
+    assert abs(10 * np.log10(A[f > 12_500].sum() / B[f > 12_500].sum())) < 2.5
+    plain = vd.Detail.__new__(vd.Detail)
+    plain.net, plain._mask = None, None
+    plain.reset()
+    P = np.abs(np.fft.rfft(plain.process(x)[:n])) ** 2
+    assert A[f > 12_500].sum() > 100 * P[f > 12_500].sum()                   # there is a top octave now
+    low = (f > 100) & (f < 10_000)
+    assert abs(10 * np.log10(A[low].sum() / P[low].sum())) < .1              # and the speech is as it was
+
+
+def test_the_voice_chain_at_48k_keeps_its_length_and_is_never_silent_without_the_file(monkeypatch):
+    from core import voice_detail as vd, voices
+    pcm = (_speechy() * 32767).astype(np.int16).tobytes()
+    for p in voices.ALL.values():
+        out = vs.apply(pcm, p, 1.0, out=48_000)
+        want = len(pcm) * 2
+        assert want * .99 < len(out) < want * 1.35
+    monkeypatch.setattr(vd, "_net", None)
+    assert len(vs.apply(pcm, voices.JARVIS, 1.0, out=48_000)) >= len(pcm) * 2

@@ -89,7 +89,13 @@ class SpeechOutput:
         edge_ms: float = 6.0,
         min_latency_ms: float = 180.0,
         tap=None,
+        detail: bool = False,
     ):
+        """`samplerate` is what write() is given. With `detail` the card is run at twice that and the voice
+        gets its top octave back; a card that will not go that fast plays it as it came."""
+        self.fed = samplerate                               # the rate of write(), of `tap` and of `playing`
+        if detail and channels == 1 and self._goes(device, 2 * samplerate):
+            samplerate *= 2
         self.samplerate = samplerate
         self.channels = channels
         self._frame_bytes = 2 * channels                    # int16
@@ -106,7 +112,7 @@ class SpeechOutput:
         if channels == 1:
             try:
                 from core.voice_style import VoiceFX
-                self._fx = VoiceFX(samplerate)
+                self._fx = VoiceFX(self.fed, out=samplerate)
             except Exception as exc:
                 print(f"[Speaker] voice style unavailable: {exc}")
         # Pre-buffering. A turn's first burst is the one most likely to arrive
@@ -123,6 +129,8 @@ class SpeechOutput:
         self._primed = False
         self._waiting = 0          # bytes-worth of time data has sat unprimed
         self._starved = 0          # bytes-worth of silence emitted since dry
+        self._turn = 0             # goes up with every interrupt
+        self._last = 0.0           # the sample before this block, for _heard
         self._last_emit = 0.0      # monotonic time real audio last left
         self.hiccups = 0           # mid-turn dry spells that refilled
         self.level = 0.0           # 0..1 loudness of what is playing now
@@ -156,6 +164,25 @@ class SpeechOutput:
         self.latency_s = float(getattr(self._stream, "latency", 0.1) or 0.1)
 
     @staticmethod
+    def _goes(device, rate: int) -> bool:
+        """Can this card be opened at `rate`, and is there something to play at it?"""
+        try:
+            from core import voice_detail
+            sd.check_output_settings(device=device, channels=1, dtype="int16", samplerate=rate)
+            return voice_detail.net() is not None
+        except Exception:
+            return False
+
+    def _heard(self, pcm: bytes) -> bytes:
+        """What the card got, at the rate the listeners expect."""
+        if self.samplerate == self.fed:
+            return pcm
+        x = np.frombuffer(pcm, np.int16).astype(np.float32)
+        x = np.concatenate([[self._last], x, x[-1:]])
+        self._last = x[-2]
+        return ((x[:-2] + 2 * x[1:-1] + x[2:])[::2] / 4).astype(np.int16).tobytes()
+
+    @staticmethod
     def _device_high_latency(device) -> float:
         """The device's own idea of a safe buffer, if it has one to offer.
 
@@ -174,6 +201,7 @@ class SpeechOutput:
         """Queue PCM for playback. Never blocks, never drops."""
         if not data:
             return
+        turn = self._turn
         if self._fx is not None:
             with self._fx_lock:
                 try:
@@ -184,7 +212,8 @@ class SpeechOutput:
             if not data:
                 return
         with self._lock:
-            self._buf.extend(data)
+            if turn == self._turn:           # an interrupt while this was being shaped: it is not wanted now
+                self._buf.extend(data)
 
     def prime(self) -> None:
         """Release whatever is buffered now, without waiting for the pre-buffer.
@@ -218,6 +247,7 @@ class SpeechOutput:
             with self._fx_lock:
                 self._fx.reset()
         with self._lock:
+            self._turn += 1
             tail = bytes(self._buf[: self._edge * self._frame_bytes])
             self._buf.clear()
             if tail and self._primed and not self._starved:
@@ -350,7 +380,7 @@ class SpeechOutput:
             chunk = self._condition(chunk, fade_in, fade_out)
             outdata[: len(chunk)] = chunk
             self._last_emit = time.monotonic()
-            self.playing = chunk
+            self.playing = chunk if self.samplerate == self.fed else np.frombuffer(chunk, np.int16)[::2].tobytes()
             if self._level_fn is not None:
                 try:
                     self.level = float(
@@ -369,6 +399,6 @@ class SpeechOutput:
                 self.level, self.playing = 0.0, None
         if self._tap is not None:
             try:
-                self._tap(bytes(outdata))
+                self._tap(self._heard(bytes(outdata)))
             except Exception:
                 self._tap = None           # a broken listener must never cost the voice

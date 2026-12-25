@@ -129,3 +129,36 @@ def test_a_mid_turn_underrun_is_silent_not_a_burst_of_keepalive_noise(monkeypatc
     x = _pull(out, 20, frames=480)         # ~400ms of pure underrun == regap
     assert np.abs(x).max() <= 2, "an ordinary underrun should be silent"
     assert not out._primed, "the turn should have ended once regap elapsed"
+
+
+def test_at_48k_the_listeners_still_get_24k(monkeypatch):
+    got = []
+    monkeypatch.setattr(so.sd, "check_output_settings", lambda **k: None)
+    out = _out(monkeypatch, detail=True, tap=got.append)
+    assert out.samplerate == 48_000 and out.fed == 24_000 and out._stream.kwargs["samplerate"] == 48_000
+    out._fx = None
+    out._buf.extend(_tone(.5, .5, 440, sr=48_000))
+    out._primed = True
+    _pull(out, 10, frames=960)
+    heard = np.frombuffer(b"".join(got), np.int16)
+    assert heard.size == 10 * 480 and np.abs(heard).max() > 8000 and len(out.playing) == 480 * 2
+
+
+def test_a_card_that_refuses_48k_is_used_at_24(monkeypatch):
+    def no(**_k):
+        raise ValueError("invalid sample rate")
+    monkeypatch.setattr(so.sd, "check_output_settings", no)
+    assert _out(monkeypatch, detail=True).samplerate == 24_000
+
+
+def test_what_was_being_shaped_when_he_was_interrupted_is_not_played(monkeypatch):
+    out = _out(monkeypatch)
+
+    class Slow:
+        def process(self, data):
+            out._fx = None
+            out.clear()
+            return data
+    out._fx = Slow()
+    out.write(_tone(.1))
+    assert not out._buf

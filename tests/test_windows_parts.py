@@ -158,3 +158,58 @@ def test_two_threads_never_open_the_camera_at_once(monkeypatch):
     ts = [threading.Thread(target=camera.open_camera) for _ in range(4)]
     [t.start() for t in ts]; [t.join() for t in ts]
     assert max(most) == 1
+
+
+def _own(monkeypatch, lengths):
+    """The designed voice with a model that makes sentences of the given lengths, in seconds."""
+    import numpy as np
+    from types import SimpleNamespace as NS
+    said = []
+
+    class Fake:
+        def generate(self, text, how):
+            said.append((text, how))
+            return NS(samples=np.zeros(int(lengths.pop(0) * parts.RATE), np.float32) + .1)
+    v = parts.Voice("voice")
+    monkeypatch.setattr(parts, "ready", lambda _j: True)
+    monkeypatch.setattr(parts.Voice, "_open_own", lambda self: Fake())
+    monkeypatch.setattr(parts.Voice, "_as", staticmethod(lambda who, text="", go=0: (who, go)))
+    return v, said
+
+
+def test_the_designed_voice_says_it_again_when_the_model_runs_on(monkeypatch):
+    v, said = _own(monkeypatch, [40.0, 1.5, 1.0])
+    out = b"".join(b for _h, b in v.stream("say", text="I have finished the scan. Nothing looks unusual.", voice="edith"))
+    assert [t for t, _h in said] == ["I have finished the scan.", "I have finished the scan.", "Nothing looks unusual."]
+    assert [h for _t, h in said] == [("edith", 0), ("edith", 1), ("edith", 0)]
+    assert len(out) == int(2.5 * parts.RATE) * 2                       # the forty seconds were never played
+
+
+def test_sentences_and_signs_for_the_designed_voice():
+    assert parts.sentences("Good night, sir. Dr. Smith called at 9. No. I will wake you.") == \
+        ["Good night, sir.", "Dr. Smith called at 9. No.", "I will wake you."]
+    assert parts.in_words("It is 71 °C with 8.4 GB in use, 18° outside.") == "It is 71 degrees Celsius with 8.4 gigabytes in use, 18 degrees outside."
+    assert parts.clauses("The house is locked for the night, sir. Your first meeting is at nine.") == \
+        ["The house is locked for the night, sir. Your first meeting is at nine."]
+
+
+def test_the_designed_voice_is_used_only_when_it_is_here(monkeypatch):
+    from core import voices
+    monkeypatch.setattr(voices.sys, "platform", "win32")
+    monkeypatch.setattr(voices, "_now", voices.EDITH)
+    monkeypatch.setattr(parts, "have", lambda n: False)
+    assert voices.local() == (voices.EDITH.kokoro, voices.EDITH.rate)
+    monkeypatch.setattr(parts, "have", lambda n: n == "own")
+    assert voices.local() == ("edith", 1.0)
+    monkeypatch.setattr(voices.sys, "platform", "darwin")
+    assert voices.local()[0] == voices.EDITH.kokoro
+
+
+def test_every_voice_brings_its_reference_and_its_short_replies():
+    from core import voices
+    from core.voice import phrases
+    for p in voices.ALL.values():
+        assert 8 * 48_000 < (voices.SAMPLES / f"{p.id}-ref.pcm").stat().st_size < 25 * 48_000
+        for t in phrases.COMMON:
+            assert len(phrases.kept(t, p.id, 1.0) or b"") > 10_000, (p.id, t)
+    assert phrases.kept("On it.", "jarvis") != phrases.kept("On it.", "ultron")

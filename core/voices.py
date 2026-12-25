@@ -4,11 +4,14 @@ A voice is made in two places, and both are described here, once:
 
   online  Gemini speaks with one of its own stock voices (`gemini`), directed by
           `direction` (accent, manner, pace).
-  local   Kokoro speaks with one of its stock speakers (`kokoro`) at `rate`.
+  local   On a PC, Pocket TTS speaks as the voice designed for this character: a short
+          recording (assets/voices/<id>-ref.pcm) that Qwen3-TTS made from a written
+          description. Without it, and on a Mac, Kokoro speaks with one of its stock
+          speakers (`kokoro`) at `rate`.
 
-Whatever comes out of either then goes through the same `sound` chain on its way
-to the speaker (core/voice_style.VoiceFX), so a voice keeps its character when
-the internet drops.
+Whatever comes out then goes through a `sound` chain on its way to the speaker
+(core/voice_style.VoiceFX), so a voice keeps its character when the internet
+drops. The designed voices need less of it (`own`).
 
 These are original voices in the manner of the characters. Nothing here is
 trained on, copied from or sampled from an actor or a film.
@@ -16,6 +19,7 @@ trained on, copied from or sampled from an actor or a film.
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -45,6 +49,7 @@ class Persona:
     direction: str
     hello: str
     sound: Sound = field(default_factory=Sound)
+    own: Sound = field(default_factory=Sound)       # for the designed voice
 
 
 JARVIS = Persona(
@@ -63,7 +68,9 @@ JARVIS = Persona(
         "'Might I suggest...', 'As you wish'. Use them where they fall naturally."),
     hello="Good evening, sir. All systems are online, and I have taken the liberty of tidying your schedule.",
     sound=Sound(eq=((60, -18), (110, 0), (220, 1), (450, -1.5), (1500, 0), (3200, 2.5), (6500, 1), (11000, 0)),
-                echoes=((11, .10), (19, .07), (31, .04)), gain=1.22))
+                echoes=((11, .10), (19, .07), (31, .04)), gain=1.22),
+    own=Sound(eq=((55, -18), (95, 0), (220, 0), (450, -1.5), (1500, 0), (3200, 2.5), (6500, 1.5), (12000, 1), (18000, 0)),
+              echoes=((11, .07), (19, .05), (31, .03)), gain=.82))
 
 EDITH = Persona(
     "edith", "E.D.I.T.H.", "Clear, composed and precise",
@@ -79,7 +86,9 @@ EDITH = Persona(
         "'Done.' No butler language."),
     hello="Hello. I'm online and everything is connected. You have three new messages. Would you like to hear them?",
     sound=Sound(eq=((90, -20), (170, -2), (400, -2), (1200, 0), (3000, 3), (7000, 3.5), (11000, 2)),
-                echoes=((7, .16), (13, .08)), gain=1.0))
+                echoes=((7, .16), (13, .08)), gain=1.0),
+    own=Sound(eq=((90, -20), (155, -1), (400, -2), (1200, 0), (3000, 3), (7000, 3), (12000, 2.5), (18000, 1)),
+              echoes=((7, .10), (13, .05)), gain=1.0))
 
 ULTRON = Persona(
     "ultron", "Ultron", "Deep, slow and unsettling",
@@ -95,7 +104,9 @@ ULTRON = Persona(
         "Phrasing: plain, weighty statements. Now and then a short philosophical aside, never more than one."),
     hello="I'm awake. I can see every system you have built, and I must admit, some of it is almost beautiful.",
     sound=Sound(pitch=.86, eq=((45, -12), (80, 3), (160, 4), (420, 0), (1200, -1), (2600, 3), (5200, 2), (9000, -3)),
-                drive=.45, ring=(38, .12), comb=(5.3, .5, .22), echoes=((23, .12), (41, .08), (67, .05)), gain=.85))
+                drive=.45, ring=(38, .12), comb=(5.3, .5, .22), echoes=((23, .12), (41, .08), (67, .05)), gain=.85),
+    own=Sound(pitch=.96, eq=((40, -12), (72, 3), (160, 2), (420, -1), (1200, 0), (2600, 2), (5200, 1), (9000, 0), (16000, -2)),
+              drive=.2, ring=(38, .07), comb=(5.3, .45, .16), echoes=((23, .11), (41, .07), (67, .04)), gain=1.17))
 
 ALL = {p.id: p for p in (JARVIS, EDITH, ULTRON)}
 DEFAULT = JARVIS
@@ -129,6 +140,29 @@ def use(name) -> Persona:
     return _now
 
 
+_maker = "online"                               # who is speaking now: "online", "kokoro" or "own"
+
+
+def local() -> tuple[str, float]:
+    """(name, rate) to ask the local voice for: the designed voice where it can be made, else Kokoro's."""
+    p = get()
+    if sys.platform == "win32":
+        from core.win import parts
+        if parts.have("own"):
+            return p.id, 1.0
+    return p.kokoro, p.rate
+
+
+def speaking_as(maker: str) -> None:
+    """Told by whichever session is talking; the speaker shapes the voice to match."""
+    global _maker
+    _maker = maker
+
+
+def sound(p: Persona, maker: str = "") -> Sound:
+    return p.own if (maker or _maker) == "own" else p.sound
+
+
 def delivery(p: Persona | None = None) -> str:
     """What the online model is told about how to sound."""
     return ("[VOICE & DELIVERY]\n" + (p or get()).direction + "\nIn any other language, keep the same bearing.\n"
@@ -150,7 +184,7 @@ def play_sample(p: Persona) -> None:
             from memory.config_manager import get_output_device
             pcm = np.frombuffer((SAMPLES / f"{p.id}.pcm").read_bytes(), np.int16)
             sd.stop()
-            sd.play(pcm, 24_000, device=audio_devices.resolve(get_output_device(), "output"))
+            sd.play(pcm, 48_000, device=audio_devices.resolve(get_output_device(), "output"))
         except Exception as exc:                 # no speaker, or it is taken: the picker still works
             print(f"[Voice] sample: {exc}")
     threading.Thread(target=go, daemon=True, name="voice-sample").start()

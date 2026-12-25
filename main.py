@@ -1716,6 +1716,7 @@ class JarvisLive:
         self._is_speaking         = False
         self._speaking_lock       = threading.Lock()
         self._speech_out: SpeechOutput | None = None   # the speaker, once open
+        self._voice_tail          = False   # the turn is complete: play what the speaker still holds
         self._voice_gate: VoiceGate | None = None      # the mic's speaker filter
         self._phone_active        = False   # True while phone mic is streaming; pauses PC mic
         self._mic_hold            = False   # True while a tool narrates aloud (gesture enrolment)
@@ -1845,18 +1846,21 @@ class JarvisLive:
         from core import native
         from core.win import parts
         want = str(_m.config().get("voice_engine") or "auto").lower()
-        if want == "live" or native.built() or os.environ.get("JARVIS_NO_DOWNLOADS"):
+        first = not native.built()
+        if want == "live" or not first and parts.have("own") or os.environ.get("JARVIS_NO_DOWNLOADS"):
             return
         parts.root().mkdir(parents=True, exist_ok=True)
-        if shutil.disk_usage(parts.root()).free < 12e9:
+        if shutil.disk_usage(parts.root()).free < (12e9 if first else 1e9):
             self.ui.write_log("SYS: There isn't enough free disk space for my own voice (12 GB), so Gemini Live stays.")
             return
-        self.ui.write_log("SYS: Downloading my own ears, voice and command model in the background. You can keep talking to me.")
+        self.ui.write_log("SYS: Downloading my own ears, voice and command model in the background. You can keep talking to me." if first
+                          else "SYS: Downloading my better local voice in the background (98 MB).")
         if not parts.fetch(log=self.ui.write_log):
             return
         while self._is_speaking or self._running_tools:
             time.sleep(1.0)
-        self.ui.write_log("SYS: My own voice is ready. From now on commands are heard and carried out on this PC.")
+        self.ui.write_log("SYS: My own voice is ready. From now on commands are heard and carried out on this PC." if first
+                          else "SYS: My better local voice is ready.")
         self.request_reconnect(keep_context=True, reason="local voice")
 
     def request_reconnect(self, keep_context: bool = True, reason: str = ""):
@@ -3203,8 +3207,8 @@ class JarvisLive:
                             # The tail of an answer is usually shorter than
                             # the pre-buffer; the model has said there is no
                             # more, so let it play now.
-                            if self._speech_out is not None:
-                                self._speech_out.prime()
+                            # What is still queued goes first (_play_audio).
+                            self._voice_tail = True
 
                             # If this turn_complete ends an interrupted response, clear the
                             # flag and skip all further processing for that turn.
@@ -3303,8 +3307,17 @@ class JarvisLive:
         except Exception:
             _acfg = {}
 
-        def _open_spk(dev):
+        def _open_spk(dev, detail=bool(_acfg.get("voice_detail", True))):
+            if detail:                     # 48 kHz with the top octave (core/voice_detail.py); a card that refuses gets 24
+                try:
+                    return _open_at(dev, True)
+                except Exception as _e:
+                    print(f"[JARVIS] Speaker at 48 kHz: {_e}")
+            return _open_at(dev, False)
+
+        def _open_at(dev, detail):
             return SpeechOutput(
+                detail=detail,
                 samplerate=RECEIVE_SAMPLE_RATE, channels=CHANNELS,
                 device=dev, level_fn=_pcm_level,
                 tap=lambda pcm: self._echo.played(pcm) if self._echo is not None else None,
@@ -3336,7 +3349,7 @@ class JarvisLive:
         speaking = False
         last_level = -1.0
         from core.voice_bands import Bands
-        bands = Bands(out.samplerate)
+        bands = Bands(out.fed)
         to_bands = getattr(self.ui, "set_voice_bands", None)      # only some reactors draw them
         hiccups_seen = 0
         try:
@@ -3349,15 +3362,18 @@ class JarvisLive:
                     got = True
                 except asyncio.TimeoutError:
                     chunk = None
+                    if self._voice_tail and self.audio_in_queue.empty():
+                        self._voice_tail = False
+                        await asyncio.to_thread(out.prime)
                 if got:
-                    out.write(chunk)
+                    await asyncio.to_thread(out.write, chunk)
                     parts = [chunk]
                     while True:               # and whatever else has arrived
                         try:
                             more = self.audio_in_queue.get_nowait()
                         except asyncio.QueueEmpty:
                             break
-                        out.write(more)
+                        await asyncio.to_thread(out.write, more)
                         parts.append(more)
                     # A phone that pressed Listen hears the same bytes.
                     if self._dashboard and self._dashboard.listening_phones:

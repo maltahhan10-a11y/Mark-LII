@@ -73,9 +73,10 @@ def save(style: dict | None = None) -> dict:
 # ── the character ────────────────────────────────────────────────────────────
 
 @functools.lru_cache(maxsize=8)
-def _curve(points: tuple, sr: int, taps: int = 255) -> np.ndarray:
+def _curve(points: tuple, sr: int) -> np.ndarray:
     """A linear-phase filter through (Hz, dB) points, straight lines on a log scale between them."""
-    n = 2048
+    taps = 2 * int(127 * sr / 24_000) + 1            # the same detail in the bass at any rate
+    n = 4096
     f = np.fft.rfftfreq(n, 1 / sr)
     hz, db = zip(*points)
     mag = 10 ** (np.interp(np.log(np.maximum(f, 1)), np.log(hz), db) / 20)
@@ -146,8 +147,15 @@ class VoiceFX:
     HS = 480           # synthesis hop (50% overlap)
     DELTA = 160        # alignment search, +/- samples
 
-    def __init__(self, samplerate: int = 24_000, persona: voices.Persona | None = None, speed: float | None = None):
-        """`persona` and `speed` pin this one; left out, it follows the settings as they change."""
+    def __init__(self, samplerate: int = 24_000, persona: voices.Persona | None = None, speed: float | None = None,
+                 out: int | None = None, maker: str = ""):
+        """`persona` and `speed` pin this one; left out, it follows the settings as they change.
+        `out` 48000 also gives the voice the top octave it was made without (core/voice_detail.py)."""
+        self.out, self._maker = out or samplerate, maker
+        self._detail = None
+        if self.out != samplerate:
+            from core import voice_detail
+            self._detail = voice_detail.Detail()
         self.sr, self._pin, self._fixed = samplerate, persona, speed
         self.win = np.hanning(self.L + 1)[:-1].astype(np.float32)
         self.win /= (self.win[: self.HS] + self.win[self.HS:]).max()       # overlap-add to unity
@@ -161,20 +169,29 @@ class VoiceFX:
         self._res = np.zeros(3, np.float32)      # resampler: the last samples, and where between them it is
         self._frac = 1.0
         self._who = self._pin or voices.get()
-        self._char = Character(self._who.sound, self.sr)
+        self._sound = voices.sound(self._who, self._maker)
+        self._char = Character(self._sound, self.out)
+        if self._detail is not None:
+            self._detail.reset()
         self._fed = False
 
     def _now(self) -> tuple[float, float]:
         """(stretch, pitch) for this chunk, after a change of voice has been taken in."""
         who = self._pin or voices.get()
-        if who is not self._who:
+        if who is not self._who or voices.sound(who, self._maker) is not self._sound:
             self.reset()
-        p = self._who.sound.pitch
+        p = self._sound.pitch
         return (self._fixed or get()["speed"]) / p, p
 
-    def _shape(self, x: np.ndarray, pitch: float) -> bytes:
+    def _shape(self, x: np.ndarray, pitch: float, end: bool = False) -> bytes:
         if pitch != 1.0:
             x = self._resample(x, pitch)
+        if self._detail is not None:
+            x = self._detail.process(x)
+            if end:
+                x = np.concatenate([x, self._detail.flush()])
+        if end:                                  # the character rings out
+            x = np.concatenate([x, np.zeros(self._char.tail, np.float32)])
         x = self._char(x)
         return (np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes()
 
@@ -193,8 +210,7 @@ class VoiceFX:
         if not self._fed:
             return b""
         speed, pitch = self._now()
-        x = np.concatenate([self._drain(speed), np.zeros(self._char.tail, np.float32)])
-        out = self._shape(x, pitch)
+        out = self._shape(self._drain(speed), pitch, end=True)
         self.reset()
         return out
 
@@ -260,7 +276,8 @@ class VoiceFX:
         return np.concatenate([out, tail])
 
 
-def apply(pcm: bytes, persona: voices.Persona | None = None, speed: float | None = None) -> bytes:
+def apply(pcm: bytes, persona: voices.Persona | None = None, speed: float | None = None, out: int | None = None,
+          maker: str = "") -> bytes:
     """A whole recording at once, for voice notes and samples."""
-    fx = VoiceFX(persona=persona, speed=speed)
+    fx = VoiceFX(persona=persona, speed=speed, out=out, maker=maker)
     return b"".join(fx.process(pcm[i:i + 9600]) for i in range(0, len(pcm), 9600)) + fx.flush()

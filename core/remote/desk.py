@@ -216,9 +216,9 @@ class Desk:
         from core.remote.telegram import to_ogg
         wav = self.scratch() / f"say-{time.time_ns()}.wav"
         try:
-            me = voices.get()
-            pcm = b"".join(b for _h, b in native.part("voice").stream("say", text=text[:900], voice=me.kokoro, speed=me.rate))
-            pcm = voice_style.apply(pcm, me)
+            me, (name, rate) = voices.get(), voices.local()
+            pcm = b"".join(b for _h, b in native.part("voice").stream("say", text=text[:900], voice=name, speed=rate))
+            pcm = voice_style.apply(pcm, me, maker="own" if name == me.id else "kokoro")
             with wave.open(str(wav), "wb") as w:
                 w.setnchannels(1); w.setsampwidth(2); w.setframerate(24_000); w.writeframes(pcm)
             ogg = wav.with_suffix(".ogg")

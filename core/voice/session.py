@@ -140,7 +140,9 @@ class LocalSession:
         self._out: asyncio.Queue | None = None
         self._loop = None
         me = voices.use(cfg["voice_name"]) if cfg.get("voice_name") else voices.get()
-        self.voice = Voice(self._emit, me.kokoro, me.rate)     # the speed setting is applied once, at the speaker
+        name, rate = voices.local()
+        self._maker = "own" if name == me.id else "kokoro"
+        self.voice = Voice(self._emit, name, rate)             # the speed setting is applied once, at the speaker
         self.ears = ears_mod.Ears(self._heard, self._partial, hear=self._hear)
         self.router = router.Router(self._tool, host.declarations, self._progress, self._speak_now)
         self._work: queue.Queue = queue.Queue()
@@ -157,6 +159,7 @@ class LocalSession:
     # ── the Live session interface ─────────────────────────────────────────
     async def __aenter__(self):
         self._loop, self._out = asyncio.get_running_loop(), asyncio.Queue()
+        voices.speaking_as(self._maker)
         await asyncio.to_thread(self._warm)
         self.ears.start()
         threading.Thread(target=self._worker, daemon=True, name="jarvis-brain").start()
@@ -164,6 +167,7 @@ class LocalSession:
 
     async def __aexit__(self, *exc):
         self._closed = True
+        voices.speaking_as("online")
         self.router.cancel.set()
         self.voice.stop()
         self.ears.stop()

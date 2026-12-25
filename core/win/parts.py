@@ -1,7 +1,8 @@
 """Ears, voice and brain on a Windows PC, answering the calls core/native.py's Swift helper does on a Mac.
 
   ears    Parakeet speech-to-text through sherpa-onnx, on the processor
-  voice   Kokoro text-to-speech through sherpa-onnx, the same voices as on the Mac
+  voice   Pocket TTS (Kyutai) speaking as the three voices designed for JARVIS (assets/voices/*-ref.pcm),
+          or Kokoro, the same as on the Mac, until that is here; both through sherpa-onnx
   brain   Gemma 4 E2B in llama.cpp's own server, on the graphics card (Vulkan: NVIDIA, AMD or
           Intel), whose answers always fit the schema asked for
 
@@ -13,6 +14,7 @@ core/fast and core/win call Windows directly.
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -32,11 +34,13 @@ from core.win import IS_WIN
 _SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 LLAMA = "b13680"
 EARS, VOICE, SERVER = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", "kokoro-multi-lang-v1_0", f"llama-{LLAMA}"
+OWN = "sherpa-onnx-pocket-tts-int8-2026-01-26"
 MODEL = "gemma-4-E2B_q4_0-it.gguf"
-# name -> (address, SHA-256, about how many MB). Apache-2.0, CC-BY-4.0 (Parakeet) and MIT (llama.cpp).
+# name -> (address, SHA-256, about how many MB). Apache-2.0, CC-BY-4.0 (Parakeet, Pocket TTS) and MIT (llama.cpp).
 FILES = {
     "ears": (f"{_SHERPA}/asr-models/{EARS}.tar.bz2", "a9f4d77966a4e739464084347424dbaf284f905534cf9864b76bdeb684de4bcc", 482),
     "voice": (f"{_SHERPA}/tts-models/{VOICE}.tar.bz2", "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4", 350),
+    "own": (f"{_SHERPA}/tts-models/{OWN}.tar.bz2", "f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293", 98),
     "server": (f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA}/llama-{LLAMA}-bin-win-vulkan-x64.zip",
                "0e855df67a036ebfe473a6bbaec2b3a898534bcc32eb3bb3ce6fd0c638d39ee3", 31),
     "model": (f"https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/main/{MODEL}",
@@ -52,7 +56,7 @@ def root() -> Path:
 
 
 def _home(name: str) -> Path:
-    return {"ears": root() / EARS, "voice": root() / VOICE, "server": root() / SERVER, "model": root() / MODEL}[name]
+    return {"ears": root() / EARS, "voice": root() / VOICE, "own": root() / OWN, "server": root() / SERVER, "model": root() / MODEL}[name]
 
 
 def have(name: str) -> bool:
@@ -118,7 +122,7 @@ def _unpack(archive: Path, name: str) -> None:
 _fetching = threading.Lock()
 
 
-def fetch(names=("ears", "voice", "server", "model"), log=print) -> bool:
+def fetch(names=("ears", "voice", "server", "model", "own"), log=print) -> bool:
     """Download what is missing. True when all of it is here."""
     with _fetching:
         root().mkdir(parents=True, exist_ok=True)
@@ -222,27 +226,112 @@ class Ears(_Part):
 
 # The first clause of a long sentence is spoken while the rest is still being made.
 _CLAUSE = re.compile(r"(?<=[,;:])\s+")
+_STOP = re.compile(r"[.!?](?=\s)")
 
 
 def clauses(text: str, least: int = 24, first: int = 9) -> list[str]:
     """`text` cut once, after its first comma that leaves a sensible piece on both sides."""
     for m in _CLAUSE.finditer(text):
-        if m.start() >= first and len(text) - m.end() >= least:
+        after = _STOP.split(text[m.end():], maxsplit=1)[0]            # "…, sir. Then more": "sir" stays with what it ends
+        if m.start() >= first and len(after) >= least:
             return [text[:m.start()], text[m.end():]]
         if m.start() >= 4 * least:
             break
     return [text]
 
 
+# Signs the designed voices stumble on, written out for them. Plain numbers, times and money they read well.
+_SIGNS = [(re.compile(p), w) for p, w in ((r"\s*°\s*C\b", " degrees Celsius"), (r"\s*°\s*F\b", " degrees Fahrenheit"), (r"\s*°", " degrees"),
+          (r"(?<=\d)\s*TB\b", " terabytes"), (r"(?<=\d)\s*GB\b", " gigabytes"), (r"(?<=\d)\s*MB\b", " megabytes"), (r"(?<=\d)\s*GHz\b", " gigahertz"),
+          (r"(?<=\d)\s*km/h\b", " kilometres an hour"), (r"(?<=\d)\s*mph\b", " miles an hour"), (r"(?<=\d)\s*ms\b", " milliseconds"))]
+
+
+def in_words(text: str) -> str:
+    for sign, words in _SIGNS:
+        text = sign.sub(words, text)
+    return text
+
+
+SEEDS = (7, 100, 21)                                 # how the model's dice fall, and what to try when that goes wrong
+_FRAME = 1920                                        # samples in one of its steps, 80 ms
+
+
+def _frames(text: str) -> int:
+    """More steps than `text` can need, spoken slowly, and few enough that a slip is short."""
+    return max(20, int((1.2 + .115 * len(text)) * RATE / _FRAME))
+
+
+_SENTENCE = re.compile(r"(?<=[.!?])" + "".join(rf"(?<!\b{t}\.)" for t in ("Mr", "Mrs", "Ms", "Dr", "St", "Prof", "vs")) + r"\s+(?=[\"'“(]?[A-Z0-9])")
+
+
+def sentences(text: str, least: int = 8) -> list[str]:
+    """One at a time; a very short one goes with its neighbour, because alone the model may skip it."""
+    out: list[str] = []
+    for s in _SENTENCE.split(text.strip()):
+        if out and (len(s) < least or len(out[-1]) < least):
+            out[-1] += " " + s
+        elif s:
+            out.append(s)
+    return out
+
+
+@functools.lru_cache(maxsize=3)
+def _reference(path: str) -> np.ndarray:
+    return np.frombuffer(Path(path).read_bytes(), np.int16).astype(np.float32) / 32768
+
+
 class Voice(_Part):
-    _american = False                                # which English its dictionary is
+    _kind = "gb"                                     # what is open: Kokoro with one English dictionary, or "own"
+
+    @staticmethod
+    def _kind_of(voice: str) -> str:
+        from core import voices
+        voice = voice or voices.local()[0]
+        return "own" if voice in voices.ALL else "us" if voice.startswith("a") else "gb"
+
+    def _open_own(self):
+        import sherpa_onnx as so
+        d = _home("own")
+        tts = so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(pocket=so.OfflineTtsPocketModelConfig(
+            lm_flow=str(d / "lm_flow.int8.onnx"), lm_main=str(d / "lm_main.int8.onnx"), encoder=str(d / "encoder.onnx"),
+            decoder=str(d / "decoder.int8.onnx"), text_conditioner=str(d / "text_conditioner.onnx"), vocab_json=str(d / "vocab.json"),
+            token_scores_json=str(d / "token_scores.json"), voice_embedding_cache_capacity=3), num_threads=2), max_num_sentences=1))
+        from core import voices
+        tts.generate("Ready.", self._as(voices.get().id, "Ready."))       # listens to the reference once, now and not on the first answer
+        return tts
+
+    @staticmethod
+    def _as(who: str, text: str = "", go: int = 0):
+        """How to say `text` as `who`: the designed voice to follow, little left to chance, and no longer than it can take."""
+        import sherpa_onnx as so
+        from core import voices
+        g = so.GenerationConfig()
+        g.reference_audio = _reference(str(voices.SAMPLES / f"{who}-ref.pcm"))
+        g.reference_sample_rate, g.num_steps = RATE, 5
+        g.extra = {"temperature": "0.3", "seed": str(SEEDS[go]), "max_frames": str(_frames(text))}
+        return g
+
+    def _own(self, text: str, who: str, halt) -> np.ndarray:
+        """One sentence. Now and then the model loses its place and talks on; that is thrown away and said again."""
+        best = None
+        for go in range(len(SEEDS)):
+            if halt.is_set() or self._it is None:
+                break
+            x = np.asarray(self._it.generate(text, self._as(who, text, go)).samples, np.float32)
+            if best is None or x.size < best.size:
+                best = x
+            if x.size < .93 * _frames(text) * _FRAME:
+                break
+        return np.zeros(0, np.float32) if best is None else best
 
     def _open(self):
+        if self._kind == "own":
+            return self._open_own()
         import sherpa_onnx as so
         d = _home("voice")
         c = so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(kokoro=so.OfflineTtsKokoroModelConfig(
             model=str(d / "model.onnx"), voices=str(d / "voices.bin"), tokens=str(d / "tokens.txt"),
-            data_dir=str(d / "espeak-ng-data"), lexicon=str(d / f"lexicon-{'us' if self._american else 'gb'}-en.txt")), num_threads=_THREADS), max_num_sentences=1)
+            data_dir=str(d / "espeak-ng-data"), lexicon=str(d / f"lexicon-{self._kind}-en.txt")), num_threads=_THREADS), max_num_sentences=1)
         tts = so.OfflineTts(c)
         tts.generate("Ready.", sid=SPEAKERS["bm_george"], speed=1.0)
         return tts
@@ -252,12 +341,11 @@ class Voice(_Part):
         return {"ok": True}
 
     def start(self, wait_s: float = 45.0, voice: str = "") -> None:
-        """One dictionary is loaded at a time, so a voice with the other accent opens the model again."""
-        from core import voices
-        american = (voice or voices.get().kokoro).startswith("a")
+        """One is loaded at a time, so a voice that needs the other model or dictionary opens that instead."""
+        kind = self._kind_of(voice)
         with self._lock:
-            if american != self._american:
-                self._it, self._american = None, american
+            if kind != self._kind:
+                self._it, self._kind = None, kind
             super().start(wait_s)
 
     def stream(self, op: str, timeout: float = 20.0, text: str = "", voice: str = "", speed: float = 1.0, **_kw):
@@ -275,9 +363,13 @@ class Voice(_Part):
         def make() -> None:
             try:
                 with self._lock:
-                    for piece in clauses(text):
+                    own = self._kind == "own"
+                    for piece in [c for s in (sentences(in_words(text)) if own else [text]) for c in clauses(s)]:
                         if not halt.is_set() and self._it is not None:
-                            self._it.generate(piece, sid=sid, speed=float(speed), callback=got)
+                            if own:
+                                got(self._own(piece, voice, halt), 1.0)
+                            else:
+                                self._it.generate(piece, sid=sid, speed=float(speed), callback=got)
                 out.put(None)
             except Exception as exc:
                 out.put(exc)
