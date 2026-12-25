@@ -109,7 +109,7 @@ CANNED_MODEL_URL = (
 # The learned layers are optional: no numpy, no reference set, no problem --
 # the engine falls back to pure geometry, which is what it always was.
 try:
-    from core import gesture_poses
+    from core import gesture_poses, hand_shapes
     from core.gesture_model import PoseClassifier, PoseVoter
     _POSE_LAYER = True
 except Exception:  # numpy missing, or a broken checkout
@@ -458,6 +458,8 @@ class GestureEngine:
         on_grip: Callable[[str, bool], None] | None = None,
         on_twist: Callable[[float], None] | None = None,
         on_hand: Callable[[tuple[float, float, float] | None], None] | None = None,
+        on_reading: Callable[[object], None] | None = None,
+        on_mine: Callable[[object], None] | None = None,
         camera_index: int | None = None,
         target_fps: int | None = None,
     ):
@@ -487,6 +489,16 @@ class GestureEngine:
         # direction to face, and nothing finer: see _emit_presence.
         self._on_hand = on_hand
         self._hand_at: tuple[float, float, float] | None = None
+        # The user's own gestures (core/my_gestures.py): `on_mine(gesture)` when
+        # one is made, `on_reading(reading)` when what is being read changes.
+        self._on_reading = on_reading
+        self._on_mine = on_mine
+        self.mine = None
+        self._read_key: tuple = ()
+        self._stage_sink: Callable | None = None
+        self._stage_picture = False
+        self._took: list[float] = []        # recent frame times, for the panel's numbers
+        self.stats = {"fps": 0.0, "ms": 0.0}
         self._presence = (0, "")   # last (hand count, pose) actually reported
 
         self._lost_sweep: tuple[float, list] = (-1e9, [])      # when the last hand went, and its path
@@ -562,6 +574,12 @@ class GestureEngine:
         self._face_tick = 0
         # Diagnostics for the overlay / live tooling: one row per tracked hand.
         self.last_poses: list[tuple[str, float, bool, str]] = []
+        self.reading = None
+        try:
+            from core.my_gestures import Watcher
+            self.mine = Watcher(run=lambda g: self._call(self._on_mine, g))
+        except Exception as exc:
+            print(f"[Gestures] your own gestures are off: {exc}")
 
     # ------------------------------------------------------------------ API
 
@@ -633,6 +651,12 @@ class GestureEngine:
 
     def disarm_capture(self) -> None:
         self._capture_sink = None
+
+    def set_stage_sink(self, sink: Callable | None, picture: bool = False) -> None:
+        """For the Gestures panel: `sink(landmarks, reading, picture or None, stats)` for every
+        picture read, off the GUI thread. `reading` is None while something is being recorded."""
+        self._stage_picture = picture
+        self._stage_sink = sink
 
     def set_frame_sink(self, sink: Callable[[object, list], None] | None, fps: float = 8.0) -> None:
         """`sink(frame_bgr, landmarks)` off the GUI thread; None stops it."""
@@ -827,6 +851,7 @@ class GestureEngine:
                             print(f"[Gestures] frame sink failed: {exc}")
                             self._frame_sink = None
                     sink = self._capture_sink
+                    reading = None
                     if sink is not None:
                         self._let_go()
                         try:
@@ -839,6 +864,8 @@ class GestureEngine:
                             now, landmarks, aspect, y_scale,
                             handed=_handedness(result), canned=_canned(result),
                         )
+                        reading = self.reading
+                    self._show_stage(cv2, frame, landmarks, reading, started)
 
                     # _next_frame() blocks until the camera has something
                     # new, so with a hand in view the camera paces the loop
@@ -993,11 +1020,56 @@ class GestureEngine:
                 self._lost_sweep = (now, path)
 
         self._detect_clap(now)
-        self._detect_fist()
         self._detect_resize()
+        self._read_mine(now, landmarks, aspect, handed)
+        self._detect_fist()
         self._emit_grips()
         self._emit_hand(aspect)
         self._emit_presence()
+
+    _NOW = {"volume": "Volume", "brightness": "Brightness"}
+
+    def _read_mine(self, now: float, landmarks: list, aspect: float, handed: list[str]) -> None:
+        """What is left once the built-in gestures have had their say goes to the user's own."""
+        if self.mine is None or any(len(lms) != 21 for lms in landmarks[:2]):
+            return
+        hands = []
+        for i, lms in enumerate(landmarks[:2]):
+            h = self._hands[i]
+            points = hand_shapes.points(lms, aspect)
+            if h.fist and hand_shapes.read(points)[0] in ("thumbs_up", "thumbs_down", "call"):
+                h.fist = False               # turned a little, a thumb can look folded in: this hand is not a fist
+            two = h.resized and self._resize_frames >= RESIZE_ARM_FRAMES
+            busy = ("Two pinches" if two else "Pinch and drag" if h.dragging else "Pinch" if h.pinched and not h.ghost
+                    else self._NOW.get(h.dial_armed or "", "") or ("Fist" if h.fist else ""))
+            hands.append({"points": points, "side": handed[i] if i < len(handed) else "", "busy": busy,
+                          "ignore": h.reason.startswith("idle:")})
+        try:
+            r = self.reading = self.mine.update(now, hands)
+        except Exception as exc:             # never at the cost of the built-in ones
+            print(f"[Gestures] your own gestures stopped: {exc}")
+            self.mine = self.reading = None
+            return
+        # Said again only when there is something new to say: most pictures of a still hand change nothing.
+        key = (r.hands, r.label, round(r.sure * 20), round(r.held * 12), r.moving)
+        if key != self._read_key:
+            self._read_key = key
+            self._call(self._on_reading, r)
+
+    def _show_stage(self, cv2, frame, landmarks, reading, started: float) -> None:
+        done = time.monotonic()
+        self._took = [t for t in self._took if done - t < 1.0] + [done]
+        self.stats = {"fps": float(len(self._took)), "ms": self.stats["ms"] * .9 + (done - started) * 100}
+        sink = self._stage_sink
+        if sink is None:
+            return
+        try:
+            plain = [[(lm.x, lm.y, lm.z) for lm in hand] for hand in landmarks]        # floats, for the reason above
+            picture = cv2.resize(frame, (640, round(640 * frame.shape[0] / frame.shape[1]))) if self._stage_picture else None
+            sink(plain, reading, picture, dict(self.stats), frame.shape[0] / frame.shape[1])
+        except Exception as exc:
+            print(f"[Gestures] the panel's view failed: {exc}")
+            self._stage_sink = None
 
     def _call(self, fn, *args) -> None:
         if fn is None:

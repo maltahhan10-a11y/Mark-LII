@@ -22,7 +22,7 @@ import numpy as np
 from core import gestures as g
 
 W, H = 1280, 720
-PHOTOS = {"palms": "left_hands.jpg", "fist": "fist.jpg", "two": "victory.jpg"}
+PHOTOS = {"palms": "left_hands.jpg", "fist": "fist.jpg", "two": "victory.jpg", "thumb": "thumb_up.jpg", "point": "pointing_up.jpg"}
 
 
 def photo(name: str):
@@ -47,6 +47,7 @@ PALMS = photo("palms")
 LEFT = cut(PALMS[:, :350], True)                      # fingers up, thumb on its right
 RIGHT = (LEFT[0][:, ::-1], LEFT[1][:, ::-1])
 FIST, TWO = cut(photo("fist"), False), cut(photo("two"), False)
+THUMB, POINT = cut(photo("thumb"), False), cut(photo("point"), False)
 
 
 MEET = (900, 390)                                       # where the two fingertips are brought together
@@ -142,7 +143,13 @@ def main() -> int:
     eng = g.GestureEngine(on_gesture=lambda n, m: note(n, m.get("direction", "")), on_drag=lambda dx, dy: note("drag", round(dx, 3), round(dy, 3)),
                           on_dial=lambda kind, d: note(kind, d), on_hold=lambda n, on: note("fist", on),
                           on_resize=lambda r: note("resize", round(r, 3)), on_grip=lambda how, on: note("grip", how, on),
-                          on_hand=lambda at: note("hand", at), on_twist=lambda a: note("twist", round(a, 3)))
+                          on_hand=lambda at: note("hand", at), on_twist=lambda a: note("twist", round(a, 3)),
+                          on_mine=lambda mine: note("mine", mine.command))
+    from core.my_gestures import Gesture, Store, Watcher
+    own = Store(Path(tempfile.mkdtemp()) / "mine.json")
+    for known in ("thumbs_up", "circle_right", "swipe_up", "wave"):
+        own.put(Gesture(known, known, known=known))
+    eng.mine = Watcher(run=lambda mine: note("mine", mine.command), things=own)
     eng._pose_model = None                               # the rules everyone starts with, not one person's training
     eng._open_camera = lambda _cv2: cam
     eng.enabled = True
@@ -197,6 +204,16 @@ def main() -> int:
         print(f"HANDS {'ok  ' if ok else 'FAIL'}   {what}", flush=True)
         if not ok:
             bad.append(what)
+    quiet = ("halt", "summon", "wake", "dismiss", "fist", "grip", "volume", "brightness")
+    act("own: a thumb up, held", lambda t: scene((THUMB, .5, .5, .7, 0)), 1.8, lambda e: e[1:] == ("mine", "thumbs_up"), quiet)
+    act("own: a finger held still does nothing", lambda t: scene((POINT, .5, .5, .7, 0)), 1.6, None)
+    act("own: a circle drawn with a finger", lambda t: scene(
+        (POINT, .5 + .11 * np.sin(ease(t, 0, 2 * np.pi, .6, 1.0)), .5 - .11 * np.cos(ease(t, 0, 2 * np.pi, .6, 1.0)) * W / H, .6, 0)), 2.4,
+        lambda e: e[1:] == ("mine", "circle_right"), quiet)
+    act("own: a palm swept up", lambda t: scene((LEFT, .5, ease(t, .75, .3, .7, .3), .5, 0)), 1.8, lambda e: e[1:] == ("mine", "swipe_up"),
+        ("halt", "summon", "dismiss", "wake"))
+    act("own: a hand waved", lambda t: scene((LEFT, .5 + .1 * np.sin(max(0, t - .5) * 9), .5, .5, 0)), 2.6, lambda e: e[1:] == ("mine", "wave"),
+        ("halt", "summon", "dismiss", "wake"))
     act("a quick pinch", lambda t: scene((PINCH if .6 < t < .85 else LEFT, .5, .5, .6, 0)), 1.5, lambda e: e[1] == "wake", ("grip", "halt", "dismiss"))
     act("pinch, move, stop, open", lambda t: scene((PINCH if .4 < t < 2.2 else LEFT, ease(t, .35, .65, 1.0, .7), .5, .6, 0)), 2.8,
         lambda e: e[1:] == ("grip", "one", True), ("wake", "halt", "dismiss", "resize"))
