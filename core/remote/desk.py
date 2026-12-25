@@ -212,12 +212,13 @@ class Desk:
 
     def spoken(self, text: str) -> Path | None:
         """The report read aloud by JARVIS's own voice, as a Telegram voice note."""
-        from core import models, native
+        from core import native, voice_style, voices
         from core.remote.telegram import to_ogg
         wav = self.scratch() / f"say-{time.time_ns()}.wav"
         try:
-            voice = str(models.config().get("local_voice") or "bm_george")
-            pcm = b"".join(b for _h, b in native.part("voice").stream("say", text=text[:900], voice=voice))
+            me = voices.get()
+            pcm = b"".join(b for _h, b in native.part("voice").stream("say", text=text[:900], voice=me.kokoro, speed=me.rate))
+            pcm = voice_style.apply(pcm, me)
             with wave.open(str(wav), "wb") as w:
                 w.setnchannels(1); w.setsampwidth(2); w.setframerate(24_000); w.writeframes(pcm)
             ogg = wav.with_suffix(".ogg")

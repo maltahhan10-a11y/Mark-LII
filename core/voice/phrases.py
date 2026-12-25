@@ -20,24 +20,24 @@ COMMON = ("On it.", "Done.", "Yes?", "One moment.", "Left it.", "Stopped.", "I'm
           "I didn't follow that. Say it another way?", "Looking it up.", "Are you sure?")
 
 
-def _file(text: str, voice: str) -> Path:
-    return FOLDER / f"{hashlib.sha1(f'{voice}|{text}'.encode()).hexdigest()[:16]}.pcm"
+def _file(text: str, voice: str, speed: float) -> Path:
+    return FOLDER / f"{hashlib.sha1(f'{voice}|{speed:g}|{text}'.encode()).hexdigest()[:16]}.pcm"
 
 
-def kept(text: str, voice: str) -> bytes | None:
-    f = _file(text, voice)
+def kept(text: str, voice: str, speed: float = 1.0) -> bytes | None:
+    f = _file(text, voice, speed)
     return f.read_bytes() if f.exists() else None
 
 
-def make(voice: str, texts=COMMON) -> int:
+def make(voice: str, speed: float = 1.0, texts=COMMON) -> int:
     """Fill the store. Returns how many were new."""
     FOLDER.mkdir(parents=True, exist_ok=True)
     new = 0
     for t in texts:
-        if not _file(t, voice).exists():
-            pcm = b"".join(b for _h, b in native.part("voice").stream("say", text=t, voice=voice))
+        if not _file(t, voice, speed).exists():
+            pcm = b"".join(b for _h, b in native.part("voice").stream("say", text=t, voice=voice, speed=speed))
             if pcm:
-                _file(t, voice).write_bytes(pcm)
+                _file(t, voice, speed).write_bytes(pcm)
                 new += 1
     return new
 

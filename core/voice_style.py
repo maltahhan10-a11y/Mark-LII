@@ -1,22 +1,16 @@
-"""How JARVIS sounds: speed, passion, human <-> robotic, accent strength.
+"""The sound of the voice on its way to the speaker: the chosen character and the speed.
 
-Two kinds of control, because the voice is made in two places:
+core/voices.py says what each of the three voices is; this turns samples into it.
+Everything is done on the stream as it plays, a chunk at a time, in numpy:
 
-  direction  passion and accent go into the model's delivery instructions --
-             the native-audio model really does act on them, and nothing
-             done to the samples afterwards could add warmth or an accent.
-             They take effect when the Live session is (re)built.
-  signal     speed and the robotic character are applied to the audio on its
-             way to the speaker, so they are exact and instant:
-               speed    WSOLA time-stretch -- faster or slower without the
-                        pitch moving (no chipmunk)
-               robotic  ring modulation + a short metallic comb, blended in
-
-At the defaults every signal stage is bypassed, so the audio is bit-for-bit
-what it was before this file existed.
+  speed and pitch   WSOLA time-stretch, then a resample. Speed never moves the
+                    pitch and pitch never moves the timing.
+  character         one equaliser curve, soft saturation, a slow ring, a short
+                    metal comb and a few early reflections
 """
 from __future__ import annotations
 
+import functools
 import json
 import math
 import threading
@@ -24,10 +18,12 @@ from pathlib import Path
 
 import numpy as np
 
+from core import voices
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG = BASE_DIR / "config" / "api_keys.json"
-DEFAULTS = {"speed": 1.0, "passion": 25, "robotic": 0, "accent": 70}
-LIMITS = {"speed": (0.75, 1.4), "passion": (0, 100), "robotic": (0, 100), "accent": (0, 100)}
+DEFAULTS = {"speed": 1.0}
+LIMITS = {"speed": (0.75, 1.4)}
 
 _lock = threading.Lock()
 _style: dict | None = None
@@ -69,57 +65,79 @@ def save(style: dict | None = None) -> dict:
         data = json.loads(CONFIG.read_text(encoding="utf-8"))
     except Exception:
         data = {}
-    data["voice_style"] = {"speed": round(s["speed"], 2), "passion": int(s["passion"]),
-                           "robotic": int(s["robotic"]), "accent": int(s["accent"])}
+    data["voice_style"] = {"speed": round(s["speed"], 2)}
     CONFIG.write_text(json.dumps(data, indent=4), encoding="utf-8")
     return s
 
 
-# ── direction: what the model is told ────────────────────────────────────────
+# ── the character ────────────────────────────────────────────────────────────
 
-def _band(v: float, bands: list[tuple[float, str]]) -> str:
-    for top, text in bands:
-        if v <= top:
-            return text
-    return bands[-1][1]
-
-
-def delivery(style: dict | None = None) -> str:
-    s = style or get()
-    accent = _band(s["accent"], [
-        (10, "When you speak English, use a neutral, international accent -- no strong regional colour."),
-        (40, "When you speak English, use a light, softened British accent -- clearly British, never broad."),
-        (80, "When you speak English, speak in Received Pronunciation -- an educated British accent, the "
-             "diction of an English butler. Never an American accent."),
-        (100, "When you speak English, speak in a strong, very crisp upper-class Received Pronunciation -- "
-              "unmistakably, emphatically British. Never an American accent."),
-    ])
-    passion = _band(s["passion"], [
-        (15, "Register: flat and deadpan. Minimal intonation, no emotional colour at all; even the "
-             "important words are said level."),
-        (40, "Register: calm, low-key, quietly authoritative. Never bright, never eager, never chirpy. "
-             "You do not exclaim or gush. An emergency changes what you say, not how steadily you say it."),
-        (70, "Register: warm and engaged. Let real feeling into the voice -- vary the pitch, lean on the "
-             "words that matter, sound genuinely interested -- while staying composed."),
-        (100, "Register: passionate and animated. Speak with energy and conviction, vivid emphasis and a "
-              "wide, expressive range; let enthusiasm, concern or delight come through clearly."),
-    ])
-    cadence = ("Cadence: even and unhurried. Land on the consonants. Leave a beat before the important "
-               "word rather than raising your voice for it." if s["passion"] <= 40 else
-               "Cadence: natural and lively, with rhythm that follows the meaning; pause for effect when "
-               "it helps.")
-    wit = ("Wit: when you are being funny, the delivery does not change -- same even line as everything "
-           "else; the humour is in the restraint." if s["passion"] <= 40 else
-           "Wit: let a little amusement into the voice when something is funny, but never laugh at your "
-           "own lines.")
-    return ("[VOICE & DELIVERY]\n" + accent + " In any other language, keep the same bearing.\n" + passion
-            + "\n" + cadence + "\n" + wit + "\n"
-            "Phrasing: the formal register is habitual -- 'Shall I...', 'I've taken the liberty of...', "
-            "'I'm afraid...', 'Might I suggest...', 'As you wish'. Use them where they fall naturally.\n"
-            "Brevity is the house style. Say the thing, then stop.\n\n")
+@functools.lru_cache(maxsize=8)
+def _curve(points: tuple, sr: int, taps: int = 255) -> np.ndarray:
+    """A linear-phase filter through (Hz, dB) points, straight lines on a log scale between them."""
+    n = 2048
+    f = np.fft.rfftfreq(n, 1 / sr)
+    hz, db = zip(*points)
+    mag = 10 ** (np.interp(np.log(np.maximum(f, 1)), np.log(hz), db) / 20)
+    h = np.roll(np.fft.irfft(mag, n), taps // 2)[:taps]
+    return (h * np.hamming(taps)).astype(np.float32)
 
 
-# ── signal: what happens to the samples ──────────────────────────────────────
+class Character:
+    """One voices.Sound applied to a stream of float samples."""
+
+    def __init__(self, sound: voices.Sound, sr: int):
+        self.s, self.sr = sound, sr
+        self.fir = _curve(sound.eq, sr) if sound.eq else None
+        self._x = np.zeros(self.fir.size - 1 if sound.eq else 0, np.float32)
+        self._phase = 0.0
+        self._comb = np.zeros(max(1, int(sound.comb[0] * sr / 1000)) if sound.comb else 0, np.float32)
+        self._taps = [(max(1, int(ms * sr / 1000)), g) for ms, g in sound.echoes]
+        self._past = np.zeros(max((d for d, _g in self._taps), default=0), np.float32)
+
+    @property
+    def tail(self) -> int:
+        """Samples of ring-out still inside at the end of a turn."""
+        return self._x.size // 2 + 3 * self._comb.size + self._past.size
+
+    def __call__(self, x: np.ndarray) -> np.ndarray:
+        s, n = self.s, x.size
+        if not n:
+            return x
+        if self.fir is not None:
+            whole = np.concatenate([self._x, x])
+            self._x = whole[-self._x.size:].copy()
+            x = np.convolve(whole, self.fir, "valid").astype(np.float32)
+        if s.drive:
+            k = 1 + 5 * s.drive
+            x = (1 - s.drive) * x + s.drive * np.tanh(k * x) / math.sqrt(k)
+        if s.ring[1]:
+            ph = self._phase + 2 * math.pi * s.ring[0] * np.arange(n) / self.sr
+            self._phase = (self._phase + 2 * math.pi * s.ring[0] * n / self.sr) % (2 * math.pi)
+            x = x * (1 - s.ring[1] + s.ring[1] * np.sin(ph).astype(np.float32))
+        if s.comb:
+            _ms, back, mix = s.comb
+            size, wet, prev = self._comb.size, np.empty(n, np.float32), self._comb
+            for at in range(0, n, size):                 # each block needs only the one before it
+                blk = x[at:at + size]
+                y = blk + back * prev[:blk.size]
+                wet[at:at + blk.size] = y
+                prev = np.concatenate([prev[blk.size:], y])
+            self._comb = prev
+            x = (1 - mix) * x + mix * wet
+        if self._taps:
+            whole = np.concatenate([self._past, x])
+            keep = self._past.size
+            for d, g in self._taps:
+                x = x + g * whole[keep - d:keep - d + n]
+            self._past = whole[-keep:].copy()
+        # Loud peaks round off instead of clipping; ordinary speech is under the knee.
+        x = x * s.gain
+        a = np.abs(x)
+        return np.where(a > .7, np.sign(x) * (.7 + .29 * np.tanh((a - .7) / .29)), x).astype(np.float32)
+
+
+# ── the stream ───────────────────────────────────────────────────────────────
 
 class VoiceFX:
     """Streaming int16 mono processor. Not thread-safe; the speaker locks."""
@@ -128,8 +146,9 @@ class VoiceFX:
     HS = 480           # synthesis hop (50% overlap)
     DELTA = 160        # alignment search, +/- samples
 
-    def __init__(self, samplerate: int = 24_000):
-        self.sr = samplerate
+    def __init__(self, samplerate: int = 24_000, persona: voices.Persona | None = None, speed: float | None = None):
+        """`persona` and `speed` pin this one; left out, it follows the settings as they change."""
+        self.sr, self._pin, self._fixed = samplerate, persona, speed
         self.win = np.hanning(self.L + 1)[:-1].astype(np.float32)
         self.win /= (self.win[: self.HS] + self.win[self.HS:]).max()       # overlap-add to unity
         self.reset()
@@ -139,35 +158,62 @@ class VoiceFX:
         self._pos = 0.0
         self._ola = np.zeros(self.L, np.float32)
         self._target = None
-        self._phase = 0.0
-        self._comb = np.zeros(int(0.006 * self.sr), np.float32)
-        self._ci = 0
+        self._res = np.zeros(3, np.float32)      # resampler: the last samples, and where between them it is
+        self._frac = 1.0
+        self._who = self._pin or voices.get()
+        self._char = Character(self._who.sound, self.sr)
+        self._fed = False
 
-    @property
-    def active(self) -> bool:
-        s = get()
-        return abs(s["speed"] - 1.0) > 0.02 or s["robotic"] > 1
+    def _now(self) -> tuple[float, float]:
+        """(stretch, pitch) for this chunk, after a change of voice has been taken in."""
+        who = self._pin or voices.get()
+        if who is not self._who:
+            self.reset()
+        p = self._who.sound.pitch
+        return (self._fixed or get()["speed"]) / p, p
 
-    def process(self, pcm: bytes) -> bytes:
-        s = get()
-        if abs(s["speed"] - 1.0) <= 0.02 and s["robotic"] <= 1 and not self._in.size:
-            return pcm                           # defaults: not a single sample touched
-        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-        if abs(s["speed"] - 1.0) > 0.02:
-            x = self._stretch(x, s["speed"])
-        elif self._in.size:                      # speed went back to 1 mid-turn: drain what is held
-            x = np.concatenate([self._drain(1.0), x])
-        if s["robotic"] > 1 and x.size:
-            x = self._robot(x, s["robotic"] / 100.0)
+    def _shape(self, x: np.ndarray, pitch: float) -> bytes:
+        if pitch != 1.0:
+            x = self._resample(x, pitch)
+        x = self._char(x)
         return (np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes()
 
+    def process(self, pcm: bytes) -> bytes:
+        speed, pitch = self._now()
+        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        self._fed = self._fed or x.size > 0
+        if abs(speed - 1.0) > 0.02:
+            x = self._stretch(x, speed)
+        elif self._in.size:                      # speed went back to 1 mid-turn: drain what is held
+            x = np.concatenate([self._drain(1.0), x])
+        return self._shape(x, pitch)
+
     def flush(self) -> bytes:
-        """End of a turn: play out what the stretcher is still holding."""
-        s = get()
-        out = self._drain(s["speed"])
-        if s["robotic"] > 1 and out.size:
-            out = self._robot(out, s["robotic"] / 100.0)
-        return (np.clip(out, -1, 1) * 32767).astype(np.int16).tobytes() if out.size else b""
+        """End of a turn: play out what is still held, and let the character ring out."""
+        if not self._fed:
+            return b""
+        speed, pitch = self._now()
+        x = np.concatenate([self._drain(speed), np.zeros(self._char.tail, np.float32)])
+        out = self._shape(x, pitch)
+        self.reset()
+        return out
+
+    def _resample(self, x: np.ndarray, step: float) -> np.ndarray:
+        """Read the stream `step` samples at a time: under 1 is deeper and longer. Four-point curve."""
+        x = np.concatenate([self._res, x])
+        n = int(np.floor((x.size - 2 - self._frac) / step)) if x.size > 3 else 0
+        if n <= 0:
+            self._res = x
+            return np.zeros(0, np.float32)
+        t = self._frac + step * np.arange(n)
+        i = t.astype(np.int64)
+        f = (t - i).astype(np.float32)
+        a, b, c, d = x[i - 1], x[i], x[i + 1], x[i + 2]
+        out = b + .5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)))
+        at = self._frac + step * n
+        cut = int(at) - 1
+        self._res, self._frac = x[cut:].copy(), at - cut
+        return out.astype(np.float32)
 
     # WSOLA: take frames from the input at a stride of HS*speed, each nudged
     # (within DELTA) to where it best continues the previous one, and lay them
@@ -213,23 +259,8 @@ class VoiceFX:
         self._target = None
         return np.concatenate([out, tail])
 
-    def _robot(self, x: np.ndarray, mix: float) -> np.ndarray:
-        n = x.size
-        f = 55.0                                                  # carrier: the classic metallic buzz
-        ph = self._phase + 2 * math.pi * f * np.arange(n, dtype=np.float32) / self.sr
-        self._phase = float(ph[-1] + 2 * math.pi * f / self.sr) % (2 * math.pi)
-        ring = x * np.sin(ph).astype(np.float32)
-        # Short feedback comb, y[n] = x[n] + g*y[n-D]: the "tin can". Done a
-        # delay-length block at a time -- each block depends only on the one
-        # before it, so it vectorises without scipy.
-        D = self._comb.size
-        comb = np.empty(n, np.float32)
-        prev = self._comb
-        for s0 in range(0, n, D):
-            blk = x[s0:s0 + D]
-            y = blk + 0.55 * prev[: blk.size]
-            comb[s0:s0 + blk.size] = y
-            prev = np.concatenate([prev[blk.size:], y]) if blk.size < D else y
-        self._comb = prev.astype(np.float32)
-        wet = 0.55 * ring + 0.45 * comb * 0.6
-        return (1 - mix) * x + mix * wet * 1.25
+
+def apply(pcm: bytes, persona: voices.Persona | None = None, speed: float | None = None) -> bytes:
+    """A whole recording at once, for voice notes and samples."""
+    fx = VoiceFX(persona=persona, speed=speed)
+    return b"".join(fx.process(pcm[i:i + 9600]) for i in range(0, len(pcm), 9600)) + fx.flush()

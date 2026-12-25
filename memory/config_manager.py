@@ -75,45 +75,21 @@ def save_assistant_config(assistant_name: str, user_name: str) -> None:
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
 
 
-# ── Assistant voice ──────────────────────────────────────────────────────────
-# Gemini Live prebuilt voices. Names are proper nouns — identical in every
-# language, so this list is safe to show verbatim in any locale.
-#
-# The first row is the set that suits the JARVIS delivery: calm, male,
-# unhurried, and willing to hold a Received Pronunciation accent when the
-# system instruction asks for one (see JARVIS_DELIVERY in main.py — the
-# accent comes from the direction, the timbre comes from the voice). The
-# second row is the original general-purpose set, kept so nothing that was
-# selectable before stops being selectable.
-JARVIS_VOICES    = ["Algieba", "Iapetus", "Umbriel", "Schedar",
-                    "Rasalgethi", "Sadaltager", "Charon"]
-OTHER_VOICES     = ["Puck", "Kore", "Fenrir", "Aoede"]
-AVAILABLE_VOICES = JARVIS_VOICES + OTHER_VOICES
-
-# Smooth and even — the closest prebuilt timbre to the unhurried, level
-# delivery the character is written for. Change it in Customise Assistant.
-DEFAULT_VOICE    = "Algieba"
-
-
 def get_voice() -> str:
-    """Return the configured Live voice, falling back to the default if unset
-    or if the stored value is not a voice we recognise."""
-    v = load_api_keys().get("voice_name", DEFAULT_VOICE) or DEFAULT_VOICE
-    return v if v in AVAILABLE_VOICES else DEFAULT_VOICE
+    """The chosen voice: "jarvis", "edith" or "ultron" (core/voices.py). A name saved by the old picker maps to one."""
+    from core import voices
+    return voices.find(load_api_keys().get("voice_name")).id
 
 
-def save_voice(voice_name: str) -> None:
-    """Persist the chosen Live voice. Unknown names collapse to the default so a
-    bad value can never reach the API and break the session."""
+def save_voice(voice: str) -> None:
+    """Persist the choice and use it from the next word on."""
+    from core import voices
     ensure_config_dir()
-    data: dict = {}
-    if CONFIG_FILE.exists():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-    v = (voice_name or "").strip()
-    data["voice_name"] = v if v in AVAILABLE_VOICES else DEFAULT_VOICE
+    try:
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    data["voice_name"] = voices.use(voice).id
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
 
 

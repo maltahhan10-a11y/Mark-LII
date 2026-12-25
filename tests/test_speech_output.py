@@ -12,6 +12,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import core.speech_output as so  # noqa: E402
+from core.voice_style import VoiceFX  # noqa: E402
+from core.voices import Persona  # noqa: E402
 
 
 class _FakeStream:
@@ -27,7 +29,10 @@ def _out(monkeypatch, device_high_latency=0.0, **kw):
     monkeypatch.setattr(so.sd, "RawOutputStream", _FakeStream)
     monkeypatch.setattr(so.sd, "query_devices",
                         lambda *a, **k: {"default_high_output_latency": device_high_latency})
-    return so.SpeechOutput(**kw)
+    out = so.SpeechOutput(**kw)
+    # The edges of the stream are measured here, on a tone; what a voice does to it is in test_voice_style.py.
+    out._fx = VoiceFX(persona=Persona("plain", "", "", "", "", 1.0, "", ""))
+    return out
 
 
 def _pull(out, blocks, frames=480):

@@ -1,15 +1,19 @@
-"""Voice style: exact speed without a pitch change, robot blend, direction text."""
+"""The three voices: exact speed and pitch, a character that never clips, and one source for every caller."""
+import json
+
 import numpy as np
 import pytest
 
 from core import voice_style as vs
+from core import voices
 
 SR = 24_000
+PLAIN = voices.Persona("plain", "", "", "", "", 1.0, "", "")
 
 
-def _tone(f=220.0, secs=1.0):
+def _tone(f=220.0, secs=1.0, level=.4):
     t = np.arange(int(SR * secs)) / SR
-    return (0.4 * np.sin(2 * np.pi * f * t) * 32767).astype(np.int16).tobytes()
+    return (level * np.sin(2 * np.pi * f * t) * 32767).astype(np.int16).tobytes()
 
 
 def _run(fx, pcm, chunk=2400):
@@ -24,58 +28,97 @@ def _peak_hz(pcm):
 
 
 @pytest.fixture(autouse=True)
-def style():
+def fresh():
     vs.set_live(**vs.DEFAULTS)
+    voices.use("jarvis")
     yield
     vs.set_live(**vs.DEFAULTS)
+    voices.use("jarvis")
 
 
-def test_defaults_are_a_bit_exact_bypass():
-    fx = vs.VoiceFX()
-    pcm = _tone()
-    assert _run(fx, pcm) == pcm and not fx.active
+def test_there_are_exactly_three_and_each_is_complete():
+    from core.win.parts import SPEAKERS
+    assert list(voices.ALL) == ["jarvis", "edith", "ultron"]
+    for p in voices.ALL.values():
+        assert p.kokoro in SPEAKERS and p.gemini and p.direction and p.hello
+        assert (voices.SAMPLES / f"{p.id}.pcm").stat().st_size > SR * 2 * 3
+    assert len({p.gemini for p in voices.ALL.values()}) == len({p.kokoro for p in voices.ALL.values()}) == 3
+
+
+@pytest.mark.parametrize("saved, want", [("", "jarvis"), (None, "jarvis"), ("Algieba", "jarvis"), ("Puck", "jarvis"),
+                                         ("Kore", "edith"), ("ultron", "ultron"), ("E.D.I.T.H.", "edith"), ("ULTRON", "ultron")])
+def test_whatever_was_saved_before_maps_to_one_of_them(saved, want):
+    assert voices.find(saved).id == want
+
+
+def test_the_choice_is_kept_and_used_at_once(tmp_path, monkeypatch):
+    from memory import config_manager as cm
+    f = tmp_path / "api_keys.json"
+    f.write_text(json.dumps({"voice_name": "Fenrir", "keep": 1}), encoding="utf-8")
+    monkeypatch.setattr(cm, "CONFIG_FILE", f)
+    assert cm.get_voice() == "jarvis"
+    cm.save_voice("ultron")
+    assert cm.get_voice() == voices.get().id == "ultron"
+    assert json.loads(f.read_text(encoding="utf-8"))["keep"] == 1
+
+
+def test_each_voice_is_directed_differently():
+    said = {p.id: voices.delivery(p) for p in voices.ALL.values()}
+    assert "Received Pronunciation" in said["jarvis"] and "American" in said["edith"] and "menacing" in said["ultron"]
+    assert "never threaten" in said["ultron"]
+
+
+def test_a_plain_voice_at_normal_speed_is_untouched():
+    out = np.frombuffer(_run(vs.VoiceFX(persona=PLAIN), _tone()), np.int16).astype(int)
+    assert np.abs(out - np.frombuffer(_tone(), np.int16)).max() <= 1
 
 
 @pytest.mark.parametrize("speed", [0.8, 1.25, 1.4])
 def test_speed_changes_duration_not_pitch(speed):
-    vs.set_live(speed=speed)
-    out = _run(vs.VoiceFX(), _tone(secs=2.0))
-    ratio = (len(out) / 2) / (2.0 * SR)
-    assert abs(ratio - 1 / speed) < 0.06                    # duration scales by 1/speed
-    assert abs(_peak_hz(out) - 220.0) < 6                     # ...and the pitch stays put
+    out = _run(vs.VoiceFX(persona=PLAIN, speed=speed), _tone(secs=2.0))
+    assert abs(len(out) / 2 / (2.0 * SR) - 1 / speed) < 0.06
+    assert abs(_peak_hz(out) - 220.0) < 6
 
 
-def test_stretch_keeps_the_level():
-    vs.set_live(speed=1.25)
-    out = np.frombuffer(_run(vs.VoiceFX(), _tone(secs=2.0)), np.int16).astype(np.float32)
-    mid = out[SR // 4: -SR // 4]
-    assert 0.3 * 32767 < np.abs(mid).max() < 0.5 * 32767
+def test_ultron_is_deeper_and_no_slower():
+    out = _run(vs.VoiceFX(persona=voices.ULTRON), _tone(secs=2.0))
+    assert abs(_peak_hz(out) - 220 * voices.ULTRON.sound.pitch) < 5
+    assert abs(len(out) / 2 / SR - 2.0) < .25
 
 
-def test_robot_blends_and_stays_bounded():
-    pcm = _tone()
-    vs.set_live(robotic=100)
-    out = np.frombuffer(_run(vs.VoiceFX(), pcm), np.int16)
-    assert not np.array_equal(out, np.frombuffer(pcm, np.int16))
-    assert np.abs(out).max() < 32767
+@pytest.mark.parametrize("who", list(voices.ALL))
+def test_no_voice_ever_clips_and_no_chunk_size_changes_it(who):
+    loud = _tone(150, 1.0, 1.0)
+    a = np.frombuffer(_run(vs.VoiceFX(persona=voices.ALL[who]), loud, 960), np.int16)
+    b = np.frombuffer(_run(vs.VoiceFX(persona=voices.ALL[who]), loud, 7000), np.int16)
+    assert np.abs(a).max() < 32767 * .995
+    n = min(a.size, b.size)
+    assert abs(a.size - b.size) < 8 and np.abs(a[:n].astype(int) - b[:n]).max() < 40       # no seams
+
+
+def test_a_change_of_voice_is_heard_on_the_next_chunk():
+    fx = vs.VoiceFX()
+    fx.process(_tone(secs=.2))
+    voices.use("ultron")
+    fx.process(_tone(secs=.2))
+    assert fx._who is voices.ULTRON
 
 
 def test_reset_drops_state_for_an_interrupt():
-    vs.set_live(speed=1.3)
-    fx = vs.VoiceFX()
+    fx = vs.VoiceFX(persona=voices.ULTRON)
     fx.process(_tone(secs=0.5))
     fx.reset()
     assert fx.flush() == b""
 
 
-def test_limits_are_enforced():
-    s = vs.set_live(speed=9, passion=-5, robotic=300, accent=50)
-    assert s["speed"] == 1.4 and s["passion"] == 0 and s["robotic"] == 100
+def test_limits_are_enforced_and_old_sliders_are_ignored():
+    assert vs.set_live(speed=9, robotic=100, accent=3) == {"speed": 1.4}
 
 
-def test_direction_follows_passion_and_accent():
-    calm = vs.delivery({**vs.DEFAULTS, "passion": 5, "accent": 0})
-    hot = vs.delivery({**vs.DEFAULTS, "passion": 95, "accent": 100})
-    assert "deadpan" in calm and "neutral" in calm
-    assert "passionate" in hot and "strong" in hot and "Received Pronunciation" in hot
-    assert "Received Pronunciation" in vs.delivery(vs.DEFAULTS)     # today's JARVIS
+def test_local_speech_is_not_sped_up_twice():
+    from core.voice.session import LocalSession
+
+    class Host:
+        declarations = staticmethod(list)
+    s = LocalSession(Host(), {"voice_name": "ultron", "voice_style": {"speed": 1.3}})
+    assert (s.voice.voice, s.voice.speed) == (voices.ULTRON.kokoro, voices.ULTRON.rate)

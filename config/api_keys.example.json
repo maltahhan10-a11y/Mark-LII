@@ -9,7 +9,7 @@
     "ui_color": "",
     "theme": "system",
     "orb_style": "reactor",
-    "voice_name": "",
+    "voice_name": "jarvis",
     "orb_pos": [],
     "camera_index": 0,
     "gestures_enabled": true,

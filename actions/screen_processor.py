@@ -35,7 +35,7 @@ except ImportError:
     _PIL = False
 
 from core.lazy_import import genai, genai_types as gtypes
-from core import live_config, models
+from core import live_config, models, voices
 
 def _base_dir() -> Path:
     if getattr(sys, "frozen", False):
@@ -344,7 +344,7 @@ class _VisionSession:
             speech_config=gtypes.SpeechConfig(
                 voice_config=gtypes.VoiceConfig(
                     prebuilt_voice_config=gtypes.PrebuiltVoiceConfig(
-                        voice_name="Charon"
+                        voice_name=voices.get().gemini
                     )
                 )
             ),

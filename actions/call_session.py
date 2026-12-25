@@ -24,7 +24,7 @@ import numpy as np
 import sounddevice as sd
 from core.lazy_import import genai, genai_types as gtypes
 
-from core import audio_devices, live_config, models
+from core import audio_devices, live_config, models, voices
 
 SEND_RATE = 16_000       # what Live wants from a microphone
 RECV_RATE = 24_000       # what Live returns
@@ -35,14 +35,6 @@ CHUNK = 1_024
 _GOODBYE = re.compile(
     r"\b(goodbye|bye now|bye bye|talk (?:to you )?later|have a good (?:day|night)|"
     r"take care|thanks,? bye|that'?s all)\b", re.I)
-
-
-def _voice() -> str:
-    try:
-        from core.voice import get_voice
-        return get_voice()
-    except Exception:
-        return "Charon"
 
 
 def run(display: str, purpose: str, player=None, timeout: float = 300.0) -> str:
@@ -99,7 +91,7 @@ async def _session(prompt, mic, spk, box, stop, timeout, log) -> None:
         system_instruction=prompt,
         speech_config=gtypes.SpeechConfig(
             voice_config=gtypes.VoiceConfig(
-                prebuilt_voice_config=gtypes.PrebuiltVoiceConfig(voice_name=_voice())
+                prebuilt_voice_config=gtypes.PrebuiltVoiceConfig(voice_name=voices.get().gemini)
             )
         ),
     )

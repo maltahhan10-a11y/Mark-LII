@@ -2348,15 +2348,15 @@ class JarvisLive:
         )
 
         # How the voice actually sounds. The prebuilt voice supplies the
-        # timbre; everything that makes it read as JARVIS rather than a
-        # generic assistant -- the accent, the unhurried cadence, the
-        # deadpan -- is direction, and the native-audio model does take
+        # timbre; the accent, the cadence and the manner of the chosen voice
+        # (core/voices.py) are direction, and the native-audio model does take
         # direction. Kept separate from the personality prompt because it
         # governs delivery, not content, and because it has to bend around
         # the language rule below: the accent applies to English, the
         # restraint applies in every language.
-        from core import voice_style as _vs
-        delivery_ctx = _vs.delivery()          # passion + accent sliders (Settings)
+        from core import voices as _voices
+        voice = _voices.use(get_voice())
+        delivery_ctx = _voices.delivery(voice)
 
         # The interface is an orb, not a window. Say so, so the assistant does
         # not describe a dashboard the user cannot see.
@@ -2408,7 +2408,7 @@ class JarvisLive:
             speech_config=types.SpeechConfig(
                 voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                        voice_name=get_voice()
+                        voice_name=voice.gemini
                     )
                 )
             ),

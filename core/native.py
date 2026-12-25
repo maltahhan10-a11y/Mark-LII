@@ -263,7 +263,7 @@ _parts_lock = threading.Lock()
 
 
 def part(job: str) -> Part:
-    from core import models
+    from core import models, voices
     with _parts_lock:
         if job not in _parts and sys.platform == "win32":
             from core.win import parts
@@ -271,7 +271,7 @@ def part(job: str) -> Part:
         if job not in _parts:
             cfg = models.config()
             options = {"ears": ("--model", str(cfg.get("ears_model") or "ultra")),
-                       "voice": ("--voice", str(cfg.get("local_voice") or "bm_george"))}.get(job, ())
+                       "voice": ("--voice", voices.get().kokoro)}.get(job, ())
             _parts[job] = Part(job, options)
         return _parts[job]
 

@@ -24,7 +24,7 @@ from types import SimpleNamespace as NS
 from rapidfuzz import fuzz
 
 from config import for_this_machine
-from core import about, native
+from core import about, native, voices
 from core.commands import answer, context, direct, log, picker, router, words
 from core.commands.addressed import Window, for_jarvis, named, strip_name
 from core.voice import ears as ears_mod
@@ -78,7 +78,7 @@ class Voice:
         if not text or turn != self.turn:
             return turn == self.turn
         self.recent = (self.recent + " " + text)[-500:]
-        kept = phrases.kept(text, self.voice) if self.speed == 1.0 else None
+        kept = phrases.kept(text, self.voice, self.speed)
         words = _content(output_transcription=text)          # the words go up as the sound of them starts
         if kept:
             self._emit(_reply(data=kept))
@@ -139,8 +139,8 @@ class LocalSession:
         self.window = Window(seconds=float(cfg.get("follow_up_seconds") or 8.0))
         self._out: asyncio.Queue | None = None
         self._loop = None
-        self.voice = Voice(self._emit, str(cfg.get("local_voice") or "bm_george"),
-                           max(0.7, min(1.4, float((cfg.get("voice_style") or {}).get("speed") or 1.0))))
+        me = voices.find(cfg["voice_name"]) if cfg.get("voice_name") else voices.get()
+        self.voice = Voice(self._emit, me.kokoro, me.rate)     # the speed setting is applied once, at the speaker
         self.ears = ears_mod.Ears(self._heard, self._partial, hear=self._hear)
         self.router = router.Router(self._tool, host.declarations, self._progress, self._speak_now)
         self._work: queue.Queue = queue.Queue()
@@ -216,7 +216,7 @@ class LocalSession:
             except Exception as exc:
                 print(f"[Local] {what}: {exc}")
         # Side by side: the model takes longest to load, and the first question should not wait for the voice as well.
-        for what, go in (("voice", lambda: (native.part("voice").start(240), phrases.make(self.voice.voice))),
+        for what, go in (("voice", lambda: (native.part("voice").start(240), phrases.make(self.voice.voice, self.voice.speed))),
                          ("commands", lambda: direct.match("open notes")),        # reads the lists of programs and notes
                          ("brain", lambda: (picker.backend().warm(), answer.warm()))):
             threading.Thread(target=one, args=(what, go), daemon=True, name=f"warm-{what}").start()

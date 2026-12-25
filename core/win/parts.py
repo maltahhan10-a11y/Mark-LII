@@ -43,8 +43,7 @@ FILES = {
               "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634", 3350),
 }
 RATE = 24_000
-SPEAKERS = {"af_heart": 3, "af_bella": 2, "af_nicole": 6, "af_sarah": 9, "am_adam": 11, "am_michael": 16, "bf_alice": 20,
-            "bf_emma": 21, "bf_isabella": 22, "bf_lily": 23, "bm_daniel": 24, "bm_fable": 25, "bm_george": 26, "bm_lewis": 27}
+SPEAKERS = {"af_river": 8, "am_onyx": 17, "bm_george": 26}       # the three core/voices.py uses
 _THREADS = max(2, min(6, (os.cpu_count() or 4) // 2))
 
 
@@ -236,12 +235,14 @@ def clauses(text: str, least: int = 24, first: int = 9) -> list[str]:
 
 
 class Voice(_Part):
+    _american = False                                # which English its dictionary is
+
     def _open(self):
         import sherpa_onnx as so
         d = _home("voice")
         c = so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(kokoro=so.OfflineTtsKokoroModelConfig(
             model=str(d / "model.onnx"), voices=str(d / "voices.bin"), tokens=str(d / "tokens.txt"),
-            data_dir=str(d / "espeak-ng-data"), lexicon=str(d / "lexicon-gb-en.txt")), num_threads=_THREADS), max_num_sentences=1)
+            data_dir=str(d / "espeak-ng-data"), lexicon=str(d / f"lexicon-{'us' if self._american else 'gb'}-en.txt")), num_threads=_THREADS), max_num_sentences=1)
         tts = so.OfflineTts(c)
         tts.generate("Ready.", sid=SPEAKERS["bm_george"], speed=1.0)
         return tts
@@ -250,10 +251,19 @@ class Voice(_Part):
         self.start()
         return {"ok": True}
 
+    def start(self, wait_s: float = 45.0, voice: str = "") -> None:
+        """One dictionary is loaded at a time, so a voice with the other accent opens the model again."""
+        from core import voices
+        american = (voice or voices.get().kokoro).startswith("a")
+        with self._lock:
+            if american != self._american:
+                self._it, self._american = None, american
+            super().start(wait_s)
+
     def stream(self, op: str, timeout: float = 20.0, text: str = "", voice: str = "", speed: float = 1.0, **_kw):
         """(head, 24 kHz int16) as it is made. Closing the generator stops the work."""
         from core.native import Unavailable
-        self.start()
+        self.start(voice=voice)
         out: queue.Queue = queue.Queue()
         halt = threading.Event()
         sid = SPEAKERS.get(voice, SPEAKERS["bm_george"])

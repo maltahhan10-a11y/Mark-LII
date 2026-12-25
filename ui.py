@@ -1181,6 +1181,47 @@ class AccentPicker(QWidget):
         self.picked.emit(colour)
 
 
+class VoiceRow(QWidget):
+    """One voice: its name, what it is like, and a button to hear it."""
+    picked = pyqtSignal(str)
+
+    def __init__(self, persona, parent=None):
+        super().__init__(parent)
+        from core import voices
+        from hub_cards import icon_button, label
+        self.id = persona.id
+        self.setObjectName("VoiceRow")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedHeight(54)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(f"{persona.title} voice")
+        h = QHBoxLayout(self); h.setContentsMargins(14, 0, 8, 0); h.setSpacing(12)
+        words = QVBoxLayout(); words.setSpacing(1)
+        words.addStretch()
+        words.addWidget(label(persona.title, 10, "WHITE", display=True))
+        words.addWidget(label(persona.about, 8.5, "TEXT_MED"))
+        words.addStretch()
+        h.addLayout(words, 1)
+        play = icon_button("play", f"Hear {persona.title}")
+        play.clicked.connect(lambda: voices.play_sample(persona))
+        h.addWidget(play)
+
+    def set_on(self, on: bool) -> None:
+        self.setStyleSheet(f"#VoiceRow {{ background: {C.PRI_GHO if on else C.PANEL}; border: 1px solid "
+                           f"{C.PRI if on else C.BORDER_A}; border-radius: 9px; }}"
+                           f"#VoiceRow:hover, #VoiceRow:focus {{ border-color: {C.PRI if on else C.BORDER_B}; }}")
+
+    def mouseReleaseEvent(self, e):
+        self.picked.emit(self.id)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.picked.emit(self.id)
+        else:
+            super().keyPressEvent(e)
+
+
 class CustomizeOverlay(QWidget):
     """Settings: name, look and voice on one tab, keys and switches on the other."""
 
@@ -1275,27 +1316,18 @@ class CustomizeOverlay(QWidget):
         self._orb0 = self._orb = "reactor" if reactor_view.wanted() else "minimal"
         self._build_parts(lay, button)
 
-        from memory.config_manager import (AVAILABLE_VOICES, DEFAULT_VOICE,
-                                            JARVIS_VOICES, OTHER_VOICES)
-        self._sel_voice   = (voice or DEFAULT_VOICE)
-        if self._sel_voice not in AVAILABLE_VOICES:
-            self._sel_voice = DEFAULT_VOICE
-        self._voice_btns: dict[str, QPushButton] = {}
+        from core import voices
+        self._sel_voice = voices.find(voice).id
         _section("Voice")
-        for names_, caption in ((JARVIS_VOICES, "Calm, British delivery"), (OTHER_VOICES, "Others")):
-            _caption(caption)
-            grid = QGridLayout(); grid.setSpacing(6)
-            for _i, _v in enumerate(names_):          # four to a row: every name readable
-                b = button(_v, h=30); b.setCheckable(True)
-                b.clicked.connect(lambda _=False, name=_v: self._on_voice_pick(name))
-                self._voice_btns[_v] = b
-                grid.addWidget(b, _i // 4, _i % 4)
-            for _c in range(4):
-                grid.setColumnStretch(_c, 1)
-            lay.addLayout(grid)
+        self._voice_rows: dict[str, VoiceRow] = {}
+        for p in voices.ALL.values():
+            r = VoiceRow(p)
+            r.picked.connect(self._on_voice_pick)
+            self._voice_rows[p.id] = r
+            lay.addWidget(r)
         self._refresh_voice_btns()
         lay.addSpacing(4)
-        self._build_voice_style(lay, label, button)
+        self._build_speed(lay, label)
         lay.addStretch()
 
         btn_row = QHBoxLayout(); btn_row.setSpacing(8); btn_row.setContentsMargins(0, 6, 8, 0)
@@ -1354,8 +1386,8 @@ class CustomizeOverlay(QWidget):
         self._refresh_voice_btns()
 
     def _refresh_voice_btns(self):
-        for name, b in self._voice_btns.items():
-            b.setChecked(name == self._sel_voice)
+        for name, r in self._voice_rows.items():
+            r.set_on(name == self._sel_voice)
 
     # ── the reactor's parts: copper, brass, steel, drum ────────────────────
     def _build_parts(self, lay, button) -> None:
@@ -1399,73 +1431,26 @@ class CustomizeOverlay(QWidget):
             self._parts[part] = chosen.name().lower()
             self._set_parts(self._parts)
 
-    # ── voice style: four compact sliders ─────────────────────────────────
-    # Speed and robotic change the audio on its way to the speaker, so they
-    # are live the moment the slider moves. Passion and accent are direction
-    # to the voice model and apply when the session is rebuilt on Apply.
-    _STYLE = (
-        ("speed", "Speed", 75, 140, lambda v: f"{v / 100:.2f}x"),
-        ("passion", "Expression", 0, 100, lambda v: ("Deadpan" if v <= 15 else "Calm" if v <= 40
-                                                     else "Warm" if v <= 70 else "Passionate")),
-        ("robotic", "Character", 0, 100, lambda v: "Human" if v <= 1 else f"Robotic {v}%"),
-        ("accent", "British accent", 0, 100, lambda v: ("Neutral" if v <= 10 else "Light" if v <= 40
-                                                        else "RP" if v <= 80 else "Strong")),
-    )
-
-    def _build_voice_style(self, lay, label, button) -> None:
+    def _build_speed(self, lay, label) -> None:
+        """How fast he talks. It changes the sound on its way to the speaker, so it is live as it moves."""
         from PyQt6.QtWidgets import QSlider
         from core import voice_style as vs
         self._style0 = vs.get()
-        hdr = QHBoxLayout()
-        hdr.addWidget(label("Delivery", 8.5, C.TEXT_MED))
-        hdr.addStretch()
-        for text, icon, fn in (("Test", "play", self._test_voice), ("Reset", "rotate-ccw", self._reset_style)):
-            b = button(text, "quiet", h=26, icon=icon); b.clicked.connect(fn)
-            hdr.addWidget(b)
-        lay.addLayout(hdr)
-        grid = QGridLayout(); grid.setHorizontalSpacing(24); grid.setVerticalSpacing(10)
-        self._style_sliders: dict = {}
-        for i, (key, name, lo, hi, fmt) in enumerate(self._STYLE):
-            cell = QVBoxLayout(); cell.setSpacing(2)
-            top = QHBoxLayout()
-            top.addWidget(label(name, 9, C.TEXT))
-            top.addStretch()
-            val = label("", 9, C.TEXT_MED)
-            top.addWidget(val)
-            cell.addLayout(top)
-            sl = QSlider(Qt.Orientation.Horizontal); sl.setRange(lo, hi); sl.setFixedHeight(20); sl.setStyleSheet(_slider_qss())
-            sl.setAccessibleName(name)
-            v0 = self._style0[key] * (100 if key == "speed" else 1)
-            sl.setValue(int(round(v0)))
-            val.setText(fmt(sl.value()))
-            sl.valueChanged.connect(lambda v, k=key, lab=val, f=fmt: self._style_moved(k, v, lab, f))
-            cell.addWidget(sl)
-            grid.addLayout(cell, i // 2, i % 2)
-            self._style_sliders[key] = sl
-        lay.addLayout(grid)
-
-    def _style_values(self) -> dict:
-        return {k: (sl.value() / 100 if k == "speed" else sl.value()) for k, sl in self._style_sliders.items()}
-
-    def _style_moved(self, key: str, v: int, lab, fmt) -> None:
-        lab.setText(fmt(v))
-        if key in ("speed", "robotic"):              # signal-side: live immediately
-            from core import voice_style as vs
-            vs.set_live(**{key: v / 100 if key == "speed" else v})
-
-    def _reset_style(self) -> None:
-        from core import voice_style as vs
-        for key, sl in self._style_sliders.items():
-            sl.setValue(int(round(vs.DEFAULTS[key] * (100 if key == "speed" else 1))))
-
-    def _test_voice(self) -> None:
-        """Hear speed/character now; passion/accent are heard after Apply."""
-        win = self.window()
-        cmd = getattr(win, "on_text_command", None)
-        if cmd:
-            threading.Thread(target=cmd, args=(
-                "Say exactly this one sentence and nothing else: 'Good evening, sir. All systems are "
-                "online, and I must say, it is a pleasure to be of service.'",), daemon=True).start()
+        top = QHBoxLayout()
+        top.addWidget(label("Speaking speed", 9, C.TEXT))
+        top.addStretch()
+        val = label("", 9, C.TEXT_MED)
+        top.addWidget(val)
+        lay.addLayout(top)
+        sl = self._speed = QSlider(Qt.Orientation.Horizontal)
+        sl.setRange(75, 140)
+        sl.setFixedHeight(20)
+        sl.setStyleSheet(_slider_qss())
+        sl.setAccessibleName("Speaking speed")
+        sl.setValue(round(self._style0["speed"] * 100))
+        val.setText(f"{sl.value() / 100:.2f}x")
+        sl.valueChanged.connect(lambda v: (val.setText(f"{v / 100:.2f}x"), vs.set_live(speed=v / 100)))
+        lay.addWidget(sl)
 
     def _cancel(self):
         from core import voice_style as vs
@@ -1478,10 +1463,7 @@ class CustomizeOverlay(QWidget):
 
     def _save(self):
         from core import voice_style as vs
-        style = vs.save(self._style_values())
-        self.style_needs_session = any(
-            abs(style[k] - self._style0[k]) > 0.5 for k in ("passion", "accent"))
-        self._style0 = dict(style)
+        self._style0 = vs.save({"speed": self._speed.value() / 100})
         name = self._name_input.text().strip() or "JARVIS"
         user = self._user_input.text().strip()
         if self._parts != self._parts_initial:
@@ -5210,20 +5192,8 @@ class MainWindow(QMainWindow):
         ov.on_controls_change = self._apply_control
         ov.on_controls_record = lambda on: setattr(self._hotkeys, "suspended", bool(on))
         ov.saved.connect(self._apply_name_update)
-        ov.saved.connect(lambda *_a, o=ov: self._after_style_save(o))
         ov.show()
         self._customize_overlay = ov
-
-    def _after_style_save(self, ov) -> None:
-        """Passion and accent are voice-model direction: rebuild the session so
-        they take effect (the same path a voice change uses)."""
-        if getattr(ov, "style_needs_session", False):
-            ov.style_needs_session = False
-            if time.monotonic() - getattr(self, "_voice_rebuilt_at", 0.0) < 2.0:
-                return                      # the voice change already reconnected, with the new style
-            self._log.append_log("SYS: Voice style updated, reconnecting the voice.")
-            if self.on_voice_change:
-                self.on_voice_change()
 
     def _preview_ui_color(self, hex_color: str):
         """Try an accent colour on the whole interface. Nothing is saved."""
@@ -5255,6 +5225,7 @@ class MainWindow(QMainWindow):
         # session so the new voice takes effect (it's fixed at connect time).
         voice_changed = False
         if voice:
+            from core import voices
             from memory.config_manager import get_voice, save_voice
             if voice != get_voice():
                 save_voice(voice)
@@ -5271,7 +5242,7 @@ class MainWindow(QMainWindow):
             if color_changed:
                 self._log.append_log("SYS: Accent colour changed.")
             if voice_changed:
-                self._log.append_log(f"SYS: Voice changed to {voice}.")
+                self._log.append_log(f"SYS: Voice changed to {voices.find(voice).title}.")
         except Exception as e:
             self._log.append_log(f"ERR: Settings not saved: {e}")
 
