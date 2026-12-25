@@ -285,10 +285,15 @@ def test_typed_requests_do_not_go_to_the_one_at_a_time_model(monkeypatch):
         seen.append(text)
     me._send_text = lambda text: (seen.append(text), _send_text(text))[1]
     me._several = lambda text, parts: main.JarvisLive._several(me, text, parts)
+    me._at_once, me._do_here = main.JarvisLive._at_once, lambda text: main.JarvisLive._do_here(me, text)
     main.JarvisLive._on_text_command(me, "open Safari and Notes and close Mail")                  # plain commands: done here, at once
     assert done.wait(5) and ran == [("open", "Safari"), ("open", "Notes"), ("close", "Mail")] and not seen
     main.JarvisLive._on_text_command(me, "open Safari and text Sarah that I'm late")              # one needs thought: Gemini gets the whole list
     assert "2 requests" in seen[0] and "1. open Safari" in seen[0] and "2. text Sarah that I'm late" in seen[0]
+    done.clear(); ran.clear(); seen.clear()
+    main.JarvisLive._on_text_command(me, "open Safari")                                          # one plain command: here too
+    assert done.wait(5) and ran == [("open", "Safari")] and not seen
+    assert not me._at_once(["text Sarah that I'm late"], alone=True) and not me._at_once(["what's the weather"], alone=True)
 
 
 def test_the_app_tool_takes_several_names(monkeypatch):

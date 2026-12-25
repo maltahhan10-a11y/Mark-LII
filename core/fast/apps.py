@@ -202,6 +202,29 @@ def _quit_windows(name: str) -> str:
     return f"Closed {name}."
 
 
+def place_app(name: str, side: str) -> str:
+    """A named app on the left or right half of the screen; opened first when it is not open."""
+    hit = find(name)
+    label = hit[0] if hit else name
+    if not WINDOWS:
+        said = open_app(label)
+        if not said.startswith("Opened"):
+            return said
+        time.sleep(0.6)
+        from actions.computer_settings import snap_left, snap_right
+        (snap_left if side == "left" else snap_right)()
+        return f"Put {label} on the {side}."
+    from core.win import windows
+    if _window(label) is None and not open_app(label).startswith("Opened"):
+        return f"{label} would not open."
+    end = time.monotonic() + 4
+    while (w := _window(label)) is None and time.monotonic() < end:
+        time.sleep(0.1)
+    if w is None:
+        return f"{label} is opening, but its window is not up yet. Say it again in a moment."
+    return f"Put {label} on the {side}." if windows.place(w.hwnd, side) else f"{label} would not move."
+
+
 def hide_app(name: str) -> str:
     hit = find(name)
     if WINDOWS:

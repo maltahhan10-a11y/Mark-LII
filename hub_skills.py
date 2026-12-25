@@ -108,6 +108,10 @@ CATALOGUE: tuple[tuple[str, str, str, str, str, tuple[str, ...]], ...] = (
      ("Lock my Mac", "Who's at my computer?")),
     ("voice_lock", "Voice lock", "audio-lines", "Personal", "Only your voice gets through to JARVIS.",
      ("Learn my voice", "Turn off voice lock")),
+    ("my_gestures", "Your own gestures", "hand", "Personal", "A hand sign that does what you tell it to.",
+     ("When I give a thumbs up, play my music", "What gestures do I have?")),
+    ("change_voice", "Voices", "audio-lines", "Personal", "J.A.R.V.I.S., E.D.I.T.H. or Ultron.",
+     ("Use the Ultron voice", "Switch to E.D.I.T.H.")),
     ("gesture_learn", "Teach gestures", "hand", "Personal", "Learns your hand gestures on the camera.",
      ("Learn my gestures", "Learn my pinch again")),
 

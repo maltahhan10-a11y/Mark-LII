@@ -540,6 +540,7 @@ class FloatingOrb(QWidget):
         # Gesture readiness
         self.hands_seen = 0
         self.hand_pose = ""
+        self.reading = ("", 0.0, 0.0, False)     # (gesture being read, how sure, how much of its hold is done, does it do anything)
         self._tint = 0.0
         self._pose_tint = 0.0
 
@@ -760,6 +761,13 @@ class FloatingOrb(QWidget):
             self._flare = 1.0           # a small greeting as the hand arrives
         self.hands_seen = int(hands)
         self.hand_pose = pose or ""
+
+    def set_reading(self, label: str, sure: float, held: float, does: bool) -> None:
+        """Which gesture the camera is reading, for the line under the orb."""
+        now = (label, float(sure), float(held), bool(does))
+        if now != self.reading:
+            self.reading = now
+            self.update()
 
     def push_log(self, text: str) -> None:
         """Feed one activity line to the expanded panel."""
@@ -1145,10 +1153,36 @@ class FloatingOrb(QWidget):
             return "Click me to type"
         return "Hand in view" if self.hands_seen else presence.word(self.state, self.muted)
 
+    def _paint_reading(self, p: QPainter, C, said: str) -> bool:
+        """The gesture being read, how sure that is, and its hold filling up. False when there is none to show."""
+        label, sure, held, does = self.reading
+        if not (self.hands_seen and label) or self.gesture_hint:
+            return False
+        p.setFont(_F(8.5, QFont.Weight.Medium))
+        m = p.fontMetrics()
+        share = f"{sure:.0%}"
+        w = min(ORB_SIZE - 4.0, max(118.0, m.horizontalAdvance(label) + m.horizontalAdvance("100%") + 46.0))
+        pill = QRectF((ORB_SIZE - w) / 2, ORB_SIZE + 5, w, 26)
+        self._surface(p, C, pill, 13)
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(_col(C.PRI if does else C.TEXT_DIM))
+        p.drawEllipse(QPointF(pill.x() + 14, pill.center().y()), 3, 3)
+        p.setPen(_col(C.TEXT))
+        room = pill.adjusted(24, 0, -12 - m.horizontalAdvance("100%"), 0)
+        p.drawText(room, Qt.AlignmentFlag.AlignVCenter, m.elidedText(label, Qt.TextElideMode.ElideRight, int(room.width())))
+        p.setPen(_col(C.TEXT_DIM))
+        p.drawText(pill.adjusted(0, 0, -12, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, share)
+        if held > 0:
+            line = QRectF(pill.x() + 13, pill.bottom() - 4, (pill.width() - 26) * min(1.0, held), 2)
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(_col(C.GREEN if held >= 1 else C.PRI)); p.drawRoundedRect(line, 1, 1)
+        return True
+
     def _paint_footer(self, p: QPainter, C) -> None:
         if self._hover < 0.35:
             p.setOpacity(1.0 - self._hover / 0.35)
             text = self._status_word()
+            if self._paint_reading(p, C, text):
+                p.setOpacity(1.0)
+                return
             p.setFont(_F(8.5, QFont.Weight.Medium))
             w = min(ORB_SIZE - 8.0, p.fontMetrics().horizontalAdvance(text) + 24.0)
             pill = QRectF((ORB_SIZE - w) / 2, ORB_SIZE + 6, w, 24)

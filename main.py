@@ -181,6 +181,7 @@ from actions.apple_native      import apple_native
 from actions.apple_reminders   import apple_reminders
 from actions.voice_lock        import voice_lock
 from actions.gesture_learn     import gesture_learn
+from actions.my_gestures       import change_voice, my_gestures
 from actions.improvise         import improvise
 from actions.screen_agent      import screen_agent
 from actions.face_id           import face_id
@@ -1229,6 +1230,34 @@ TOOL_DECLARATIONS = [
         }
     },
     {
+        "name": "my_gestures",
+        "description": (
+            "The user's own hand gestures: a sign made at the camera runs a command written in plain words. "
+            "add = bind a sign to a command ('when I give a thumbs up, play my music'). Signs known: point, three fingers, four fingers, "
+            "call me, rock on, thumbs up, thumbs down, swipe up, swipe down, wave, circle clockwise, circle the other way, tick, Z, triangle. "
+            "Any other sign: record opens the Gestures panel, where the user shows it. list, remove, on, off manage them. "
+            "To practise the built-in gestures use gesture_learn instead."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":  {"type": "STRING", "description": "add | list | remove | on | off | record"},
+                "gesture": {"type": "STRING", "description": "The sign, or the name the user gave it"},
+                "command": {"type": "STRING", "description": "For add: what to do, in the words the user would say to you"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "change_voice",
+        "description": "Switch your speaking voice. There are exactly three: jarvis, edith, ultron.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"voice": {"type": "STRING", "description": "jarvis | edith | ultron"}},
+            "required": ["voice"]
+        }
+    },
+    {
         "name": "gesture_learn",
         "description": (
             "Learn the user's hand gestures from the webcam, like voice_lock learns their voice. "
@@ -1930,6 +1959,8 @@ class JarvisLive:
         parts = compound.split(text)
         if len(parts) > 1:                      # the small model takes one request at a time: it would do the first and drop the rest
             return self._several(text, parts)
+        if self._at_once(parts, alone=True):    # typed, or one of the user's gestures: nothing to think about, so nobody is asked
+            return self._do_here(text)
         if (_LOCAL_FIRST or self.session is None) and self._try_local(text):
             return
         if self.session is None:                # offline, and not something the local model is sure of
@@ -1965,11 +1996,35 @@ class JarvisLive:
                 print(f"[LocalBrain] unavailable ({exc})")
         when_quiet(load, name="LocalBrain", need_gb=4.0)
 
+    @staticmethod
+    def _at_once(parts: list[str], alone: bool = False) -> bool:
+        """Is every one of these a plain command that can be carried out here? Not when one of them needs a spoken yes
+        (the session that would hear it is Gemini's), and, for one on its own, not when an answer has to be said."""
+        from core import turn_guard
+        from core.commands import direct, prepare, registry
+        for p in parts:
+            if (m := direct.match(p)) is None:
+                return False
+            skill = registry.get(m.skill)
+            if turn_guard._in(turn_guard.FINAL, *prepare.ready(*skill.call(m.args), p)) or (alone and skill.reply != "sound"):
+                return False
+        return bool(parts)
+
+    def _do_here(self, text: str) -> None:
+        def go() -> None:
+            from core.commands.router import Router
+            from core.remote.orders import listed
+            from core.voice.host import Host
+            host = Host(self, TOOL_DECLARATIONS)
+            out = Router(host.run_tool, host.declarations, host.progress).handle(text)
+            self.ui.write_log("JARVIS: " + (listed(out.parts) if out.parts else str(out.say or out.detail or "Done.")))
+            self.ui.set_state("LISTENING")
+        threading.Thread(target=go, daemon=True, name="typed").start()
+
     def _several(self, text: str, parts: list[str]) -> None:
         """Several requests typed at once while the voice is Gemini's. When every one of them is a plain command it is done
         here, in order, at once; otherwise Gemini gets the list, numbered, so that none is missed."""
-        from core.commands import direct
-        if not all(direct.match(p) for p in parts):
+        if not self._at_once(parts):
             if self.session is None:
                 self.ui.write_log("SYS: Not connected, so I couldn't act on that. Try again in a moment.")
                 return
@@ -1978,15 +2033,7 @@ class JarvisLive:
             asyncio.run_coroutine_threadsafe(self._send_text(say), self._loop)
             return
 
-        def go() -> None:
-            from core.commands.router import Router
-            from core.remote.orders import listed
-            from core.voice.host import Host
-            host = Host(self, TOOL_DECLARATIONS)
-            out = Router(host.run_tool, host.declarations, host.progress).handle(text)
-            self.ui.write_log("JARVIS: " + (listed(out.parts) if out.parts else str(out.say or "Done.")))
-            self.ui.set_state("LISTENING")
-        threading.Thread(target=go, daemon=True, name="several").start()
+        self._do_here(text)
 
     def _try_local(self, text: str) -> bool:
         """Run `text` locally if the small model is confident. True if handled.
@@ -2372,11 +2419,12 @@ class JarvisLive:
             "the hub otherwise, an open palm swiped sideways hides the hub, a "
             "pinch-tap wakes you, a palm pushed at the camera stops you, a "
             "pinch-drag moves the orb, pinching with BOTH hands and pulling them "
-            "apart or pushing them together makes the orb bigger or smaller, one "
-            "raised finger dragged up or down "
-            "changes the volume, and two raised fingers change screen "
-            "brightness. Those two adjust the machine directly without going "
-            "through you, so do not narrate them. Say 'hide' to put the orb away and 'show' to bring it back, "
+            "apart or pushing them together makes the orb bigger or smaller, two "
+            "fingers and the thumb turned like a knob change the volume, and two "
+            "raised fingers slid up or down change screen brightness. Those two "
+            "adjust the machine directly without going "
+            "through you, so do not narrate them. The user can add gestures of "
+            "their own (my_gestures). Say 'hide' to put the orb away and 'show' to bring it back, "
             "and ask for a specific part of the hub — the logs, system "
             "monitor, memory, plugins, audio devices, settings — to open it "
             "straight onto that section.\n\n"
@@ -2759,6 +2807,14 @@ class JarvisLive:
 
             elif name == "improvise":
                 r = await loop.run_in_executor(None, lambda: improvise(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "my_gestures":
+                r = await loop.run_in_executor(None, lambda: my_gestures(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "change_voice":
+                r = await loop.run_in_executor(None, lambda: change_voice(parameters=args, player=self.ui))
                 result = r or "Done."
 
             elif name == "gesture_learn":

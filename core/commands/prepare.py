@@ -1,6 +1,7 @@
 """Between a checked skill call and its tool: spoken values become the exact ones tools want."""
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 
 from core.fast import when
@@ -9,7 +10,6 @@ from core.fast import when
 def stamp(words: str, now: datetime | None = None) -> str | None:
     """"tomorrow at 6" -> "2026-12-17 18:00"; None when there is no date or time in it."""
     now = now or datetime.now()
-    import re
     if re.fullmatch(r"\d{4}-\d\d-\d\d(?:[ T]\d\d:\d\d)?", words.strip()):
         return words.strip().replace("T", " ")
     if m := re.search(r"\bin\b.*\b(?:minute|hour)s?\b", words, re.I):
@@ -19,6 +19,8 @@ def stamp(words: str, now: datetime | None = None) -> str | None:
     cut = when.STARTS.sub(" ", words)                # so "10 january" is not read as ten o'clock
     has_time = re.search(r"\d|\b(?:noon|midnight|o'?clock|am|pm|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b", cut, re.I)
     t = when.clock(cut, now if d is None or d == now.date() else None) if has_time else None
+    if t and 1 <= t[0] < 12 and re.search(r"\b(?:tonight|evening)\b", words, re.I):
+        t = (t[0] + 12, t[1])                        # "tonight at 9", said in the morning
     if t is None and re.search(r"\b(?:tonight|this evening)\b", words, re.I):
         t = (20, 0)
     if t is None and re.search(r"\bmorning\b", words, re.I):
@@ -42,7 +44,16 @@ def ready(tool: str, args: dict, said: str = "") -> tuple[str, dict]:
     for k in ("destination", "place", "city"):
         if isinstance(a.get(k), str):
             a[k] = _city(a[k])
-    if tool == "apple_reminders" and act == "add":
+    if tool == "computer_settings" and act in ("mute", "dark_mode", "toggle_wifi"):
+        # Each of these has two directions, and which one is in the words: "unmute", "light mode", "turn the Wi-Fi on".
+        off, on = bool(re.search(r"\boff\b", said, re.I)), bool(re.search(r"\bon\b", said, re.I))
+        if act == "mute" and (re.search(r"\bunmute\b", said, re.I) or (on and re.search(r"\b(?:sound|audio)\b", said, re.I))):
+            a["action"] = "unmute"
+        elif act == "dark_mode" and "toggle" not in said.lower() and re.search(r"\b(?:dark|light)\b", said, re.I):
+            a["value"] = "dark" if bool(re.search(r"\bdark\b", said, re.I)) != off else "light"
+        elif act == "toggle_wifi" and on != off:
+            a["value"] = "on" if on else "off"
+    elif tool == "apple_reminders" and act == "add":
         due = stamp(str(a.pop("due", "") or said))
         if due:
             a["due"] = due

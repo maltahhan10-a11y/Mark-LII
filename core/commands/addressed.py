@@ -11,6 +11,7 @@ import re
 import time
 
 NAME = re.compile(r"\b(?:j|ch|dj|g)[aeou]r+[vw][aeiou]s*\b", re.I)        # jarvis, jervis, garvis, jarvas
+_HIS = re.compile(r"(?:(?<=[a-z] )(?=j[ae]rvis(?:'s)? (?:voice|settings)\b)|(?<=voice to )|(?<=voice back to )|(?<=talk like )|(?<=sound like ))(j[ae]rvis)\b", re.I)
 FOLLOW_UP_S = 8.0                                                        # after a command or an answer
 
 # Openings of a statement...
@@ -29,10 +30,12 @@ _DOES = re.compile(r"^what does (?:the|this|that|your) .* (?:feature|thing|butto
 
 def strip_name(text: str) -> str:
     """Without "hey Jarvis," at either end, or "please" and the like around it."""
-    s = NAME.sub("\u0001", str(text or ""))
+    s = str(text or "")
+    s = _HIS.sub("\u0002", s)                        # "use the Jarvis voice" is about him, not to him
+    s = NAME.sub("\u0001", s)
     s = re.sub(r"\b(?:hey|hi|okay|ok|yo|hello)\W*\u0001", "\u0001", s, flags=re.I)
     s = re.sub(r"\s*,?\s*\u0001\s*[,.!]?\s*", " ", s)
-    return " ".join(s.split()).strip(" ,.")
+    return " ".join(s.replace("\u0002", "jarvis").split()).strip(" ,.")
 
 
 def named(text: str) -> bool:

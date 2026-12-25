@@ -77,6 +77,12 @@ def read(p: np.ndarray) -> tuple[str, float]:
     return ("" if name == "none" or e[i] < SURE else name), float(e[i])
 
 
+def typical(name: str) -> np.ndarray:
+    """(21, 2): what this shape usually looks like, from the wrist in hand sizes. For drawing it."""
+    m = _net()
+    return m["typical"][list(m["labels"]).index(name)]
+
+
 # ── shapes the user recorded ─────────────────────────────────────────────────
 
 _WEIGHT = np.ones(21, np.float32)

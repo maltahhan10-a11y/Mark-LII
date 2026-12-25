@@ -2426,6 +2426,8 @@ class MainWindow(QMainWindow):
     _aim_sig        = pyqtSignal(object)     # where the hand is, or None
     _dial_sig       = pyqtSignal(str, int)   # (volume|brightness, +1/-1)
     _dial_fb_sig    = pyqtSignal(str)        # dial feedback, from its worker
+    _reading_sig    = pyqtSignal(object)     # core.my_gestures.Reading, when it changes
+    _mine_sig       = pyqtSignal(object)     # one of the user's own gestures was made
     _hand_sig       = pyqtSignal(int, str)   # (hands seen, pose) — gesture readiness
     _marks_sig      = pyqtSignal(list)       # annotations to draw on screen — from a tool thread
     _hold_sig       = pyqtSignal(str, bool)  # (held gesture, active) — e.g. fist-mute
@@ -2583,10 +2585,10 @@ class MainWindow(QMainWindow):
             on_put=self._put_command, on_run=self._palette_ask,
             plugins=lambda: (self.get_plugins() if callable(self.get_plugins) else []))
         self._hud_cam_stack.addWidget(self._skills_view)
-        # 10 = AGENT TEAM, 11 = RESULTS, 12 = LOGS, 13 = FILES: each is made the
+        # 10 = AGENT TEAM, 11 = RESULTS, 12 = LOGS, 13 = FILES, 14 = GESTURES: each is made the
         # first time it is opened, and costs nothing until then.
         self._command_view = None                # agent_team puts its mission on it
-        for _ in range(4):
+        for _ in range(5):
             self._hud_cam_stack.addWidget(QWidget())
         self._tasks_running = 0
         self._view_index = 0
@@ -2646,6 +2648,8 @@ class MainWindow(QMainWindow):
         self._dial_sig.connect(self._on_gesture_dial)
         self._dial_fb_sig.connect(self._on_dial_feedback)
         self._hand_sig.connect(self._on_hand_state)
+        self._reading_sig.connect(self._on_reading)
+        self._mine_sig.connect(self._on_own_gesture)
         self._hold_sig.connect(self._on_gesture_hold)
         self._resize_sig.connect(self._on_gesture_resize)
         self._sleep_sig.connect(self._apply_sleep)
@@ -2870,6 +2874,7 @@ class MainWindow(QMainWindow):
         ("tasks",     "Tasks",     "What is running, and what just ran"),
         ("screen",    "Screen",    "The desktop as Jarvis sees it"),
         ("camera",    "Holo Desk", "You, your hands, and displays you open with gestures"),
+        ("gestures",  "Gestures",  "What the camera reads, and gestures of your own"),
         ("globe",     "Globe",     "Live Earth: aircraft, earthquakes, the ISS"),
         ("command",   "Agent Team", "Agents, their missions and how far they are"),
         ("skills",    "Skills",    "Everything Jarvis can do, with phrases to try"),
@@ -2917,7 +2922,7 @@ class MainWindow(QMainWindow):
         self._close_section_overlays()
 
         if name in ("screen", "camera", "tasks", "telemetry", "globe", "sketch", "planner", "skills", "command", "content",
-                    "logs", "files"):
+                    "logs", "files", "gestures"):
             self._spotlight.hide()
             if name == "content":
                 self._content_panel.hide()       # the page has it, larger
@@ -3724,6 +3729,8 @@ class MainWindow(QMainWindow):
             on_hand=lambda at: self._aim_sig.emit(at),
             on_dial=lambda kind, direction: self._dial_sig.emit(kind, direction),
             on_presence=lambda n, pose: self._hand_sig.emit(n, pose),
+            on_reading=self._reading_sig.emit,
+            on_mine=self._mine_sig.emit,
             on_hold=lambda name, active: self._hold_sig.emit(name, bool(active)),
             on_resize=lambda ratio: self._resize_sig.emit(float(ratio)),
         )
@@ -3960,6 +3967,26 @@ class MainWindow(QMainWindow):
             self._reticle_key = key
             self.orb._js(f"window.orb && window.orb.setHands({key[0]}, {json.dumps(bool(pose))})")
 
+    def _on_reading(self, r) -> None:
+        """What the hand is being read as, for the words under the orb. GUI thread, and only when it changes."""
+        self.orb.set_reading(r.label, r.sure, r.held, bool(r.command) or r.key == r.label)      # a built-in one is its own key
+        self.hud.hand_pose = r.label
+
+    def _on_own_gesture(self, g) -> None:
+        """One of the user's own gestures: do what it says, the same way as if it had been typed."""
+        if self._holo_active():
+            return                                   # hands drive the desk there
+        from core import guardian
+        if guardian.screen_is_locked():
+            return
+        self.orb.flash_gesture(f"{g.name}: {g.command}")
+        self._log.append_log(f"SYS: Gesture {g.name}: {g.command}")
+        page = self._page("gestures")
+        if page is not None:
+            page.stage.did(g.name, g.command)
+        if self.on_text_command:
+            threading.Thread(target=self.on_text_command, args=(g.command,), daemon=True).start()
+
     def _on_gesture_dial(self, kind: str, direction: int) -> None:
         """A finger-dial step. Hand it to the worker and return immediately —
         applying it shells out, and this is the GUI thread."""
@@ -3991,7 +4018,7 @@ class MainWindow(QMainWindow):
     VIEWS = (("reactor", "Overview", 0), ("screen", "Screen", 2), ("camera", "Holo Desk", 3), ("tasks", "Tasks", 4),
              ("telemetry", "System", 5), ("globe", "Globe", 6), ("sketch", "Sketchlab", 7), ("planner", "Planner", 8),
              ("skills", "Skills", 9), ("command", "Agent Team", 10), ("content", "Results", 11), ("logs", "Logs", 12),
-             ("files", "Files", 13))
+             ("files", "Files", 13), ("gestures", "Gestures", 14))
 
     def _make_page(self, name: str) -> QWidget:
         import hub_pages
@@ -4004,6 +4031,9 @@ class MainWindow(QMainWindow):
             return hub_pages.ResultsPage(self._results)
         if name == "logs":
             return hub_pages.LogsPage(self._log.lines)
+        if name == "gestures":
+            from hub_gestures import GesturesPage
+            return GesturesPage(lambda: self._gesture_engine, lambda text: self.on_text_command and self.on_text_command(text))
         return hub_pages.FilesPage(self._drop_zone, lambda: self._files, self._palette_ask)
 
     def _page(self, name: str) -> QWidget | None:
@@ -4026,7 +4056,7 @@ class MainWindow(QMainWindow):
                        "alarms": "planner", "routines": "planner", "schedule": "planner", "help": "skills",
                        "abilities": "skills", "results": "content", "phone": "remote", "activity": "logs",
                        "agents": "command", "team": "command", "agent team": "command", "command center": "command",
-                       "map": "globe", "sketchlab": "sketch", "preferences": "settings"}
+                       "map": "globe", "sketchlab": "sketch", "gesture": "gestures", "my gestures": "gestures", "hand gestures": "gestures", "preferences": "settings"}
 
     def _build_view_strip(self, stack: QWidget) -> QWidget:
         wrap = QWidget()
@@ -5229,6 +5259,7 @@ class MainWindow(QMainWindow):
             from memory.config_manager import get_voice, save_voice
             if voice != get_voice():
                 save_voice(voice)
+                voices.use(voice)
                 voice_changed = True
 
         try:

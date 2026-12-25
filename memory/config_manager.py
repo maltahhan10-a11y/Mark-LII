@@ -82,14 +82,14 @@ def get_voice() -> str:
 
 
 def save_voice(voice: str) -> None:
-    """Persist the choice and use it from the next word on."""
+    """Persist the choice. It is heard once the session is built again (voices.use)."""
     from core import voices
     ensure_config_dir()
     try:
         data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
-    data["voice_name"] = voices.use(voice).id
+    data["voice_name"] = voices.find(voice).id
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
 
 

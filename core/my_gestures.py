@@ -157,7 +157,7 @@ def known_as(words: str) -> str:
              "checkmark": "check", "z": "zed", "letter z": "zed", "circle": "circle_right", "clockwise circle": "circle_right",
              "anticlockwise circle": "circle_left", "counterclockwise circle": "circle_left", "pointing": "point", "one finger": "point",
              "3 fingers": "three", "4 fingers": "four"}
-    for cut in ("a ", "an ", "the ", "my "):
+    for cut in ("draw ", "a ", "an ", "the ", "my "):
         w = w.removeprefix(cut)
     w = w.removesuffix(" gesture").removesuffix(" sign").removesuffix(" with my finger").strip()
     if w in alias:

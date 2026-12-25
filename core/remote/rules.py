@@ -26,7 +26,7 @@ FREE: dict[str, set | None] = {
     "create_document": None, "blueprint": None, "model_3d": None, "make_diagram": None, "disk_map": None, "doc_studio": None, "find_files": None,
     "workout": None, "flashcards": None, "nutrition": None, "make_presentation": None, "weather_fx": None, "orb_skin": None, "reactor_show": None,
     "holo_feeds": None, "holo_lab": None, "holo_widgets": None, "orb_control": None, "hub_control": None, "undo": None, "manage_monitor": None,
-    "todoist_control": None, "apple_notes": None, "quick_link": None, "mac_app": {"open", "close", "quit", "list", "hide", ""}, "open_app": None,
+    "todoist_control": None, "apple_notes": None, "quick_link": None, "mac_app": {"open", "close", "quit", "list", "hide", "place", ""}, "open_app": None,
     "apple_reminders": {"add", "list", "complete", "search", "lists", ""},
     "apple_native": {"calendar_events", "calendar_create", "calendar_search", "mail_recent", "mail_unread", "mail_search", "mail_draft", "mail_mailboxes"},
     "imessage": {"latest", "read", "conversations", "list_contacts", "list_watches"}, "improvise": {"context", "propose", "cancel", "status"},
@@ -40,7 +40,7 @@ FREE: dict[str, set | None] = {
 BLOCKED: dict[str, set | None] = {
     "code_helper": {"run", "build", "auto", ""}, "dev_agent": None, "file_processor": {"run"}, "computer_control": None, "harness": None,
     "plugin_creator": None, "self_dev": {"apply", "restart", "propose", "rollback"}, "desktop_control": {"task"}, "guardian": {"unlock"},
-    "voice_lock": {"on", "off", "forget", "enroll"}, "face_id": None, "gesture_learn": None, "vision_search": None, "close_camera": None,
+    "voice_lock": {"on", "off", "forget", "enroll"}, "face_id": None, "gesture_learn": None, "my_gestures": None, "change_voice": None, "vision_search": None, "close_camera": None,
 }
 # These look at, click or type on the real screen.
 SCREEN = {"screen_agent", "screen_process", "highlight", "watch", "read_screen_text", "interpreter", "lecture", "sketchlab"}

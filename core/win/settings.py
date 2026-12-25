@@ -132,10 +132,10 @@ def sleep_display():
     system.display_off()
 
 
-def dark_mode():
-    system.set_dark_mode(None)
+def dark_mode(want: str = ""):
+    system.set_dark_mode({"dark": True, "light": False}.get(want))
 
 
-def toggle_wifi():
-    if not system.set_radio("wifi"):
+def toggle_wifi(want: str = ""):
+    if not system.set_radio("wifi", {"on": True, "off": False}.get(want)):
         raise RuntimeError("this PC has no Wi-Fi adapter")

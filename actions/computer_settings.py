@@ -580,11 +580,11 @@ def open_run():
     if _OS == "Windows":
         pyautogui.hotkey("win", "r")
 
-def dark_mode():
+def dark_mode(want: str = ""):
     if _OS == "Darwin":
         subprocess.run(["osascript", "-e",
             'tell app "System Events" to tell appearance preferences '
-            'to set dark mode to not dark mode'],
+            f'to set dark mode to {({"dark": "true", "light": "false"}).get(want, "not dark mode")}'],
             capture_output=True)
     elif _OS == "Windows":
         try:
@@ -612,14 +612,14 @@ def dark_mode():
         except Exception as e:
             print(f"[Settings] dark_mode Linux failed: {e}")
 
-def toggle_wifi():
+def toggle_wifi(want: str = ""):
     if _OS == "Darwin":
         iface = _get_macos_wifi_interface()
         result = subprocess.run(
             ["networksetup", "-getairportpower", iface],
             capture_output=True, text=True
         )
-        state = "off" if "On" in result.stdout else "on"
+        state = want or ("off" if "On" in result.stdout else "on")
         subprocess.run(["networksetup", "-setairportpower", iface, state],
             capture_output=True)
     elif _OS == "Windows":
@@ -636,7 +636,7 @@ def toggle_wifi():
     else:
         try:
             result = subprocess.run(["nmcli", "radio", "wifi"], capture_output=True, text=True)
-            state  = "off" if "enabled" in result.stdout else "on"
+            state  = want or ("off" if "enabled" in result.stdout else "on")
             subprocess.run(["nmcli", "radio", "wifi", state], capture_output=True)
         except Exception as e:
             print(f"[Settings] toggle_wifi Linux failed: {e}")
@@ -898,6 +898,9 @@ def computer_settings(
         func = ACTION_MAP.get(action)
         if func is None:
             return f"Unknown action: '{raw_action}'."
+        if action == "toggle_wifi" and value in ("on", "off"):
+            func = lambda f=func, v=value: f(v)              # noqa: E731
+            title = f"Switch WiFi {value}"
         if confirm.pending_title():
             return ("There is already a confirmation waiting on screen. "
                     "Ask the user to answer that one first.")
@@ -964,7 +967,7 @@ def computer_settings(
         _before = ("brightness", brightness_get())
 
     try:
-        func()
+        func(value) if action == "dark_mode" and value in ("dark", "light") else func()
     except Exception as e:
         print(f"[Settings] Action failed ({action}): {e}")
         return f"Action failed ({action}): {e}"
@@ -981,6 +984,6 @@ def computer_settings(
     elif action == "dark_mode":
         # A pure toggle: calling it again is the undo.
         push_undo("dark mode toggled",
-                  lambda: (dark_mode(), "Theme switched back.")[1])
+                  lambda: (dark_mode({"dark": "light", "light": "dark"}.get(str(value), "")), "Theme switched back.")[1])
 
     return f"Done: {action}."

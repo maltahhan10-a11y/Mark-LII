@@ -95,6 +95,8 @@ DEFAULT_RISK: dict[str, str] = {
     "face_id": "MONITORED",            # camera + saved identity profiles
     "imessage": "MONITORED",           # reads messages; send escalates
     "improvise": "MONITORED",          # propose only; send escalates
+    "my_gestures": "MONITORED",        # what a gesture runs is asked about when it runs
+    "change_voice": "SAFE",
     "gesture_learn": "MONITORED",      # records webcam biometrics
     "save_memory": "MONITORED",        # persistent personal-data write
     "watch": "MONITORED",              # continuous screen/transcript read

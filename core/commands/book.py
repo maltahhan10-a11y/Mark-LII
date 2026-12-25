@@ -46,6 +46,8 @@ S("close_app", "Quit a named app", "mac_app", {"action": "close"}, [T("name", "t
   ["close notes", "quit spotify", "shut down chrome", "exit safari"])
 S("hide_app", "Hide a named app's windows", "mac_app", {"action": "hide"}, [T("name", "the app")], ["hide discord", "hide safari"])
 S("list_open_apps", "Say which apps are open", "mac_app", {"action": "list"}, (), ["what apps are open", "what's running"], "answer")
+S("place_app", "Put a named app on the left or right half of the screen", "mac_app", {"action": "place"}, [T("name", "the app"), C("side", "left", "right")],
+  ["put chrome on the left", "move discord to the right side"])
 if not is_windows():                                 # Shortcuts are Apple's; on a PC the same wish is a routine
     S("run_shortcut", "Run one of the user's Apple Shortcuts", "mac_app", {"action": "shortcut"}, [T("name", "the Shortcut's name")],
       ["run my leaving home shortcut", "run the shortcut battery saver"])
@@ -199,6 +201,13 @@ S("who_am_i", "Recognise the person at the camera", "face_id", {"action": "whoam
 S("scan_faces", "Say who is in front of the camera", "face_id", {"action": "scan"}, (), ["who's here", "scan the room for faces"], "answer")
 S("voice_only_me", "Listen only to the user's voice", "voice_lock", {"action": "on"}, (), ["only listen to me", "only listen to my voice"])
 S("voice_everyone", "Listen to everyone", "voice_lock", {"action": "off"}, (), ["listen to everyone again"])
+S("add_gesture", "Make a hand gesture run a command", "my_gestures", {"action": "add"}, [T("gesture", "the hand sign"), T("command", "what it should do")],
+  ["when i give a thumbs up play my music", "make the rock sign open spotify"], "answer")
+S("list_gestures", "Say which gestures the user has made", "my_gestures", {"action": "list"}, (), ["what gestures do i have", "list my gestures"], "answer")
+S("remove_gesture", "Remove a gesture the user made", "my_gestures", {"action": "remove"}, [T("gesture", "which")], ["remove my thumbs up gesture"], "answer")
+S("record_gesture", "Open the Gestures panel to record a new one", "my_gestures", {"action": "record"}, (), ["add a gesture", "add a new gesture", "record a new gesture", "teach you a new gesture"], "answer")
+S("change_voice", "Switch between the Jarvis, Edith and Ultron voices", "change_voice", {}, [C("voice", "jarvis", "edith", "ultron", about="which voice")],
+  ["use the ultron voice", "switch to edith", "change your voice to jarvis"], "answer")
 S("learn_gestures", "Learn the user's hand gestures", "gesture_learn", {"action": "learn"}, (), ["learn my gestures"], "answer")
 S("self_check", "Check that all of JARVIS is working", "self_dev", {"action": "status"}, (), ["run a diagnostic on yourself", "is everything working"], "answer")
 S("remember", "Remember a lasting fact about the user", "save_memory", {"category": "notes"}, [T("key", "two or three words"), T("value", "the fact")],

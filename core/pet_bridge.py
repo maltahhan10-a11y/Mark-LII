@@ -20,7 +20,7 @@ _live = None
 
 # Not offered to the panel's agent: they speak aloud, end the session, or only
 # make sense for the voice loop.
-HIDDEN = {"screen_process", "close_camera", "shutdown_jarvis", "voice_lock", "face_id", "gesture_learn",
+HIDDEN = {"screen_process", "close_camera", "shutdown_jarvis", "voice_lock", "face_id", "gesture_learn", "my_gestures",
           "guardian", "save_memory", "sleep_mode", "reconfigure", "make_call", "self_dev", "improvise"}
 
 LOOK_DECL = {

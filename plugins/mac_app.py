@@ -8,7 +8,8 @@ PLUGIN = {
     "description": ("Mac apps by name, instantly: open, close (quits it like Cmd-Q), hide, list (what is open), shortcut (run one of "
                     "the user's Apple Shortcuts by name), shortcuts (list them). Use close here to quit a NAMED app."),
     "parameters": {"type": "OBJECT", "properties": {
-        "action": {"type": "STRING", "description": "open | close | hide | list | shortcut | shortcuts"},
+        "action": {"type": "STRING", "description": "open | close | hide | place (on one half of the screen, with side) | list | shortcut | shortcuts"},
+        "side": {"type": "STRING", "description": "For place: left | right"},
         "name": {"type": "STRING", "description": "The app or Shortcut. Several apps at once: names with commas"}}, "required": ["action"]},
 }
 
@@ -22,7 +23,7 @@ WINDOWS = sys.platform == "win32"
 if WINDOWS:
     PLUGIN["description"] = ("Windows programs by name, instantly: open, close (as its X does, so unsaved work still asks), hide (minimise), "
                              "list (what is open). Use close here to quit a NAMED app.")
-    PLUGIN["parameters"]["properties"]["action"]["description"] = "open | close | hide | list"
+    PLUGIN["parameters"]["properties"]["action"]["description"] = "open | close | hide | place (on one half of the screen, with side) | list"
     PLUGIN["parameters"]["properties"]["name"]["description"] = "The app. Several apps at once: names with commas"
 
 
@@ -44,6 +45,8 @@ def run(parameters: dict, player=None) -> str:
             return f"There is no Shortcut called {name}."
         r = subprocess.run(["shortcuts", "run", hit[0]], capture_output=True, text=True, timeout=60)
         return f"Ran {hit[0]}." if r.returncode == 0 else f"{hit[0]} failed: {r.stderr.strip()[:120]}"
+    if act == "place":
+        return apps.place_app(name, "right" if str(parameters.get("side") or "").lower() == "right" else "left")
     do = {"open": apps.open_app, "close": apps.quit_app, "quit": apps.quit_app, "hide": apps.hide_app}.get(act, apps.open_app)
     many = [n.strip() for n in re.split(r"\s*[,;\n]\s*(?:and\s+)?|\s+and\s+|\s+&\s+", name) if n.strip()]
     if len(many) > 1 and apps.find(name, 95) is None:     # "Safari, Notes and Mail": a model put them all in one call

@@ -220,6 +220,26 @@ def focus(hwnd: int) -> bool:
     return _user32.GetForegroundWindow() == hwnd
 
 
+def place(hwnd: int, side: str) -> bool:
+    """Put a window on the left or right half of the monitor it is on. True once it is there."""
+    class Info(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("monitor", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+    _user32.MonitorFromWindow.argtypes, _user32.MonitorFromWindow.restype = (HWND, wintypes.DWORD), wintypes.HANDLE
+    _user32.GetMonitorInfoW.argtypes = (wintypes.HANDLE, ctypes.c_void_p)
+    _user32.SetWindowPos.argtypes = (HWND, HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint)
+    if _user32.IsIconic(hwnd) or _user32.IsZoomed(hwnd):
+        _user32.ShowWindow(hwnd, 9)                    # a maximised window ignores being moved
+    info = Info(ctypes.sizeof(Info))
+    _user32.GetMonitorInfoW(_user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info))
+    r = info.work
+    half = (r.right - r.left) // 2
+    left = r.left if side == "left" else r.right - half
+    _user32.SetWindowPos(hwnd, None, left, r.top, half, r.bottom - r.top, 0x0004)
+    focus(hwnd)
+    got = rect_of(hwnd)
+    return abs(got[0] - left) < 40
+
+
 def show(hwnd: int, how: str) -> None:
     _user32.ShowWindow(hwnd, {"minimize": 6, "maximize": 3, "restore": 9}[how])
 

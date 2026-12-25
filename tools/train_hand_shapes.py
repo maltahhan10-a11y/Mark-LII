@@ -76,8 +76,17 @@ def main() -> None:
     X, Y = np.array(X), np.array(Y)
     mean, std = X.mean(0), np.maximum(X.std(0), 1e-3)
     net = Net.fresh(X.shape[1], 128, len(names), rng).fit((X - mean) / std, Y, rng, epochs=20)
+    # One typical upright right hand of each shape, for the drawings in the Gestures panel.
+    pure = {"point": "one", "two": "peace", "palm": "palm", "gun": "three2", "thumbs_up": "like", "thumbs_down": "dislike"}
+    raw = np.array([r[-1] for r in rows])
+    typical = []
+    for n in names[:-1]:
+        o = np.array([hs.outline(P[i]) for i in np.flatnonzero(raw == pure.get(n, n))[:500]])
+        o[o[:, 5, 0] < o[:, 17, 0]] *= [-1, 1]
+        typical.append(np.median(o, 0))
     hs.MODEL.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(hs.MODEL, W1=net.W1, b1=net.b1, W2=net.W2, b2=net.b2, mean=mean, std=std, labels=np.array(names))
+    np.savez_compressed(hs.MODEL, W1=net.W1, b1=net.b1, W2=net.W2, b2=net.b2, mean=mean, std=std, labels=np.array(names),
+                        typical=np.array(typical, np.float32))
     hs._net.cache_clear()
 
     got = [hs.read(P[i])[0] for i in test]

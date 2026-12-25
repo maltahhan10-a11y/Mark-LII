@@ -99,10 +99,33 @@ def _people(part: str) -> list[str]:
     return [f"{m[1]} {n} {m[3]} {m[4]}" for n in names] if all(n.lower() in known for n in names) else [part]
 
 
+# These act on what is in front or playing, never on what was found: "it" in them is the window or the song.
+_IN_FRONT = {"full_screen", "maximize", "minimize", "close_window", "snap_left", "snap_right", "music_pause", "music_next", "mute", "volume_up", "volume_down"}
+
+
+def _reordered(said: str) -> list[str] | None:
+    """ "Before you lock my PC take a screenshot", "open Discord but mute the sound first": two orders, told out of order.
+    Only when both halves are plain commands with nothing left over."""
+    if m := re.match(r"^(.+?),? but (?:first )?(.+?)(?: first)?$", said, re.I):
+        if re.search(r"\bbut first\b|\bfirst$", said, re.I) and direct.match(m[1]) and direct.match(m[2]):
+            return [m[2], m[1]]
+    m = re.match(r"^(before|after|once|when)(?: you(?:'ve| have)?)? (.+)$", said, re.I)
+    if not m:
+        return None
+    w = m[2].split()
+    for n in range(1, len(w)):
+        a, b = " ".join(w[:n]).strip(" ,"), re.sub(r"^then ", "", " ".join(w[n:]))
+        if _order(a) and _order(b) and direct.match(a) and direct.match(b):
+            return [b, a] if m[1].lower() == "before" else [a, b]
+    return None
+
+
 def split(text: str) -> list[str]:
     """The requests in `text`, in order. One request gives a list of one."""
     said = re.sub(r"^\s*(?:[-*•·]|\d{1,2}[.)])\s+", "", str(text or "").strip())
     said = "\n".join(strip_name(line) or line for line in said.splitlines()) if "\n" in said else strip_name(said)
+    if turned := _reordered(said):
+        return turned
     if not said or _WHOLE.match(said):
         return [said] if said else []
     bits = _CUT.split(said)
@@ -131,11 +154,13 @@ def split(text: str) -> list[str]:
             out.append(f"{verb} {bit}" if re.match(r"(?:the|my)\b", bit, re.I) else f"{verb} {listed[2].split()[0]} {bit}")
         elif _LIST.match(now) and not _SURE.match(bit) and (_is_app(bit) or (not _order(bit) and _thing(verb, bit))):
             out.append(f"{verb} {bit}")
+        elif (p := re.match(rf"^({_LEAD}(?:put|move|snap))\s+.+\s+(?:on|to)\s+(?:the )?(?:left|right)", now, re.I)) and not _order(bit) and direct.match(f"{p[1]} {bit}"):
+            out.append(f"{p[1]} {bit}")                         # "put Chrome on the left and Discord on the right"
         elif not _order(bit):
             out[-1] = now + cut + bit
         elif _CONTENT.match(now) and not (direct.match(bit) or _SURE.match(bit) or (strong and not re.match(rf"^{_LEAD}(?:is|are|do|does|did|any|what|who|when|where|why|how)\b", bit, re.I))):
             out[-1] = now + cut + bit                           # still the message, the note or the question
-        elif _SEEKS.match(now) and _REFERS.search(bit) and not re.match(r"^(?:turn|pause|stop|mute|skip)\b", bit, re.I):
+        elif _SEEKS.match(now) and _REFERS.search(bit) and not ((d := direct.match(bit)) and d.skill in _IN_FRONT) and not re.match(r"^(?:turn|pause|stop|mute|skip)\b", bit, re.I):
             out[-1] = now + cut + bit                           # it needs what the first half finds
         else:
             out.append(bit)

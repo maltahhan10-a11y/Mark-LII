@@ -58,7 +58,7 @@ def test_the_choice_is_kept_and_used_at_once(tmp_path, monkeypatch):
     monkeypatch.setattr(cm, "CONFIG_FILE", f)
     assert cm.get_voice() == "jarvis"
     cm.save_voice("ultron")
-    assert cm.get_voice() == voices.get().id == "ultron"
+    assert cm.get_voice() == "ultron" and voices.get().id == "jarvis"      # the sentence being said is finished first
     assert json.loads(f.read_text(encoding="utf-8"))["keep"] == 1
 
 

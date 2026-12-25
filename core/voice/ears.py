@@ -75,8 +75,10 @@ def is_command(text: str) -> bool:
     """A complete command that more words would not change. "Search flights to London" is left out: dates may follow."""
     from core.commands import direct
     m = direct.match(text)
-    return m is not None and m.skill not in ("flights", "note_add", "note_new", "search_site", "timer_set", "alarm_set", "open_app",
-                                             "note_open", "youtube_play", "weather")
+    if m is None or m.loose or m.skill in ("timer_set", "alarm_set", "weather"):
+        return False
+    from core.commands import registry
+    return not any(a.kind == "text" for a in registry.get(m.skill).args)     # a song, a message, a name: the next word may belong to it
 
 
 def is_enough(text: str) -> bool:

@@ -139,7 +139,7 @@ class LocalSession:
         self.window = Window(seconds=float(cfg.get("follow_up_seconds") or 8.0))
         self._out: asyncio.Queue | None = None
         self._loop = None
-        me = voices.find(cfg["voice_name"]) if cfg.get("voice_name") else voices.get()
+        me = voices.use(cfg["voice_name"]) if cfg.get("voice_name") else voices.get()
         self.voice = Voice(self._emit, me.kokoro, me.rate)     # the speed setting is applied once, at the speaker
         self.ears = ears_mod.Ears(self._heard, self._partial, hear=self._hear)
         self.router = router.Router(self._tool, host.declarations, self._progress, self._speak_now)
