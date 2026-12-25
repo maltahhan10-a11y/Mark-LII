@@ -96,9 +96,9 @@ def paint_tethered_card(self) -> None:
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(_qc(C.SHADOW, 9))
     for k in range(9):
-        p.drawRoundedRect(r.adjusted(-k, -k + 3, k, k + 3), 14 + k, 14 + k)
+        p.drawRoundedRect(r.adjusted(-k, -k + 3, k, k + 3), 3 + k, 3 + k)
     p.setBrush(QColor(C.PANEL)); p.setPen(QPen(QColor(C.BORDER_B), 1))
-    p.drawRoundedRect(r, 14, 14)
+    p.drawRoundedRect(r, 3, 3)
     if self._busy:                                                # a short bar running along the top
         t = ((now - self._busy_t0) * 0.75) % 1.0
         span, w = r.width() - 40, 90.0
@@ -130,7 +130,7 @@ class _Tile(QPushButton):
         hot = self.underMouse() or self.hasFocus()
         p.setBrush(QColor(C.PRI_GHO if hot else C.PANEL2))
         p.setPen(QPen(QColor(C.PRI_DIM if hot else C.BORDER_A), 1))
-        p.drawRoundedRect(r, 8, 8)
+        p.drawRoundedRect(r, 2, 2)
         theme.paint_icon(p, QRectF(r.center().x() - 9, r.top() + 12, 18, 18), self.glyph, C.PRI if hot else C.TEXT_MED)
         p.setPen(QColor(C.WHITE if hot else C.TEXT)); p.setFont(F(8.5, QFont.Weight.Medium))
         p.drawText(QRectF(r.left(), r.top() + 34, r.width(), 20), Qt.AlignmentFlag.AlignCenter, self.name)
@@ -250,7 +250,7 @@ class OrbAskPanel(QWidget):
         self._src.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
         self._ask.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
         self._quote.setStyleSheet(f"color: {C.TEXT}; background: {C.PANEL2}; border: 1px solid {C.BORDER};"
-                                  f" padding: 8px 11px; border-radius: 8px;")
+                                  f" padding: 8px 11px; border-radius: 2px;")
         for b in self._chips + [self._copy, self._replace, self._speak, self._again]:
             b.setStyleSheet(button_qss())
         self._input.setStyleSheet(field_qss())

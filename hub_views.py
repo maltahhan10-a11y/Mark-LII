@@ -24,6 +24,7 @@ from collections import deque
 from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QWidget
+import hub_frame
 from hub_fonts import F as _F
 
 LIVE_FPS = 2.0
@@ -378,7 +379,7 @@ class TasksView(QWidget):
         hot = self._hover == key
         p.setPen(QPen(_c(C.RED if hot else C.BORDER_B), 1))
         p.setBrush(_c(C.RED, 30) if hot else _c(C.PANEL))
-        p.drawRoundedRect(r, 7, 7)
+        p.drawRoundedRect(r, 2, 2)
         p.setPen(_c(C.RED)); p.setFont(_F(8.5, QFont.Weight.Medium))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
         self._hits.append((r, key))
@@ -410,8 +411,7 @@ class TasksView(QWidget):
             icon, col = (("activity", C.PRI) if live else ("circle-stop", C.ACC) if stopped
                          else ("circle-check", C.GREEN) if row["ok"] else ("circle-x", C.RED))
             secs = (now if live else row["t1"]) - row["t0"]
-            p.setPen(QPen(_c(C.PRI_DIM if live else C.BORDER), 1)); p.setBrush(_c(C.PANEL))
-            p.drawRoundedRect(QRectF(x + 0.5, y + 0.5, rw - 1, h - 1), 9, 9)
+            hub_frame.plate(p, QRectF(x, y, rw, h), on=live)
             theme.paint_icon(p, QRectF(x + 14, y + 12, 17, 17), icon, col)
             stop = live and row["id"] and not row["stopping"]
             right = 150 if stop else 84

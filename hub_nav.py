@@ -11,9 +11,10 @@ per hover, this costs one repaint.
 from __future__ import annotations
 
 from PyQt6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QKeyEvent, QPainter, QPen
+from PyQt6.QtGui import QColor, QFont, QKeyEvent, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import QLineEdit, QWidget
 
+import hub_frame
 import theme
 from core.shortcuts import hint
 from hub_fonts import F
@@ -70,11 +71,22 @@ class NavRail(QWidget):
         self._unfold.setDuration(180)
         self._unfold.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._unfold.valueChanged.connect(self._set_more)
+        self._from: tuple[float, float] | None = None     # (y, height) the marker is sliding from
+        self._slide = QVariantAnimation(self)
+        self._slide.setDuration(240)
+        self._slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._slide.setEndValue(1.0)
+        self._slide.valueChanged.connect(lambda _v: self.update())
 
     # ── API ──────────────────────────────────────────────────────────────
     def set_active(self, key: str) -> None:
         if key != self._active:
+            self._from = next(((r.y(), r.height()) for _k, k, _g, _l, r in self._rows() if k == self._active), None)
             self._active = key
+            if self._from and self.isVisible():
+                self._slide.stop()
+                self._slide.setStartValue(0.0)
+                self._slide.start()
             if key in FOLDED and not self._open:
                 self.unfold(True)                        # the page that is open is always in the list
                 self._by_itself = True
@@ -192,28 +204,28 @@ class NavRail(QWidget):
         # top: fold button and search
         tog = QRectF(12, 13, 32, 32)
         if self._hover == "__toggle":
-            p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.HOVER)); p.drawRoundedRect(tog, 7, 7)
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.HOVER)); p.drawRoundedRect(tog, 2, 2)
         theme.paint_icon(p, tog.adjusted(8, 8, -8, -8), "panel-left-close" if wide else "panel-left-open",
                          C.TEXT if self._hover == "__toggle" else C.TEXT_MED)
         if wide:
             pill = QRectF(50, 13, W - 62, 32)
             hot = self._hover == "__palette"
-            p.setPen(QPen(_q(C.BORDER_B if hot else C.BORDER_A), 1)); p.setBrush(_q(C.PANEL))
-            p.drawRoundedRect(pill, 7, 7)
+            hub_frame.plate(p, pill, float(hot))
             theme.paint_icon(p, QRectF(pill.left() + 10, pill.top() + 9, 14, 14), "search", C.TEXT_DIM)
             p.setFont(F(9)); p.setPen(_q(C.TEXT_DIM))
             p.drawText(pill.adjusted(31, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, "Search")
             p.setFont(F(8))
             p.drawText(pill.adjusted(0, 0, -9, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, hint("⌘K"))
 
+        self._paint_mark(p, C, W)
         for kind, key, glyph, label, r in self._rows():
             if r.bottom() > H - ((58 if wide else 40) if self._vitals_fit() else 2):
                 break
             if kind == "more":
                 p.setPen(QPen(_q(C.BORDER), 1)); p.drawLine(QPointF(16, r.top() - 5), QPointF(W - 17, r.top() - 5))
             on, hov = key == self._active, key == self._hover
-            if on or hov:
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.PRI_GHO if on else C.HOVER)); p.drawRoundedRect(r, 7, 7)
+            if hov and not on:
+                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.HOVER)); p.drawRect(r)
             gx = r.left() + (12 if wide else (r.width() - 17) / 2)
             p.setOpacity(self._more if key in FOLDED else 1.0)
             tint = C.PRI if on else (C.TEXT if hov else C.TEXT_MED)
@@ -224,15 +236,15 @@ class NavRail(QWidget):
             else:
                 theme.paint_icon(p, QRectF(gx, r.center().y() - 8.5, 17, 17), glyph, tint)
             if wide:
-                p.setPen(_q(C.PRI if on else (C.WHITE if hov else C.TEXT)))
-                p.setFont(F(9.5, QFont.Weight.Medium if on else None))
+                p.setPen(_q(C.WHITE if on or hov else C.TEXT_MED))
+                p.setFont(F(10, QFont.Weight.Medium if on else QFont.Weight.Normal, display=True))
                 p.drawText(r.adjusted(40, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, label)
             badge = self._badges.get(key) or (kind == "more" and not self._open and "".join(self._badges.get(k, "") for k in FOLDED)[:2]) or ""
             if badge:
                 p.setFont(F(8, QFont.Weight.Medium))
                 bw = max(18, p.fontMetrics().horizontalAdvance(badge) + 10)
                 br = QRectF(r.right() - bw - 7, r.center().y() - 9, bw, 18) if wide else QRectF(r.right() - 12, r.top() + 4, 8, 8)
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.FILL)); p.drawRoundedRect(br, br.height() / 2, br.height() / 2)
+                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.FILL)); p.drawRect(br)
                 if wide:
                     p.setPen(_q(C.ON_FILL)); p.drawText(br, Qt.AlignmentFlag.AlignCenter, badge)
 
@@ -240,6 +252,22 @@ class NavRail(QWidget):
         if self._vitals_fit():
             self._paint_vitals(p, C, W, H, wide)
         p.end()
+
+    def _paint_mark(self, p, C, W) -> None:
+        """The open page: a lit edge that slides from the last one, and light falling off it."""
+        r = next((r for _k, k, _g, _l, r in self._rows() if k == self._active), None)
+        if r is None or (self._active in FOLDED and self._more < .5):
+            return
+        y, h = r.y(), r.height()
+        if self._from and self._slide.state() == QVariantAnimation.State.Running:
+            k = float(self._slide.currentValue())
+            y, h = self._from[0] + (y - self._from[0]) * k, self._from[1] + (h - self._from[1]) * k
+        g = QLinearGradient(0, 0, W, 0)
+        g.setColorAt(0, _q(C.PRI, 46)); g.setColorAt(1, _q(C.PRI, 0))
+        p.fillRect(QRectF(0, y, W - 1, h), g)
+        p.fillRect(QRectF(0, y, 2, h), _q(C.PRI))
+        p.setPen(QPen(_q(C.PRI, 90), 1))
+        p.drawLine(QPointF(0, y + .5), QPointF(W * .4, y + .5))
 
     def _paint_vitals(self, p, C, W, H, wide):
         """Processor and memory, as two thin bars. They turn amber when it matters."""
@@ -262,10 +290,7 @@ class NavRail(QWidget):
 
     @staticmethod
     def _bar(p, C, r, v):
-        p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.BAR_BG)); p.drawRoundedRect(r, 1.5, 1.5)
-        if v > 0:
-            p.setBrush(_q(C.RED if v > 92 else C.ACC if v > 80 else C.PRI))
-            p.drawRoundedRect(QRectF(r.left(), r.top(), max(3.0, r.width() * v / 100), r.height()), 1.5, 1.5)
+        hub_frame.meter(p, r, v / 100, C.RED if v > 92 else C.ACC if v > 80 else C.PRI)
 
 
 # ── command palette ─────────────────────────────────────────────────────────
@@ -408,8 +433,8 @@ class CommandPalette(QWidget):
         p.setOpacity(f)
         for k in range(6):                                   # a soft shadow
             p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.SHADOW, 9))
-            p.drawRoundedRect(c.adjusted(-k * 2, -k * 2 + 6, k * 2, k * 2 + 6), 12 + k * 2, 12 + k * 2)
-        p.setPen(QPen(_q(C.BORDER_B), 1)); p.setBrush(_q(C.PANEL)); p.drawRoundedRect(c, 12, 12)
+            p.drawRoundedRect(c.adjusted(-k * 2, -k * 2 + 6, k * 2, k * 2 + 6), 2 + k * 2, 2 + k * 2)
+        hub_frame.plate(p, c, 1.0, fill=C.PANEL)
         theme.paint_icon(p, QRectF(c.left() + 18, c.top() + 20, 17, 17), "search", C.TEXT_DIM)
         p.setPen(QPen(_q(C.BORDER), 1)); p.drawLine(QPointF(c.left(), c.top() + 54), QPointF(c.right(), c.top() + 54))
         y = c.top() + 60
@@ -417,7 +442,7 @@ class CommandPalette(QWidget):
             r = QRectF(c.left() + 8, y, c.width() - 16, 38)
             on = i == self._sel
             if on:
-                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.PRI_GHO)); p.drawRoundedRect(r, 7, 7)
+                p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.PRI_GHO)); p.drawRect(r)
             theme.paint_icon(p, QRectF(r.left() + 11, r.center().y() - 8, 16, 16), glyph, C.PRI if on else C.TEXT_MED)
             p.setPen(_q(C.WHITE if on else C.TEXT)); p.setFont(F(9.5, QFont.Weight.Medium if on else None))
             room = r.adjusted(40, 0, -12, 0)

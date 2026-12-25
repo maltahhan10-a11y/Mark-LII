@@ -166,9 +166,9 @@ class Bubble(QWidget):
         shade.setAlpha(12)
         p.setBrush(shade)
         for k in range(5):
-            p.drawRoundedRect(r.adjusted(-k, -k + 2, k, k + 2), 12 + k, 12 + k)
+            p.drawRoundedRect(r.adjusted(-k, -k + 2, k, k + 2), 3 + k, 3 + k)
         p.setBrush(QColor(C.PANEL))
         p.setPen(QPen(QColor(C.BORDER_B), 1))
-        p.drawRoundedRect(r, 12, 12)
+        p.drawRoundedRect(r, 3, 3)
         self.words.paint(p, r.adjusted(self.PAD, self.PAD - 4, -self.PAD, 0), self._font, QColor(C.WHITE), self.ROWS, centred=False)
         p.end()

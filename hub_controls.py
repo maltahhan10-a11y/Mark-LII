@@ -92,9 +92,9 @@ class Switch(QPushButton):
         on = self.isChecked()
         r = QRectF(1.5, 2.5, 37, 19)
         p.setPen(QPen(QColor(C.PRI if self.hasFocus() else C.FILL if on else C.TEXT_DIM), 1.2))
-        p.setBrush(QColor(C.FILL if on else C.PANEL2)); p.drawRoundedRect(r, 9.5, 9.5)
+        p.setBrush(QColor(C.FILL if on else C.PANEL2)); p.drawRoundedRect(r, 2, 2)
         p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(C.ON_FILL if on else C.TEXT_DIM))
-        p.drawEllipse(QRectF(r.right() - 16.5 if on else r.left() + 3, r.top() + 2.75, 13.5, 13.5))
+        p.drawRoundedRect(QRectF(r.right() - 16.5 if on else r.left() + 3, r.top() + 2.75, 13.5, 13.5), 1, 1)
         p.end()
 
 
@@ -331,7 +331,7 @@ class ControlsPage(QWidget):
                 on = bool(self.binds.get(aid)) and live
                 style = (f"color: {C.TEXT if on else C.TEXT_DIM}; background: {C.PANEL2};"
                          f" border: 1px solid {C.BORDER_A if on else C.BORDER};")
-            cap.setStyleSheet(f"QPushButton {{ {style} border-radius: 7px; padding: 0 6px; }} QPushButton:hover {{ border-color: {C.PRI}; }}")
+            cap.setStyleSheet(f"QPushButton {{ {style} border-radius: 2px; padding: 0 6px; }} QPushButton:hover {{ border-color: {C.PRI}; }}")
         for key, btns in self._segs.items():
             for val, b in btns.items():
                 b.setChecked(val == self.cfg.get(key))

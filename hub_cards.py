@@ -1,7 +1,7 @@
 """Shared pieces of the interface: cards, panels, buttons, fields.
 
-Everything is flat: one surface, one hairline border, colour only where it
-means something. Styles are built from the tokens of the class `C` in ui.py
+Surfaces are plates (hub_frame): glass with a hairline frame, cut differently
+for each voice. Colour only where it means something. Styles are built from the tokens of the class `C` in ui.py
 so a change of theme can rewrite them in place (see theme.swapper).
 """
 from __future__ import annotations
@@ -11,11 +11,12 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (QAbstractButton, QButtonGroup, QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton,
                              QScrollArea, QVBoxLayout, QWidget)
 
+import hub_frame
 import theme
 from hub_fonts import F
 from hub_theme import css
 
-RADIUS = 10
+RADIUS = 2
 
 
 def C():
@@ -83,13 +84,8 @@ class GlassCard(QWidget):
         super().leaveEvent(e)
 
     def paintEvent(self, _):
-        c = C()
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setBrush(QColor(c.PANEL))
-        p.setPen(QPen(QColor(theme.mix(c.BORDER, c.BORDER_B, self.hover)), 1))
-        p.drawRoundedRect(r, self.radius, self.radius)
+        hub_frame.plate(p, QRectF(self.rect()), self.hover)
         p.end()                                   # subclasses paint on top with their own painter
 
 
@@ -104,7 +100,7 @@ def label(text: str, size: float = 9, color: str | None = None, display: bool = 
     return w
 
 
-def button_qss(kind: str = "ghost", radius: int = 7, align: str = "center") -> str:
+def button_qss(kind: str = "ghost", radius: int = 2, align: str = "center") -> str:
     """solid: the one thing to do here. ghost: everything else. quiet: no
     frame until pointed at. danger: takes something away. on: a switch that is on."""
     c = C()
@@ -147,7 +143,7 @@ def icon_button(icon: str, tip: str, size: int = 30, kind: str = "quiet", token:
     return b
 
 
-def field_qss(cls: str = "QLineEdit", radius: int = 7) -> str:
+def field_qss(cls: str = "QLineEdit", radius: int = 2) -> str:
     c = C()
     return (f"{cls} {{ background: {c.PANEL2}; color: {c.WHITE}; border: 1px solid {c.BORDER_A}; border-radius: {radius}px;"
             f" padding: 0 10px; selection-background-color: {c.FILL}; selection-color: {c.ON_FILL}; }}"
@@ -166,7 +162,7 @@ def line_edit(placeholder: str, h: int = 34) -> QLineEdit:
 def dialog_qss(name: str) -> str:
     """The surface of a floating dialog. `name` is the widget's class."""
     c = C()
-    return (f"{name} {{ background: {c.PANEL}; border: 1px solid {c.BORDER_B}; border-radius: 12px; }}"
+    return (f"{name} {{ background: {c.PANEL}; border: 1px solid {c.BORDER_B}; border-radius: 2px; }}"
             f"{name} QWidget {{ background: transparent; }}")          # rows show the dialog, not the page behind it
 
 
@@ -232,11 +228,11 @@ class Switch(QAbstractButton):
         r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         p.setPen(QPen(QColor(c.PRI if self.hasFocus() else theme.mix(c.BORDER_B, c.FILL, t)), 1))
         p.setBrush(QColor(theme.mix(c.BAR_BG, c.FILL, t)))
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.drawRoundedRect(r, 2, 2)
         d = r.height() - 6
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(theme.mix(c.TEXT_MED, c.ON_FILL, t)))
-        p.drawEllipse(QRectF(r.left() + 3 + (r.width() - d - 6) * t, r.top() + 3, d, d))
+        p.drawRoundedRect(QRectF(r.left() + 3 + (r.width() - d - 6) * t, r.top() + 3, d, d), 1, 1)
         p.end()
 
 
@@ -250,7 +246,7 @@ class Segments(QWidget):
         lay.setContentsMargins(3, 3, 3, 3)
         lay.setSpacing(2)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        css(self, lambda: f"Segments {{ background: {C().DARK}; border: 1px solid {C().BORDER}; border-radius: 8px; }}")
+        css(self, lambda: f"Segments {{ background: {C().DARK}; border: 1px solid {C().BORDER}; border-radius: 2px; }}")
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self.values = []
@@ -261,7 +257,7 @@ class Segments(QWidget):
             b.setFixedHeight(24)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setChecked(v == value)
-            css(b, lambda: f"QPushButton {{ color: {C().TEXT_MED}; background: transparent; border: none; border-radius: 6px; padding: 0 12px; }}"
+            css(b, lambda: f"QPushButton {{ color: {C().TEXT_MED}; background: transparent; border: none; border-radius: 2px; padding: 0 12px; }}"
                            f"QPushButton:hover {{ color: {C().WHITE}; }} QPushButton:checked {{ color: {C().WHITE}; background: {C().HOVER}; }}")
             self._group.addButton(b, i)
             self.values.append(v)
@@ -429,10 +425,8 @@ class HoloFrame(QWidget):
         c = C()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setBrush(QColor(c.PANEL)); p.setPen(QPen(QColor(c.BORDER), 1))
-        p.drawRoundedRect(r, RADIUS, RADIUS)
-        theme.paint_icon(p, QRectF(14, 13, 15, 15), self.icon, c.TEXT_DIM)
-        p.setFont(F(9, QFont.Weight.DemiBold)); p.setPen(QColor(c.TEXT))
+        hub_frame.plate(p, QRectF(self.rect()))
+        theme.paint_icon(p, QRectF(14, 13, 15, 15), self.icon, c.PRI)
+        p.setFont(F(9.5, QFont.Weight.Medium, display=True)); p.setPen(QColor(c.WHITE))
         p.drawText(QRectF(37, 0, self.width() - 50, self.HEAD + 1), Qt.AlignmentFlag.AlignVCenter, self.title)
         p.end()

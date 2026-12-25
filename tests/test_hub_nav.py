@@ -73,7 +73,7 @@ def test_pages_fade_and_the_wheel_glides(monkeypatch):
     hub_motion.smooth(area)
     hub_motion.turn_to(st, 1)
     assert st.currentIndex() == 1 and st.findChildren(hub_motion._Veil)
-    QTest.qWait(400)
+    QTest.qWait(hub_motion.TRACE_MS + 250)
     app.sendPostedEvents(None, 52)                               # deleteLater
     assert not st.findChildren(hub_motion._Veil)                 # nothing left behind
 

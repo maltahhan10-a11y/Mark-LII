@@ -1,16 +1,21 @@
-"""How the hub's pages move: a short fade when one replaces another, and a wheel that glides instead of jumping.
+"""How the hub's pages move: the old one fades while a line runs along the frames of the new one, and a wheel that
+glides instead of jumping.
 
 Both are cheap (nothing runs once they have finished) and both are left out when the system asks for less motion.
 """
 from __future__ import annotations
 
 import sys
+import time
 
 from PyQt6.QtCore import QEasingCurve, QEvent, QObject, QPointF, Qt, QVariantAnimation
-from PyQt6.QtGui import QPainter
+from PyQt6.QtGui import QPainter, QPen
 from PyQt6.QtWidgets import QScrollArea, QStackedWidget, QWidget
 
-FADE_MS, GLIDE_MS = 150, 170
+import hub_frame
+import theme
+
+FADE_MS, TRACE_MS, GLIDE_MS = 150, 460, 170
 
 
 def _still() -> bool:
@@ -27,19 +32,19 @@ def _still() -> bool:
 
 
 class _Veil(QWidget):
-    """The page that was there, on top of the new one and fading out."""
+    """The page that was there, on top of the new one and fading out. Then the frames of the new page draw themselves,
+    starting at the top left. Only this is repainted: the page underneath does not know."""
 
-    def __init__(self, over: QWidget, picture):
+    def __init__(self, over: QStackedWidget, picture):
         super().__init__(over)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
-        self._picture, self._left = picture, 1.0
+        self._picture, self._ms, self._page, self._born = picture, 0.0, over.currentWidget(), time.monotonic()
         self.setGeometry(over.rect())
         self._anim = QVariantAnimation(self)
-        self._anim.setDuration(FADE_MS)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._anim.setStartValue(1.0)
-        self._anim.setEndValue(0.0)
+        self._anim.setDuration(TRACE_MS)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(float(TRACE_MS))
         self._anim.valueChanged.connect(self._set)
         self._anim.finished.connect(self.end)
         self.show()
@@ -47,7 +52,7 @@ class _Veil(QWidget):
         self._anim.start()
 
     def _set(self, v) -> None:
-        self._left = float(v)
+        self._ms = float(v)
         self.update()
 
     def end(self) -> None:
@@ -57,8 +62,22 @@ class _Veil(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setOpacity(self._left)
-        p.drawPixmap(QPointF(0, 0), self._picture)
+        old = max(0.0, 1 - self._ms / FADE_MS)
+        if old > 0 and self._picture is not None:
+            p.setOpacity(old ** 2)
+            p.drawPixmap(QPointF(0, 0), self._picture)
+        try:
+            plates = hub_frame.plates_of(self._page, self._born)
+        except RuntimeError:                         # the page was rebuilt meanwhile
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for r in plates:
+            late = 170 * (r.x() + r.y()) / max(1, self.width() + self.height())
+            k = (self._ms - late) / (TRACE_MS - 170)
+            if 0 < k < 1:
+                p.setOpacity(1 - k ** 3)
+                p.setPen(QPen(hub_frame.ink(theme.C.PRI), 1.3))
+                hub_frame.trace(p, r, 1 - (1 - k) ** 2)
 
 
 def _drawn_elsewhere(w: QWidget | None) -> bool:
@@ -70,16 +89,16 @@ def _drawn_elsewhere(w: QWidget | None) -> bool:
 
 
 def turn_to(stack: QStackedWidget, index: int) -> None:
-    """stack.setCurrentIndex(index), with the old page fading into the new one."""
+    """stack.setCurrentIndex(index), with the old page giving way to the new one."""
     old = stack.currentWidget()
     if index == stack.currentIndex():
         return
     for v in stack.findChildren(_Veil, options=Qt.FindChildOption.FindDirectChildrenOnly):
         v.end()                                      # a second click before the first fade is over
-    if not stack.isVisible() or _still() or _drawn_elsewhere(old) or _drawn_elsewhere(stack.widget(index)):
+    if not stack.isVisible() or _still() or _drawn_elsewhere(stack.widget(index)):
         stack.setCurrentIndex(index)
         return
-    picture = old.grab()
+    picture = None if _drawn_elsewhere(old) else old.grab()
     stack.setCurrentIndex(index)
     _Veil(stack, picture)
 

@@ -164,7 +164,7 @@ class _Phrase(QLabel):
         self.setToolTip("Click to put it in the message box. Double-click to run it.")
         from hub_cards import C
         c = C()
-        self.setStyleSheet(f"QLabel {{ color: {c.TEXT_DIM}; background: transparent; border-radius: 6px; padding: 3px 8px; }}"
+        self.setStyleSheet(f"QLabel {{ color: {c.TEXT_DIM}; background: transparent; border-radius: 2px; padding: 3px 8px; }}"
                            f" QLabel:hover {{ color: {c.WHITE}; background: {c.HOVER}; }}")
         self._click = QTimer(self, singleShot=True, interval=220, timeout=lambda: self.put.emit(self.text_))
 

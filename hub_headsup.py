@@ -141,9 +141,9 @@ class Card(QWidget):
         shade = QColor(C.SHADOW); shade.setAlpha(9)
         p.setBrush(shade)
         for k in range(8):
-            p.drawRoundedRect(r.adjusted(-k, -k + 3, k, k + 3), 12 + k, 12 + k)
+            p.drawRoundedRect(r.adjusted(-k, -k + 3, k, k + 3), 3 + k, 3 + k)
         p.setBrush(QColor(C.PANEL)); p.setPen(QPen(QColor(C.BORDER_B), 1))
-        p.drawRoundedRect(r, 12, 12)
+        p.drawRoundedRect(r, 3, 3)
         ic = QRectF(r.left() + _PAD, r.top() + _PAD, _ICON, _ICON)
         theme.paint_icon(p, ic, KINDS[self.kind][1], self.col)
         tx = ic.right() + 12

@@ -183,7 +183,7 @@ class PetPanel(QWidget):
         self._title.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
         self._log.setStyleSheet(f"QTextBrowser {{ background: transparent; color: {C.TEXT}; border: none; }}")
         self._appr.setObjectName("appr")
-        self._appr.setStyleSheet(f"#appr {{ background: {C.PANEL2}; border: 1px solid {C.BORDER_B}; border-radius: 8px; }}")
+        self._appr.setStyleSheet(f"#appr {{ background: {C.PANEL2}; border: 1px solid {C.BORDER_B}; border-radius: 2px; }}")
         self._appr_l.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
         self._input.setStyleSheet(field_qss("QPlainTextEdit").replace("padding: 0 10px", "padding: 5px 8px"))
         busy = self._busy

@@ -1,6 +1,6 @@
 """Pictures of every hub panel, without putting anything on screen.
 
-    venv/bin/python tools/ui_shots.py --out DIR [--views reactor,globe] [--theme light] [--size 1470x900] [--offscreen]
+    venv/bin/python tools/ui_shots.py --out DIR [--views reactor,globe] [--theme light] [--voice ultron] [--size 1470x900] [--offscreen]
 
 Real windows on the real GPU at 1% opacity, so the WebGL pages draw too. The
 camera, microphone, hotkeys, location, reminders, config writes and the voice
@@ -75,11 +75,16 @@ def main() -> int:
     ap.add_argument("--sections", default="", help="overlay sections too: settings,memory,plugins,audio")
     ap.add_argument("--theme", default="")
     ap.add_argument("--accent", default="")
+    ap.add_argument("--voice", default="", help="jarvis, edith or ultron: the hub wears the look of the voice")
+    ap.add_argument("--level", type=float, default=0.0, help="how loud somebody is talking, 0 to 1")
     ap.add_argument("--size", default="1470x900")
     ap.add_argument("--wait", type=float, default=2.5)
     ap.add_argument("--offscreen", action="store_true")
     a = ap.parse_args()
     cfg = {k: v for k, v in (("theme", a.theme), ("ui_color", a.accent)) if v}
+    if a.voice:
+        from core import voices
+        voices.use(a.voice)
     qapp, ui, win = build(not a.offscreen, cfg)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     w, h = (int(x) for x in a.size.split("x"))
@@ -95,6 +100,10 @@ def main() -> int:
         if hasattr(win, "_spotlight"):
             win._spotlight.hide()
         pump(qapp, a.wait)
+        for i in range(24 if a.level else 0):                 # a voice, so that whatever follows one is seen doing it
+            loud = a.level * (.45 + .55 * abs(__import__("math").sin(i * .9)))
+            win.hud.set_audio_level(loud); win._trace.feed(loud)
+            pump(qapp, .035)
         win.grab().save(str(out / f"{name}.png"))
         print("saved", name, flush=True)
     sys.stdout.flush()

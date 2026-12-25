@@ -18,7 +18,7 @@ from PyQt6.QtGui import QColor
 import theme
 from theme import C, contrast, mix                                # noqa: F401  (pages take them from here)
 
-_RADIUS = {"s": 6, "m": 10, "l": 12}
+_RADIUS = {"s": 2, "m": 2, "l": 3}
 
 
 class _Bus(QObject):

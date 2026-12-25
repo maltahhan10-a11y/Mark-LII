@@ -14,6 +14,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPen
 
 import hub_theme as T
+import hub_frame
 from hub_fonts import F
 
 WORDS = {"idle": ("Idle", "TEXT_DIM"), "queued": ("Waiting", "TEXT_MED"), "working": ("Working", "PRI"), "done": ("Done", "GREEN"), "failed": ("Failed", "RED")}
@@ -34,8 +35,7 @@ def _say(p: QPainter, r: QRectF, text, role="TEXT", size=8.5, weight=None, align
 
 
 def _card(p: QPainter, r: QRectF, hot=False, on=False) -> None:
-    p.setPen(QPen(_ink("PRI" if on else "BORDER_B" if hot else "BORDER"), 1))
-    p.setBrush(_ink("PANEL2" if hot or on else "PANEL")); p.drawRoundedRect(r, T.radius("m"), T.radius("m"))
+    hub_frame.plate(p, r, float(hot), on)
 
 
 def _event_words(e: dict) -> tuple[str, str]:
@@ -106,8 +106,8 @@ def _paint(p: QPainter, w) -> None:
         _card(p, r, aid == w._hover_agent, aid == w._selected_agent)
         state = w._agent_status(aid) if a.get("enabled", True) else "idle"
         words, role = WORDS.get(state, (state, "TEXT_MED"))
-        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(a.get("accent_hex") or T.C.PRI)); p.drawRoundedRect(QRectF(r.left() + 14, r.top() + 17, 8, 8), 2.5, 2.5)
-        _say(p, QRectF(r.left() + 30, r.top() + 10, cw - 44, 22), a.get("display_name") or aid, size=9, weight=600)
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(a.get("accent_hex") or T.C.PRI)); p.drawRect(QRectF(r.left() + 14, r.top() + 13, 3, 16))
+        _say(p, QRectF(r.left() + 25, r.top() + 10, cw - 39, 22), a.get("display_name") or aid, size=9, weight=600)
         task = next((t for t in w._tasks if aid in (t.assigned_agents or []) and t.status in ("ASSIGNED", "RUNNING", "VERIFYING")), None)
         _say(p, QRectF(r.left() + 14, r.top() + 33, cw - 28, 20), task.objective if task is not None and getattr(task, "objective", "") else a.get("role") or "", "TEXT" if task else "TEXT_MED", 8)
         _say(p, QRectF(r.left() + 14, r.top() + 62, cw - 28, 20), words if a.get("enabled", True) else "Off", role, 8, 500)

@@ -18,6 +18,7 @@ from PyQt6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPaint
 from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
 import hub_theme as T
+import hub_frame
 import theme
 from core import hand_moves, hand_shapes, my_gestures
 from hub_cards import FlowLayout, Segments, Switch, button, icon_button, label, line_edit, rule, scroll_qss
@@ -189,7 +190,7 @@ class Stage(QWidget):
         W, H = float(self.width()), float(self.height())
         box = QRectF(.5, .5, W - 1, H - 1)
         clip = QPainterPath()
-        clip.addRoundedRect(box, 12, 12)
+        clip.addPolygon(hub_frame.outline(box))
         p.setClipPath(clip)
         p.fillRect(box, _c(C.DARK))
         beside = W > H * 1.5                             # a low, wide panel reads beside the picture, not under it
@@ -212,8 +213,7 @@ class Stage(QWidget):
         self._paint_numbers(p, view.width())
         self._paint_foot(p, QRectF(W - foot, 0, foot, H) if beside else QRectF(0, H - foot, W, foot), read, rec, beside)
         p.setClipping(False)
-        p.setPen(QPen(_c(C.BORDER), 1)); p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(box, 12, 12)
+        hub_frame.plate(p, QRectF(self.rect()), solid=False)
 
     def _fit(self, view: QRectF) -> QRectF:
         """The camera's picture as large as fits. In a tall panel its sides are cut a little, and it slides
@@ -295,11 +295,11 @@ class Stage(QWidget):
             self._level[i] += (v - self._level[i]) * .5
             cx = r.right() - 18 - bars + gap * (i + .5)
             tube = QRectF(cx - 4, low + 18, 8, 66)
-            p.setPen(Qt.PenStyle.NoPen); p.setBrush(_c(C.BAR_BG)); p.drawRoundedRect(tube, 4, 4)
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(_c(C.BAR_BG)); p.drawRect(tube)
             h = max(0.0, tube.height() * self._level[i])
             if h > 3:
                 p.setBrush(_c(C.PRI if v > .6 else C.TEXT_DIM))
-                p.drawRoundedRect(QRectF(tube.x(), tube.bottom() - h, 8, h), 4, 4)
+                p.drawRoundedRect(QRectF(tube.x(), tube.bottom() - h, 8, h), 0, 0)
             p.setPen(_c(C.TEXT_DIM)); p.setFont(F(8))
             p.drawText(QRectF(cx - gap / 2 - 4, low + 92, gap + 8, 16), Qt.AlignmentFlag.AlignCenter, title)
 
@@ -337,7 +337,7 @@ class Line(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedHeight(64)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        T.css(self, lambda: f"#Line {{ background: {T.C.PANEL}; border: 1px solid {T.C.BORDER}; border-radius: 10px; }}"
+        T.css(self, lambda: f"#Line {{ background: {T.C.PANEL}; border: 1px solid {T.C.BORDER}; border-radius: 2px; }}"
                             f"#Line:hover {{ border-color: {T.C.BORDER_B}; }}")
         h = QHBoxLayout(self)
         h.setContentsMargins(12, 0, 12, 0)
@@ -409,7 +409,7 @@ class Tile(QWidget):
         self._glyph.lit = on
         self._glyph.update()
         T.css(self, lambda: f"#Tile {{ background: {T.C.PRI_GHO if on else T.C.PANEL}; border: 1px solid {T.C.PRI if on else T.C.BORDER};"
-                            f" border-radius: 10px; }} #Tile:hover, #Tile:focus {{ border-color: {T.C.PRI if on else T.C.BORDER_B}; }}")
+                            f" border-radius: 2px; }} #Tile:hover, #Tile:focus {{ border-color: {T.C.PRI if on else T.C.BORDER_B}; }}")
 
     def mouseReleaseEvent(self, e):
         self.picked.emit(self.key)
