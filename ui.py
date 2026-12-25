@@ -374,9 +374,9 @@ class HudCanvas(QWidget):
 
     def _spot(self) -> tuple[float, float]:
         """(middle, radius) of the reactor, from the room above the words."""
-        from hub_instrument import REACH
+        from hub_instrument import REACH, radius
         room = self.height() - self._ideas.height() - 28 - 88
-        r = max(52.0, min((self.width() - 24) / 2 / REACH, (room - 16) / 2 / REACH, 236.0))
+        r = radius(self.width(), room)
         return max(r * REACH + 8, room / 2), r
 
     def _place(self) -> None:

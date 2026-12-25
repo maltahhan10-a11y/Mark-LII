@@ -29,6 +29,13 @@ SPEED = {"LISTENING": 5.0, "SPEAKING": 9.0, "THINKING": 46.0, "PROCESSING": 46.0
 _BARS = 48
 
 
+def radius(width: float, height: float) -> float:
+    """The reactor's radius for a page this size: smaller when that leaves room for the figures at its sides."""
+    r = min((width - 24) / 2 / REACH, (height - 16) / 2 / REACH, 236.0)
+    beside = (width / 2 - 142) / (REACH + .1)
+    return max(52.0, beside if .8 * r <= beside < r else r)
+
+
 def _ease(k: float) -> float:
     k = max(0.0, min(1.0, k))
     return 1 - (1 - k) ** 3
@@ -211,11 +218,11 @@ class Instrument(QWidget):
         n = math.floor(self._step6)
         part = _ease(max(0.0, (self._step6 - n) * 3 - 2) if self._speed < 20 else self._step6 - n)      # wait, then turn
         turn = (n + part) * 60
-        out = .055 * self._open + .3 * (1 - a)
+        out = .05 * self._open + .3 * (1 - a)
         # six plates
         for i in range(6):
             mid = turn + i * 60 + 30
-            lo, hi, half = r * (1.13 + out), r * (1.225 + out), 26.0
+            lo, hi, half = r * (1.12 + out), r * (1.205 + out), 26.0
             pts = [_at(c, lo, mid + d) for d in (-half + 4, -half / 2, 0, half / 2, half - 4)]
             pts += [_at(c, hi, mid + d) for d in (half, half / 2, 0, -half / 2, -half)]
             p.setBrush(ink(theme.mix(C.PANEL2, C.PRI, .05 + .3 * self._open), 255 * a))
@@ -229,16 +236,17 @@ class Instrument(QWidget):
                 full = max(0.0, min(1.0, v / 100 * 16 - j))
                 p.setPen(QPen(QColor(theme.mix(C.BAR_BG, self._heat(v), full)), r * .045, cap=Qt.PenCapStyle.FlatCap))
                 if j < 16 * a:
-                    _arc(p, c, r * 1.33, start + way * j * 5, way * 3.6)
-        # a frame that turns against the plates, broken at every corner
-        pts = [_at(c, r * 1.46, -turn * .5 + i * 60) for i in range(7)]
+                    _arc(p, c, r * 1.335, start + way * j * 5, way * 3.6)
+        # a frame of twelve sides that turns against the plates, every other side open
+        pts = [_at(c, r * 1.46, -turn * .5 + i * 30) for i in range(13)]
+        sides = [QLineF(u, w) for u, w in zip(pts, pts[1:])][::2]
         p.setPen(QPen(ink(C.BORDER_B, 235 * a), 1))
-        p.drawLines([QLineF(QLineF(u, w).pointAt(.12), QLineF(u, w).pointAt(.12 + .76 * a)) for u, w in zip(pts, pts[1:])])
-        p.setPen(QPen(ink(C.PRI, 190 * a), 1.6))
-        p.drawLines([QLineF(QLineF(u, w).pointAt(.12), QLineF(u, w).pointAt(.2)) for u, w in zip(pts, pts[1:])])
+        p.drawLines([QLineF(x.p1(), x.pointAt(a)) for x in sides])
+        p.setPen(QPen(ink(C.PRI, 200 * a), 1.8))
+        p.drawLines([QLineF(x.p1(), x.pointAt(.16)) for x in sides])
         sec = (time.time() % 60) * 6
         p.setPen(Qt.PenStyle.NoPen); p.setBrush(ink(C.ACC, 255 * a))
-        p.drawPolygon(QPolygonF([_at(c, r * 1.285, sec), _at(c, r * 1.33, sec - 1.6), _at(c, r * 1.33, sec + 1.6)]))
+        p.drawPolygon(QPolygonF([_at(c, r * 1.372, sec), _at(c, r * 1.415, sec - 1.5), _at(c, r * 1.415, sec + 1.5)]))
         p.setBrush(Qt.BrushStyle.NoBrush)
 
     def _figures(self, p: QPainter, a: float) -> None:
