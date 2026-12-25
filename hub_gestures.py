@@ -30,6 +30,7 @@ TIPS = (4, 8, 12, 16, 20)
 IDEAS = ("Play or pause the music", "Next song", "Take a screenshot", "Show the desktop", "Mute the sound", "Open YouTube",
          "What's on my calendar today", "Close this window")
 SIDE = 372
+NARROW = 760
 
 
 def _c(hexc: str, a: int = 255) -> QColor:
@@ -121,7 +122,7 @@ class Stage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(320, 320)
+        self.setMinimumSize(280, 220)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._engine = None
         self._hands, self._reading, self._img, self._stats, self._aspect = [], None, None, {}, .5625
@@ -191,8 +192,9 @@ class Stage(QWidget):
         clip.addRoundedRect(box, 12, 12)
         p.setClipPath(clip)
         p.fillRect(box, _c(C.DARK))
-        foot = 128.0
-        view = QRectF(0, 0, W, H - foot)
+        beside = W > H * 1.5                             # a low, wide panel reads beside the picture, not under it
+        foot = 210.0 if beside else 128.0
+        view = QRectF(0, 0, W - foot, H) if beside else QRectF(0, 0, W, H - foot)
         r = self._fit(view)
         if self._img is not None:
             p.drawImage(r, self._img)
@@ -202,13 +204,13 @@ class Stage(QWidget):
         rec, read = self.recording, self._reading
         if not self._hands and rec is None:
             head, more = self._state()
-            theme.paint_icon(p, QRectF(W / 2 - 16, view.center().y() - 44, 32, 32), "hand", C.TEXT_DIM)
+            theme.paint_icon(p, QRectF(view.center().x() - 16, view.center().y() - 44, 32, 32), "hand", C.TEXT_DIM)
             p.setPen(_c(C.TEXT)); p.setFont(F(12, QFont.Weight.Medium))
-            p.drawText(QRectF(24, view.center().y(), W - 48, 24), Qt.AlignmentFlag.AlignCenter, head)
+            p.drawText(QRectF(24, view.center().y(), view.width() - 48, 24), Qt.AlignmentFlag.AlignCenter, head)
             p.setPen(_c(C.TEXT_DIM)); p.setFont(F(9))
-            p.drawText(QRectF(24, view.center().y() + 26, W - 48, 40), Qt.AlignmentFlag.AlignHCenter | Qt.TextFlag.TextWordWrap, more)
-        self._paint_numbers(p, W)
-        self._paint_foot(p, QRectF(0, H - foot, W, foot), read, rec)
+            p.drawText(QRectF(24, view.center().y() + 26, view.width() - 48, 40), Qt.AlignmentFlag.AlignHCenter | Qt.TextFlag.TextWordWrap, more)
+        self._paint_numbers(p, view.width())
+        self._paint_foot(p, QRectF(W - foot, 0, foot, H) if beside else QRectF(0, H - foot, W, foot), read, rec, beside)
         p.setClipping(False)
         p.setPen(QPen(_c(C.BORDER), 1)); p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(box, 12, 12)
@@ -260,17 +262,20 @@ class Stage(QWidget):
         bits = [f"{n} hand{'' if n == 1 else 's'}", f"{s.get('fps', 0):.0f} pictures a second", f"{s.get('ms', 0):.0f} ms to read one"]
         if read is not None and n:
             bits += [f"{read.speed:.1f} hands a second" if read.speed >= .3 else "still"]
-        p.setFont(F(8.5)); p.setPen(_c(C.TEXT_DIM))
+        p.setFont(F(8.5)); p.setPen(_c(C.TEXT if self._img is not None else C.TEXT_DIM))   # it can lie over the picture
+        while len(bits) > 1 and p.fontMetrics().horizontalAdvance("     ".join(bits)) > W - 32:
+            bits.pop()
         p.drawText(QRectF(16, 12, W - 32, 18), Qt.AlignmentFlag.AlignVCenter, "     ".join(bits))
 
-    def _paint_foot(self, p: QPainter, r: QRectF, read, rec) -> None:
+    def _paint_foot(self, p: QPainter, r: QRectF, read, rec, beside=False) -> None:
         C = T.C
         p.fillRect(r, _c(C.PANEL))
-        p.setPen(QPen(_c(C.BORDER), 1)); p.drawLine(r.topLeft(), r.topRight())
+        p.setPen(QPen(_c(C.BORDER), 1)); p.drawLine(r.topLeft(), r.bottomLeft() if beside else r.topRight())
         name, sub, sure = self._words(read, rec)
         x, w = r.x() + 18, r.width() - 36
-        bars = min(230.0, w * .42)
-        room = w - bars - 20
+        bars = w if beside else min(230.0, w * .42)
+        room = w if beside else w - bars - 20
+        low = r.y() + (max(104.0, r.height() - 122) if beside else 0)      # where the fingers start
         p.setFont(F(17, QFont.Weight.DemiBold, display=True)); p.setPen(_c(C.WHITE if name else C.TEXT_DIM))
         p.drawText(QRectF(x, r.y() + 16, room, 30), Qt.AlignmentFlag.AlignVCenter,
                    p.fontMetrics().elidedText(name or "Nothing yet", Qt.TextElideMode.ElideRight, int(room)))
@@ -289,14 +294,14 @@ class Stage(QWidget):
         for i, (v, title) in enumerate(zip(fingers, hand_shapes.FINGERS)):
             self._level[i] += (v - self._level[i]) * .5
             cx = r.right() - 18 - bars + gap * (i + .5)
-            tube = QRectF(cx - 4, r.y() + 18, 8, 66)
+            tube = QRectF(cx - 4, low + 18, 8, 66)
             p.setPen(Qt.PenStyle.NoPen); p.setBrush(_c(C.BAR_BG)); p.drawRoundedRect(tube, 4, 4)
             h = max(0.0, tube.height() * self._level[i])
             if h > 3:
                 p.setBrush(_c(C.PRI if v > .6 else C.TEXT_DIM))
                 p.drawRoundedRect(QRectF(tube.x(), tube.bottom() - h, 8, h), 4, 4)
             p.setPen(_c(C.TEXT_DIM)); p.setFont(F(8))
-            p.drawText(QRectF(cx - gap / 2, r.y() + 92, gap, 16), Qt.AlignmentFlag.AlignCenter, title)
+            p.drawText(QRectF(cx - gap / 2 - 4, low + 92, gap + 8, 16), Qt.AlignmentFlag.AlignCenter, title)
 
     def _words(self, read, rec) -> tuple[str, str, float]:
         if rec is not None:
@@ -312,7 +317,7 @@ class Stage(QWidget):
         if read.key:
             what = read.command or next((d for n, _h, d in my_gestures.BUILT_IN if n == read.label), "")
             if not what:
-                what = "Moving" if read.moving else "Does nothing yet. Add it on the right"
+                what = "Moving" if read.moving else "Does nothing yet"
                 if read.key in my_gestures.TAKEN:
                     what = f"Used by {my_gestures.TAKEN[read.key]}"
             return read.label, what, read.sure
@@ -705,7 +710,7 @@ class GesturesPage(QWidget):
         self._picture.toggled.connect(lambda _on: self._attach())
         head.addWidget(self._picture)
         out.addLayout(head)
-        body = QHBoxLayout()
+        self._body = body = QHBoxLayout()
         body.setSpacing(20)
         self.stage = Stage()
         body.addWidget(self.stage, 1)
@@ -729,6 +734,15 @@ class GesturesPage(QWidget):
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._refresh)
         self._refresh()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        narrow = self.width() < NARROW                   # no room side by side: the camera goes above the list
+        if narrow != (self._body.direction() == QHBoxLayout.Direction.TopToBottom):
+            self._body.setDirection(QHBoxLayout.Direction.TopToBottom if narrow else QHBoxLayout.Direction.LeftToRight)
+            self._side.setMinimumWidth(0 if narrow else SIDE)
+            self._side.setMaximumWidth(16777215 if narrow else SIDE)
+            self._body.setStretch(1, 1 if narrow else 0)
 
     @property
     def engine(self):

@@ -92,6 +92,8 @@ def test_every_page_is_in_reach_on_a_short_screen(height):
     import hub_nav
     rail = hub_nav.NavRail()
     rail.resize(rail.width(), height)
+    rail.unfold(True)
+    assert sum(kind == "item" for kind, *_x in rail._rows()) == sum(len(items) for _g, items in hub_nav.GROUPS)
     bottom = max(r.bottom() for kind, *_x, r in rail._rows() if kind == "item")
     assert bottom <= height - (58 if rail._vitals_fit() else 2)
 

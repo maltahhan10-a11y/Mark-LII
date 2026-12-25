@@ -1,7 +1,7 @@
 """The hub's navigation: a grouped side rail and a Ctrl/Cmd+K command palette.
 
-Every hub section is one click away on the rail, grouped so fifteen entries
-read as four short lists. The rail collapses to icons. The palette reaches
+The eleven sections used every day are one click away on the rail; the rest
+unfold under More. The rail collapses to icons. The palette reaches
 the same sections plus the hub's actions by typing, and anything that is
 not a command goes to the assistant as a question.
 
@@ -30,20 +30,19 @@ def _q(hexs: str, a: int = 255) -> QColor:
     return c
 
 
+# What is used every day is always in sight; the rest is one click further, and still in Search and by voice.
 GROUPS = (
-    ("Work", (("overview", "layout-dashboard", "Overview"), ("tasks", "list-checks", "Tasks"), ("screen", "monitor", "Screen"),
-              ("gestures", "hand", "Gestures"), ("camera", "layers", "Holo Desk"), ("globe", "globe", "Globe"),
-              ("command", "bot", "Agent Team"))),
-    ("Assist", (("skills", "sparkles", "Skills"), ("planner", "calendar-clock", "Planner"), ("sketch", "pen-tool", "Sketchlab"),
-                ("memory", "brain", "Memory"))),
-    ("System", (("telemetry", "activity", "System"), ("logs", "scroll-text", "Logs"), ("files", "file-up", "Files"),
-                ("content", "newspaper", "Results"))),
-    ("Setup", (("plugins", "puzzle", "Plugins"), ("audio", "headphones", "Audio"),
-               ("settings", "settings", "Settings"), ("remote", "smartphone", "Phone"),
-               ("controls", "sliders-horizontal", "Controls"))),
+    ("", (("overview", "layout-dashboard", "Overview"), ("tasks", "list-checks", "Tasks"), ("planner", "calendar-clock", "Planner"),
+          ("gestures", "hand", "Gestures"), ("camera", "layers", "Holo Desk"), ("globe", "globe", "Globe"),
+          ("sketch", "pen-tool", "Sketchlab"), ("command", "bot", "Agent Team"), ("skills", "sparkles", "Skills"),
+          ("memory", "brain", "Memory"), ("settings", "settings", "Settings"))),
+    ("More", (("screen", "monitor", "Screen"), ("files", "file-up", "Files"), ("content", "newspaper", "Results"),
+              ("telemetry", "activity", "System"), ("logs", "scroll-text", "Logs"), ("plugins", "puzzle", "Plugins"),
+              ("audio", "headphones", "Audio"), ("remote", "smartphone", "Phone"), ("controls", "sliders-horizontal", "Controls"))),
 )
+FOLDED = {k for k, _g, _l in GROUPS[1][1]}
 WIDE, NARROW = 200, 56
-ROW, HEAD, TOP = 32, 28, 58
+ROW, HEAD, TOP = 34, 8, 58
 
 
 class NavRail(QWidget):
@@ -65,11 +64,22 @@ class NavRail(QWidget):
         self._anim.setDuration(220)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._set_w)
+        self._more = 0.0                                 # how far More is unfolded, 0..1
+        self._open = self._by_itself = False
+        self._unfold = QVariantAnimation(self)
+        self._unfold.setDuration(180)
+        self._unfold.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._unfold.valueChanged.connect(self._set_more)
 
     # ── API ──────────────────────────────────────────────────────────────
     def set_active(self, key: str) -> None:
         if key != self._active:
             self._active = key
+            if key in FOLDED and not self._open:
+                self.unfold(True)                        # the page that is open is always in the list
+                self._by_itself = True
+            elif key not in FOLDED and self._by_itself:  # and it folds again when that page is left
+                self.unfold(False)
             self.update()
 
     def set_badge(self, key: str, text: str) -> None:
@@ -92,6 +102,21 @@ class NavRail(QWidget):
         self._anim.setEndValue(float(WIDE if self._wide else NARROW))
         self._anim.start()
 
+    def unfold(self, on: bool | None = None) -> None:
+        self._open = (not self._open) if on is None else on
+        self._by_itself = False
+        self._unfold.stop()
+        if not self.isVisible():
+            self._set_more(1.0 if self._open else 0.0)
+            return
+        self._unfold.setStartValue(self._more)
+        self._unfold.setEndValue(1.0 if self._open else 0.0)
+        self._unfold.start()
+
+    def _set_more(self, v) -> None:
+        self._more = float(v)
+        self.update()
+
     def _set_w(self, v) -> None:
         self._w = float(v)
         self.setFixedWidth(int(self._w))
@@ -99,24 +124,24 @@ class NavRail(QWidget):
 
     # ── layout ───────────────────────────────────────────────────────────
     def _rows(self):
-        """(kind, key, glyph, label, rect) for every head and item.
+        """(kind, key, glyph, label, rect) for every item in sight, and "more" for the row that unfolds the others.
 
-        Rows shrink when the hub is short, then the headings turn into thin
-        lines and the vitals box goes, so every page stays within reach.
+        Rows shrink when the hub is short, and the vitals box goes, so every page stays within reach.
         """
-        n_items = sum(len(items) for _h, items in GROUPS)
-        room = self.height() - TOP - (66 if self._vitals_fit() else 8)
-        head = HEAD if room >= len(GROUPS) * HEAD + n_items * ROW else 20
-        if room < len(GROUPS) * head + n_items * 23:
-            head = 8
-        row = max(18.0, min(float(ROW), (room - len(GROUPS) * head) / max(1, n_items)))
-        y, out = TOP, []
-        for grp, items in GROUPS:
-            out.append(("head", grp, "", grp, QRectF(0, y, self.width(), head)))
-            y += head
-            for key, glyph, label in items:
+        first, rest = GROUPS[0][1], GROUPS[1][1]
+        room = self.height() - TOP - (66 if self._vitals_fit() else 8) - HEAD
+        row = max(17.0, min(float(ROW), room / (len(first) + 1 + len(rest) * self._more)))
+        y, out = float(TOP), []
+        for key, glyph, label in first:
+            out.append(("item", key, glyph, label, QRectF(8, y, self.width() - 16, row - 2)))
+            y += row
+        y += HEAD
+        out.append(("more", "__more", "chevron-right", GROUPS[1][0], QRectF(8, y, self.width() - 16, row - 2)))
+        y += row
+        if self._more > 0:
+            for key, glyph, label in rest:
                 out.append(("item", key, glyph, label, QRectF(8, y, self.width() - 16, row - 2)))
-                y += row
+                y += row * self._more
         return out
 
     def _vitals_fit(self) -> bool:
@@ -126,7 +151,7 @@ class NavRail(QWidget):
         if QRectF(8, 12, self.width() - 16, 34).contains(pos):
             return "__palette" if self._w > 120 and pos.x() > 47 else "__toggle"
         for kind, key, _g, _l, r in self._rows():
-            if kind == "item" and r.contains(pos):
+            if r.contains(pos) and (key not in FOLDED or self._more > .9):
                 return key
         return ""
 
@@ -149,6 +174,8 @@ class NavRail(QWidget):
             self.toggle()
         elif h == "__palette":
             self.palette_requested.emit()
+        elif h == "__more":
+            self.unfold()
         elif h:
             self.section_requested.emit(h)
 
@@ -182,24 +209,25 @@ class NavRail(QWidget):
         for kind, key, glyph, label, r in self._rows():
             if r.bottom() > H - ((58 if wide else 40) if self._vitals_fit() else 2):
                 break
-            if kind == "head":
-                if wide and r.height() >= 16:
-                    p.setFont(F(8, QFont.Weight.Medium)); p.setPen(_q(C.TEXT_DIM))
-                    p.drawText(r.adjusted(20, 0, 0, -3), Qt.AlignmentFlag.AlignBottom, label)
-                elif r.top() > TOP:
-                    p.setPen(QPen(_q(C.BORDER), 1)); p.drawLine(QPointF(16, r.center().y()), QPointF(W - 16, r.center().y()))
-                continue
+            if kind == "more":
+                p.setPen(QPen(_q(C.BORDER), 1)); p.drawLine(QPointF(16, r.top() - 5), QPointF(W - 17, r.top() - 5))
             on, hov = key == self._active, key == self._hover
             if on or hov:
                 p.setPen(Qt.PenStyle.NoPen); p.setBrush(_q(C.PRI_GHO if on else C.HOVER)); p.drawRoundedRect(r, 7, 7)
             gx = r.left() + (12 if wide else (r.width() - 17) / 2)
-            theme.paint_icon(p, QRectF(gx, r.center().y() - 8.5, 17, 17), glyph,
-                             C.PRI if on else (C.TEXT if hov else C.TEXT_MED))
+            p.setOpacity(self._more if key in FOLDED else 1.0)
+            tint = C.PRI if on else (C.TEXT if hov else C.TEXT_MED)
+            if kind == "more":                               # the arrow turns down as the list unfolds
+                p.save(); p.translate(gx + 8.5, r.center().y()); p.rotate(90 * self._more)
+                theme.paint_icon(p, QRectF(-7, -7, 14, 14), glyph, tint)
+                p.restore()
+            else:
+                theme.paint_icon(p, QRectF(gx, r.center().y() - 8.5, 17, 17), glyph, tint)
             if wide:
                 p.setPen(_q(C.PRI if on else (C.WHITE if hov else C.TEXT)))
                 p.setFont(F(9.5, QFont.Weight.Medium if on else None))
                 p.drawText(r.adjusted(40, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, label)
-            badge = self._badges.get(key)
+            badge = self._badges.get(key) or (kind == "more" and not self._open and "".join(self._badges.get(k, "") for k in FOLDED)[:2]) or ""
             if badge:
                 p.setFont(F(8, QFont.Weight.Medium))
                 bw = max(18, p.fontMetrics().horizontalAdvance(badge) + 10)
@@ -208,6 +236,7 @@ class NavRail(QWidget):
                 if wide:
                     p.setPen(_q(C.ON_FILL)); p.drawText(br, Qt.AlignmentFlag.AlignCenter, badge)
 
+        p.setOpacity(1.0)
         if self._vitals_fit():
             self._paint_vitals(p, C, W, H, wide)
         p.end()

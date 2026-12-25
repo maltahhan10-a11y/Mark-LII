@@ -249,3 +249,18 @@ def test_the_panel_draws_in_every_state(page):
         assert not page.grab().isNull()
     page.e.running = False
     assert page.stage._state()[0] == "Hand gestures are off"
+
+
+def test_the_page_fits_a_narrow_window():
+    from PyQt6.QtWidgets import QApplication
+    import hub_gestures
+    app = QApplication.instance() or QApplication([])
+    page = hub_gestures.GesturesPage(lambda: None, lambda _t: None)
+    for w, h in ((560, 520), (1000, 760), (560, 520)):
+        page.resize(w, h)
+        page.show()
+        app.processEvents()
+        a, b = page.stage.geometry(), page._side.geometry()
+        assert not a.intersects(b) and page.rect().contains(a) and page.rect().contains(b), (w, h, a, b)
+        assert (b.top() > a.bottom()) == (w == 560)
+    page.close()

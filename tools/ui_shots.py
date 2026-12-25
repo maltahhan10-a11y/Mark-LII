@@ -1,6 +1,6 @@
 """Pictures of every hub panel, without putting anything on screen.
 
-    venv/bin/python tools/ui_shots.py --out DIR [--views reactor,globe] [--theme slate] [--size 1470x900] [--offscreen]
+    venv/bin/python tools/ui_shots.py --out DIR [--views reactor,globe] [--theme light] [--size 1470x900] [--offscreen]
 
 Real windows on the real GPU at 1% opacity, so the WebGL pages draw too. The
 camera, microphone, hotkeys, location, reminders, config writes and the voice
@@ -79,7 +79,7 @@ def main() -> int:
     ap.add_argument("--wait", type=float, default=2.5)
     ap.add_argument("--offscreen", action="store_true")
     a = ap.parse_args()
-    cfg = {k: v for k, v in (("ui_theme", a.theme), ("ui_color", a.accent)) if v}
+    cfg = {k: v for k, v in (("theme", a.theme), ("ui_color", a.accent)) if v}
     qapp, ui, win = build(not a.offscreen, cfg)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     w, h = (int(x) for x in a.size.split("x"))

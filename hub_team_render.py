@@ -7,6 +7,7 @@ whose task is RUNNING, and the counts are the task engine's own.
 """
 from __future__ import annotations
 
+import sys
 import time
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
@@ -87,7 +88,8 @@ def _paint(p: QPainter, w) -> None:
 
     top = m + 62
     # ── the team ────────────────────────────────────────────────────────────
-    side = 290 if W > 900 else 0
+    chosen = any(str(a.get("id")) == w._selected_agent for a in roster)
+    side = 290 if W > 900 and chosen else 0           # the card on one agent appears with the agent
     grid_w = W - 2 * m - (side + g if side else 0)
     cols = max(1, min(4, int(grid_w // 190)))
     rows = -(-max(1, len(roster)) // cols)
@@ -122,8 +124,11 @@ def _paint(p: QPainter, w) -> None:
     if room < 120:
         return
     lane_h = min(156.0, max(84.0, room * .42))
+    busy = [x for x in LANES if lanes[x[0]]]          # a stage with nothing in it is a zero at the top, not an empty box
+    if not busy:
+        lane_h = -g - 10
     lw = (W - 2 * m - 3 * g) / 4
-    for i, (key, name) in enumerate(LANES):
+    for i, (key, name) in enumerate(busy):
         r = QRectF(m + i * (lw + g), y, lw, lane_h)
         _say(p, QRectF(r.left(), r.top(), lw, 20), name, "TEXT_MED", 8.5, 500)
         box = r.adjusted(0, 24, 0, 0); _card(p, box)
@@ -132,8 +137,6 @@ def _paint(p: QPainter, w) -> None:
             ty = box.top() + 6 + j * 36
             _say(p, QRectF(box.left() + 12, ty, lw - 24, 18), getattr(t, "objective", "") or t.id, size=8)
             _say(p, QRectF(box.left() + 12, ty + 16, lw - 24, 16), _task_note(t), "RED" if t.status == "FAILED" else "TEXT_DIM", 7.5)
-        if not shown:
-            _say(p, box, "None", "TEXT_DIM", 8, align=Qt.AlignmentFlag.AlignCenter)
 
     # ── what happened, newest first ─────────────────────────────────────────
     y += lane_h + g + 10
@@ -165,7 +168,7 @@ def _status(w) -> list[str]:
     if not w._flags["inference"] or not w._inf:
         return ["The local model service is not answering"]
     inf = w._inf
-    out = [str(inf.get("active_model") or inf.get("active_provider") or "No model loaded"), "This Mac only" if inf.get("local_only") else "Cloud allowed"]
+    out = [str(inf.get("active_model") or inf.get("active_provider") or "No model loaded"), ("This PC only" if sys.platform == "win32" else "This Mac only") if inf.get("local_only") else "Cloud allowed"]
     if inf.get("last_latency_ms"):
         out.append(f"last answer {inf['last_latency_ms'] / 1000:.1f} s")
     if not (inf.get("lmstudio") or {}).get("healthy"):

@@ -38,6 +38,7 @@ import presence
 import reactor_view
 import theme
 from hub_fonts import F as _F
+import hub_motion
 from hub_nav import CommandPalette, NavRail
 from overlay import FloatingOrb, ScreenGlow
 
@@ -532,45 +533,6 @@ class HudCanvas(QWidget):
         p.end()
 
 
-class MetricBar(QWidget):
-
-    def __init__(self, label: str, color: str = C.PRI, parent=None):
-        super().__init__(parent)
-        self._label  = label
-        self._color  = color
-        self._value  = 0.0       # 0–100
-        self._text   = "--"
-        self._history: list[float] = []   # rolling sparkline, last 24 samples
-        self.setFixedHeight(40)
-        self.setMinimumWidth(80)
-
-    def set_value(self, pct: float, text: str):
-        self._value = max(0.0, min(100.0, pct))
-        self._text  = text
-        self._history.append(self._value)
-        del self._history[:-24]
-        self.update()
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        if not p.isActive():
-            return
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        W, H = self.width(), self.height()
-        known = self._text not in ("--", "N/A")
-        col = qcol(C.RED if self._value > 92 else C.ACC if self._value > 80 else C.PRI)
-        p.setFont(_F(8.5)); p.setPen(qcol(C.TEXT_MED))
-        p.drawText(QRectF(0, 4, W, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._label)
-        p.setFont(_F(8.5, QFont.Weight.Medium)); p.setPen(qcol(C.WHITE if known else C.TEXT_DIM))
-        p.drawText(QRectF(0, 4, W, 18), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                   self._text if known else "Not available")
-        bar = QRectF(0, H - 11, W, 4)
-        p.setPen(Qt.PenStyle.NoPen); p.setBrush(qcol(C.BAR_BG)); p.drawRoundedRect(bar, 2, 2)
-        if self._value > 0:
-            p.setBrush(col); p.drawRoundedRect(QRectF(0, H - 11, max(4.0, W * self._value / 100), 4), 2, 2)
-        p.end()
-
-
 class LogWidget(QTextEdit):
     _sig = pyqtSignal(str)
 
@@ -903,7 +865,7 @@ class FileDropZone(QWidget):
         super().__init__(parent)
         self.setAcceptDrops(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(100)
+        self.setFixedHeight(44)
         self._current_file: str | None = None
         self._hovering  = False
         self._drag_over = False
@@ -988,8 +950,8 @@ class _DropCanvas(QWidget):
         p.drawRoundedRect(rect, 8, 8)
         if z._current_file:
             path = Path(z._current_file)
-            theme.paint_icon(p, QRectF(14, H / 2 - 11, 22, 22), _FILE_ICONS.get(_file_category(path), "file"), C.PRI)
-            tx, tw = 48, W - 48 - 36
+            theme.paint_icon(p, QRectF(13, H / 2 - 10, 20, 20), _FILE_ICONS.get(_file_category(path), "file"), C.PRI)
+            tx, tw = 42, W - 42 - 36
             p.setFont(_F(9, QFont.Weight.Medium)); p.setPen(qcol(C.WHITE))
             p.drawText(QRectF(tx, H / 2 - 18, tw, 18), Qt.AlignmentFlag.AlignVCenter,
                        p.fontMetrics().elidedText(path.name, Qt.TextElideMode.ElideMiddle, int(tw)))
@@ -1002,12 +964,10 @@ class _DropCanvas(QWidget):
                        f"{path.suffix.upper().lstrip('.') or 'File'}, {size}")
             theme.paint_icon(p, QRectF(W - 28, H / 2 - 7, 14, 14), "x", C.TEXT_MED)
         else:
-            theme.paint_icon(p, QRectF(W / 2 - 9, H / 2 - 27, 18, 18), "upload", C.PRI if hot else C.TEXT_DIM)
-            p.setFont(_F(9, QFont.Weight.Medium)); p.setPen(qcol(C.TEXT))
-            p.drawText(QRectF(0, H / 2 - 5, W, 18), Qt.AlignmentFlag.AlignCenter,
-                       "Release to add" if z._drag_over else "Drop a file or click to choose")
-            p.setFont(_F(8)); p.setPen(qcol(C.TEXT_DIM))
-            p.drawText(QRectF(0, H / 2 + 13, W, 16), Qt.AlignmentFlag.AlignCenter, "Documents, images, audio, video, code")
+            theme.paint_icon(p, QRectF(14, H / 2 - 8, 16, 16), "paperclip", C.PRI if hot else C.TEXT_DIM)
+            p.setFont(_F(9)); p.setPen(qcol(C.TEXT if hot else C.TEXT_MED))
+            p.drawText(QRectF(40, 0, W - 48, H), Qt.AlignmentFlag.AlignVCenter,
+                       "Release to add" if z._drag_over else "Drop a file, or click to choose")
         p.end()
 
     def mousePressEvent(self, e):
@@ -4183,7 +4143,8 @@ class MainWindow(QMainWindow):
         self._restyle_view_strip()
         self._ensure_page(name, idx)
         if self._hud_cam_stack.currentIndex() != 1:        # a camera stream owns the stack
-            self._hud_cam_stack.setCurrentIndex(idx)
+            hub_motion.smooth(self._hud_cam_stack.widget(idx))
+            hub_motion.turn_to(self._hud_cam_stack, idx)
 
     def current_view(self) -> str:
         return {i: k for k, _l, i in self.VIEWS}.get(self._view_index, "reactor")
@@ -4680,53 +4641,14 @@ class MainWindow(QMainWindow):
             rows.append(["TASKS", str(n), None])
             self.hud._js(f"window.hub.setTelemetry({json.dumps(rows)})")
 
-        # CPU
-        cpu = snap["cpu"]
-        self._bar_cpu.set_value(cpu, f"{cpu:.0f}%")
-
-        # MEM
-        mem = snap["mem"]
-        self._bar_mem.set_value(mem, f"{mem:.0f}%")
-
-        # NET
-        net = snap["net"]
-        if net < 1.0:
-            net_str = f"{net*1024:.0f}KB/s"
-        else:
-            net_str = f"{net:.1f}MB/s"
-        net_pct = min(100, net * 10)  # 10 MB/s = %100
-        self._bar_net.set_value(net_pct, net_str)
-
-        # GPU
-        gpu = snap["gpu"]
-        if gpu >= 0:
-            self._bar_gpu.set_value(gpu, f"{gpu:.0f}%")
-        else:
-            self._bar_gpu.set_value(0, "N/A")
-
-        # TMP
-        tmp = snap["tmp"]
-        if tmp >= 0:
-            tmp_pct = min(100, (tmp / 100) * 100)
-            self._bar_tmp.set_value(tmp_pct, f"{tmp:.0f}°C")
-        else:
-            self._bar_tmp.set_value(0, "N/A")
-
         try:
             boot_t  = psutil.boot_time()
             elapsed = time.time() - boot_t
             h = int(elapsed // 3600)
             m = int((elapsed % 3600) // 60)
-            self._uptime_lbl.setText(f"Up {h} h {m} min")
+            self._uptime_lbl.setText(f"This computer has been on for {h} h {m} min")
         except Exception:
             self._uptime_lbl.setText("")
-
-        try:
-            proc_count = len(psutil.pids())
-            self._proc_lbl.setText(f"{proc_count} processes")
-        except Exception:
-            self._proc_lbl.setText("")
-
 
     def _build_header(self) -> QWidget:
         from hub_cards import icon_button, label
@@ -4813,7 +4735,7 @@ class MainWindow(QMainWindow):
         self._date_lbl.setText(strf(__import__("datetime").datetime.now(), "%A, %-d %B"))
 
     def _build_left_panel(self) -> QWidget:
-        """Beside the System page: this computer, and the services Jarvis is connected to."""
+        """Beside the System page: what Jarvis uses, and the services Jarvis is connected to."""
         from hub_cards import HoloFrame, label
         w = QWidget()
         w.setObjectName("SystemSide")
@@ -4822,23 +4744,7 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(0, 56, 22, 20)
         lay.setSpacing(12)
 
-        pc = HoloFrame("This computer", "monitor")
-        self._bar_cpu = MetricBar("Processor")
-        self._bar_mem = MetricBar("Memory")
-        self._bar_net = MetricBar("Network")
-        self._bar_gpu = MetricBar("Graphics")
-        self._bar_tmp = MetricBar("Temperature")
-        for b in (self._bar_cpu, self._bar_mem, self._bar_net, self._bar_gpu, self._bar_tmp):
-            b.setFixedHeight(34)
-            pc.body.addWidget(b)
-        self._uptime_lbl = label("", 8.5, C.TEXT_DIM)
-        self._proc_lbl = label("", 8.5, C.TEXT_DIM)
-        foot = QHBoxLayout(); foot.addWidget(self._uptime_lbl); foot.addStretch(); foot.addWidget(self._proc_lbl)
-        pc.body.addLayout(foot)
-        lay.addWidget(pc)
-
         lay.addWidget(_OwnParts())
-
         links = HoloFrame("Connections", "plug")
         links.body.setSpacing(6)
         cfg = _read_full_config()
@@ -4863,6 +4769,8 @@ class MainWindow(QMainWindow):
             row.addWidget(label(text, 8.5, col))
             links.body.addLayout(row)
         lay.addWidget(links)
+        self._uptime_lbl = label("", 8.5, C.TEXT_DIM)
+        lay.addWidget(self._uptime_lbl)
         lay.addStretch()
         return w
 
@@ -4882,14 +4790,13 @@ class MainWindow(QMainWindow):
         f_log.body.addWidget(self._log)
         lay.addWidget(f_log, stretch=1)
 
-        f_file = HoloFrame("File", "file-up")
         self._drop_zone = FileDropZone()
         self._drop_zone.file_selected.connect(self._on_file_selected)
-        f_file.body.addWidget(self._drop_zone)
+        self._drop_zone.setToolTip("Documents, images, audio, video, code")
+        lay.addWidget(self._drop_zone)
         self._file_hint = label("", 8.5, C.TEXT_MED, wrap=True)
         self._file_hint.hide()
-        f_file.body.addWidget(self._file_hint)
-        lay.addWidget(f_file)
+        lay.addWidget(self._file_hint)
 
         lay.addLayout(self._build_input_row())
         row = QHBoxLayout(); row.setSpacing(8)

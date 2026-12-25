@@ -156,7 +156,7 @@ class _Phrase(QLabel):
     run = pyqtSignal(str)
 
     def __init__(self, text: str):
-        super().__init__(text)
+        super().__init__(f"“{text}”")
         self.text_ = text
         self.setFont(F(8.5))
         self.setWordWrap(True)
@@ -164,9 +164,8 @@ class _Phrase(QLabel):
         self.setToolTip("Click to put it in the message box. Double-click to run it.")
         from hub_cards import C
         c = C()
-        self.setStyleSheet(f"QLabel {{ color: {c.TEXT_MED}; background: {c.PANEL2}; border: 1px solid {c.BORDER};"
-                           f" border-radius: 6px; padding: 4px 8px; }} QLabel:hover {{ color: {c.WHITE}; border-color: {c.BORDER_B};"
-                           f" background: {c.HOVER}; }}")
+        self.setStyleSheet(f"QLabel {{ color: {c.TEXT_DIM}; background: transparent; border-radius: 6px; padding: 3px 8px; }}"
+                           f" QLabel:hover {{ color: {c.WHITE}; background: {c.HOVER}; }}")
         self._click = QTimer(self, singleShot=True, interval=220, timeout=lambda: self.put.emit(self.text_))
 
     def mouseReleaseEvent(self, e):
@@ -184,19 +183,30 @@ class SkillCard(GlassCard):
         tool, name, glyph, cat, blurb, examples = entry
         super().__init__(parent)
         self.entry = entry
-        lay = QVBoxLayout(self); lay.setContentsMargins(16, 14, 16, 14); lay.setSpacing(6)
+        lay = QVBoxLayout(self); lay.setContentsMargins(16, 14, 12, 12); lay.setSpacing(5)
         head = QHBoxLayout(); head.setSpacing(10)
         g = label(""); g.setFixedWidth(18); theme.set_icon(g, glyph, "PRI", 17)
         head.addWidget(g)
         head.addWidget(label(name, 10, display=True, color=C().WHITE), 1)
-        head.addWidget(label(cat, 8, color=C().TEXT_DIM))
         lay.addLayout(head)
         lay.addWidget(label(blurb, 9, color=C().TEXT_MED, wrap=True))
-        for ex in examples[:3]:
+        self._more: list[_Phrase] = []
+        for n, ex in enumerate(examples):
             ph = _Phrase(ex)
             ph.put.connect(on_put); ph.run.connect(on_run)
             lay.addWidget(ph)
+            if n:                                            # one to see at a glance, the rest when the card is clicked
+                ph.hide()
+                self._more.append(ph)
         lay.addStretch()
+        if self._more:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setToolTip("Click for more ways to say it")
+
+    def mouseReleaseEvent(self, e):
+        for ph in self._more:
+            ph.setVisible(ph.isHidden())
+        super().mouseReleaseEvent(e)
 
 
 class SkillsView(QWidget):
@@ -232,7 +242,7 @@ class SkillsView(QWidget):
             b.clicked.connect(lambda _=False, k=cat: self._pick(k))
             chips.addWidget(b); self._chips[cat] = b
         root.addWidget(chip_box)
-        root.addWidget(label("Click a phrase to put it in the message box, double-click to run it.", 8.5,
+        root.addWidget(label("Click a card for more ways to say it. Click a phrase to put it in the message box, double-click to run it.", 8.5,
                              color=c.TEXT_DIM, wrap=True))
 
         self._scroll = QScrollArea(); self._scroll.setWidgetResizable(True)
