@@ -75,11 +75,18 @@ def fetch() -> dict:
     return describe(cur, dust, where or "")
 
 
+def _say(ctx, label: str) -> None:
+    """GUI thread: the weather in words, beside the date in the hub's header."""
+    if hasattr(ctx.win, "set_weather"):
+        ctx.win.set_weather(label)
+
+
 def _loop(ctx, stop: threading.Event) -> None:
     while not stop.is_set():
         try:
             ctx.state["now"] = fetch()
             ctx.call("hub", "set", ctx.state["now"])
+            ctx.gui(lambda: _say(ctx, "" if stop.is_set() else ctx.state["now"]["label"]))
         except Exception as exc:
             print(f"[weather_fx] {exc}")
         stop.wait(EVERY_S)
@@ -94,6 +101,7 @@ def stop(ctx):
     ev = ctx.state.get("stop")
     if ev:
         ev.set()
+    _say(ctx, "")
 
 
 def on_page(ctx, page):

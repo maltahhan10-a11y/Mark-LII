@@ -153,6 +153,17 @@ def test_weather_codes_become_effects():
     assert d["kind"] == "rain" and d["intensity"] == 1.0 and d["wind"] == 1.0 and not d["day"] and d["label"] == "RAIN 18° · LONDON"
 
 
+def test_the_weather_stays_inside_the_reactor_and_its_words_go_to_the_header():
+    """On the PC it was a brown square with "DUST 12" printed across the reactor."""
+    js = (ROOT / "plugins" / "web" / "weather_fx.js").read_text(encoding="utf-8")
+    assert "mask-image" in js and "closest-side" in js and "textContent" not in js
+    m, said = _load("weather_fx"), []
+    ctx = type("Ctx", (), {"state": {}, "win": type("Win", (), {"set_weather": lambda self, words: said.append(words)})()})()
+    m._say(ctx, "DUST 12°")
+    m.stop(ctx)
+    assert said == ["DUST 12°", ""]
+
+
 def test_music_analyzer_finds_the_beat_and_falls_silent():
     m = _load("music_visualizer")
     a, R = m.Analyzer(), 16000

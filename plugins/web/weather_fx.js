@@ -1,16 +1,20 @@
 // Weather FX: the real weather outside, as the hub's ambience.
-// One 2D canvas over the 3D scene (under the HUD text), drawn in the hub's
-// own frame. Python sends {kind, intensity 0..1, wind -1..1, day, label}:
+// One 2D canvas over the 3D scene, drawn in the hub's own frame. The page is
+// a small square round the reactor, so the weather is seen through the reactor's
+// own round glass and fades out before the edges of the square. The words
+// ("DUST 12°") are in the hub's header. Python sends {kind, intensity 0..1, wind -1..1, day}:
 // rain / thunder / snow / fog / clouds / clear / dust.
 JP.register("weather_fx", (() => {
   "use strict";
-  let cv = null, g = null, W = 0, H = 0, w = {kind: "clear", intensity: 0, wind: 0, day: true, label: ""};
-  let drops = [], flakes = [], motes = [], stars = [], bolt = null, flash = 0, nextStrike = 4, tag = null;
+  let cv = null, g = null, W = 0, H = 0, w = {kind: "clear", intensity: 0, wind: 0, day: true};
+  let drops = [], flakes = [], motes = [], stars = [], bolt = null, flash = 0, nextStrike = 4;
+  const GLASS = "radial-gradient(circle closest-side, #000 62%, transparent 94%)";   // the housing ends at 79%
   const rnd = (a, b) => a + Math.random() * (b - a);
 
   function size() {
     if (!cv) return;
     W = cv.width = Math.round(innerWidth * .75); H = cv.height = Math.round(innerHeight * .75);   // soft, and cheap
+    seed();                                            // spread over the new size, not left in a corner of it
   }
   function seed() {
     const k = w.kind, n = w.intensity;
@@ -68,7 +72,7 @@ JP.register("weather_fx", (() => {
       for (const d of drops) {
         d.y += fall * d.v; d.x += fall * d.v * slant;
         if (d.y > H) { d.y = rnd(-40, 0); d.x = rnd(-W * .1, W * 1.1); }
-        const L = (12 + 16 * n) * d.l; g.moveTo(d.x, d.y); g.lineTo(d.x - slant * L, d.y - L);
+        const L = (12 + 16 * n) * d.l * Math.min(1, Math.max(.4, H / 500)); g.moveTo(d.x, d.y); g.lineTo(d.x - slant * L, d.y - L);
       }
       g.stroke();
     }
@@ -102,18 +106,14 @@ JP.register("weather_fx", (() => {
   return {
     enable(ctx) {
       cv = document.createElement("canvas"); cv.id = "wxfx";
-      cv.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none";
+      cv.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;-webkit-mask-image:" + GLASS + ";mask-image:" + GLASS;
       ctx.renderer.domElement.after(cv); g = cv.getContext("2d");
-      tag = document.createElement("div");
-      tag.style.cssText = "position:fixed;left:18px;bottom:16px;font:600 10px JBM,monospace;letter-spacing:.2em;opacity:.55;pointer-events:none;color:var(--pri)";
-      document.body.appendChild(tag);
-      addEventListener("resize", size); size(); seed(); tag.textContent = w.label;
+      addEventListener("resize", size); size();
     },
-    disable() { removeEventListener("resize", size); cv && cv.remove(); tag && tag.remove(); cv = g = tag = null; },
+    disable() { removeEventListener("resize", size); cv && cv.remove(); cv = g = null; },
     set(ctx, d) {
-      w = Object.assign({kind: "clear", intensity: .3, wind: 0, day: true, label: ""}, d || {});
+      w = Object.assign({kind: "clear", intensity: .3, wind: 0, day: true}, d || {});
       w.intensity = Math.max(0, Math.min(1, +w.intensity || 0)); w.wind = Math.max(-1, Math.min(1, +w.wind || 0));
-      if (tag) tag.textContent = w.label ? "" + w.label : "";
       seed();
     },
     frame(ctx, t, dt) {

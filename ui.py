@@ -4726,6 +4726,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self._trace)
         lay.addStretch()
 
+        self._weather = ""
         self._date_lbl = label("", 9, C.TEXT_DIM)
         lay.addWidget(self._date_lbl)
         self._clock_lbl = label("", 13, C.WHITE, display=True, weight=QFont.Weight.Light)
@@ -4790,7 +4791,13 @@ class MainWindow(QMainWindow):
         if voices.get().id != theme.livery():
             self._wear(voices.get().id)
         self._clock_lbl.setText(time.strftime("%H:%M"))
-        self._date_lbl.setText(strf(__import__("datetime").datetime.now(), "%A, %-d %B"))
+        day = strf(__import__("datetime").datetime.now(), "%A, %-d %B")
+        self._date_lbl.setText(f"{self._weather}    {day}" if self._weather else day)
+
+    def set_weather(self, words: str) -> None:
+        """The weather outside, beside the date ("DUST 12°" from the weather plugin). Empty takes it away."""
+        self._weather = str(words or "").split(" · ")[0].capitalize()
+        self._tick_clock()
 
     def _build_left_panel(self) -> QWidget:
         """Beside the System page: what Jarvis uses, and the services Jarvis is connected to."""
