@@ -45,7 +45,6 @@ To add one, add a row to that file.
 | Pointer, wheel and windows moved 120 times a second | `core/desk.py`, `core/win/hand_driver.py`, `core/win/arrange.py` |
 | The actions, and those that follow the hand | `core/gesture_actions.py`, `core/gesture_live.py` |
 | The ring and the lights on the screen | `core/hand_overlay.py` |
-
 | Hand signs, read from 21 points | `core/hand_shapes.py`, `assets/gestures/shapes.npz` |
 | Movements (swipes, circles, drawn signs) | `core/hand_moves.py` |
 | The user's gestures, saved and matched | `core/my_gestures.py` |

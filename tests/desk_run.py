@@ -129,6 +129,7 @@ def main() -> int:
         late = []
         for k in range(12):
             aim(600, 400)
+            time.sleep(1 / 30)                        # the next picture comes a picture later: the steadying goes by the clock
             was = os_.where()
             t0 = time.perf_counter()
             h.next = time.monotonic() - 1 / 30
@@ -180,7 +181,7 @@ def main() -> int:
         aim(*middle())
         h.hold(.12, **PINCH[2]), h.go(.04, .02, .5, **PINCH[2]), h.hold(.3, **PINCH[2])
         now = os_.rect(hwnd)
-        check(now[0] > l + 30 and now[1] > t + 10 and now[2:] == (ww, hh), f"a window goes with the hand ({(l, t)} to {now[:2]})")
+        check(now[0] > l + screen['full'][2] * .015 and now[1] > t + screen['full'][3] * .007 and now[2:] == (ww, hh), f"a window goes with the hand ({(l, t)} to {now[:2]})")
         h.hold(.5)
         check(max(abs(a - b) for a, b in zip(os_.rect(hwnd), now)) < 8, "put down gently, it stays there")
         aim(*middle())
