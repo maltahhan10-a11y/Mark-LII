@@ -115,8 +115,10 @@ def main() -> int:
 
         def aim(x, y):
             m.set_on(False)
+            time.sleep(.15)                           # let the last movement end, or this one is taken for a hand on the real mouse
             winput.pointer(x, y)
             time.sleep(.05)
+            desk.cursor.yielded = -1e9
             h.x, h.y = .5, .3
             m.set_on(True)
             h.hold(.3)
@@ -138,6 +140,7 @@ def main() -> int:
             while os_.where() == was and time.perf_counter() - t0 < .3:
                 time.sleep(.0005)
             late.append((time.perf_counter() - t0) * 1000)
+        print("DESK pointer, each:", [round(x, 1) for x in late], flush=True)
         check(statistics.median(late) < 20, f"the pointer moves {statistics.median(late):.1f} ms after the picture (worst {max(late):.1f})")
 
         # clicks
