@@ -60,7 +60,7 @@ class Host:
         except AttributeError:
             pass
 
-    def progress(self, text: str, state: str) -> None:
+    def progress(self, text: str, state: str = "running") -> None:
         if state == "running" and text:
             self.live.ui.set_state("THINKING")
             self.live.ui.write_log(f"STEP: {text}")
