@@ -108,6 +108,7 @@ class SpeechOutput:
         # buffer: bypassed entirely at the defaults. Its own lock, because an
         # interrupt can reset it from another thread mid-chunk.
         self._fx = None
+        self._who = ""             # whose voice it is shaping, when not the chosen one
         self._fx_lock = threading.Lock()
         if channels == 1:
             try:
@@ -203,9 +204,14 @@ class SpeechOutput:
             return
         turn = self._turn
         if self._fx is not None:
+            who = getattr(data, "who", "")               # a line by one of the others (core/crew.py)
             with self._fx_lock:
                 try:
-                    data = self._fx.process(data)
+                    before = b""
+                    if who != self._who:
+                        before, self._who = self._fx.flush(), who
+                        self._fx.wear(who)
+                    data = before + self._fx.process(data)
                 except Exception as exc:
                     print(f"[Speaker] voice style failed, passing audio through: {exc}")
                     self._fx.reset()

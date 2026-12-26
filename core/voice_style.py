@@ -5,7 +5,7 @@ Everything is done on the stream as it plays, a chunk at a time, in numpy:
 
   speed and pitch   WSOLA time-stretch, then a resample. Speed never moves the
                     pitch and pitch never moves the timing.
-  character         one equaliser curve, soft saturation, a slow ring, a short
+  character         one equaliser curve, a leveller that keeps every word close, soft saturation, a slow ring, a short
                     metal comb and a few early reflections
 """
 from __future__ import annotations
@@ -91,6 +91,9 @@ class Character:
         self.s, self.sr = sound, sr
         self.fir = _curve(sound.eq, sr) if sound.eq else None
         self._x = np.zeros(self.fir.size - 1 if sound.eq else 0, np.float32)
+        self._block = sr // 400                       # 2.5 ms
+        self._held = np.zeros(0, np.float32)
+        self._env, self._was = -60.0, 1.0
         self._phase = 0.0
         self._comb = np.zeros(max(1, int(sound.comb[0] * sr / 1000)) if sound.comb else 0, np.float32)
         self._taps = [(max(1, int(ms * sr / 1000)), g) for ms, g in sound.echoes]
@@ -99,7 +102,26 @@ class Character:
     @property
     def tail(self) -> int:
         """Samples of ring-out still inside at the end of a turn."""
-        return self._x.size // 2 + 3 * self._comb.size + self._past.size
+        return self._x.size // 2 + 3 * self._comb.size + self._past.size + (self._block if self.s.press else 0)
+
+    def _level(self, x: np.ndarray) -> np.ndarray:
+        """Brings soft words up and loud ones down, without pumping. Works on whole blocks, so chunks make no difference."""
+        x = np.concatenate([self._held, x])
+        n = x.size // self._block
+        self._held = x[n * self._block:].copy()
+        if not n:
+            return x[:0]
+        rows = x[:n * self._block].reshape(n, self._block)
+        db = 10 * np.log10((rows ** 2).mean(1) + 1e-9)
+        gain = np.empty(n + 1, np.float32)
+        gain[0] = self._was
+        for i, v in enumerate(db):
+            self._env += (v - self._env) * (.45 if v > self._env else .028)       # 4 ms up, 90 ms down
+            over = self._env + 38                     # below that it is breath and room, which stay where they are
+            gain[i + 1] = 10 ** ((-over * .55 + 9.5 if over > 0 else 9.5 * max(0.0, 1 + over / 14)) * self.s.press / 20)
+        self._was = float(gain[n])
+        ramp = np.arange(1, self._block + 1, dtype=np.float32) / self._block
+        return (rows * (gain[:-1, None] + (gain[1:] - gain[:-1])[:, None] * ramp)).ravel().astype(np.float32)
 
     def __call__(self, x: np.ndarray) -> np.ndarray:
         s, n = self.s, x.size
@@ -109,6 +131,11 @@ class Character:
             whole = np.concatenate([self._x, x])
             self._x = whole[-self._x.size:].copy()
             x = np.convolve(whole, self.fir, "valid").astype(np.float32)
+        if s.press:
+            x = self._level(x)
+            n = x.size
+            if not n:
+                return x
         if s.drive:
             k = 1 + 5 * s.drive
             x = (1 - s.drive) * x + s.drive * np.tanh(k * x) / math.sqrt(k)
@@ -159,6 +186,13 @@ class VoiceFX:
         self.sr, self._pin, self._fixed = samplerate, persona, speed
         self.win = np.hanning(self.L + 1)[:-1].astype(np.float32)
         self.win /= (self.win[: self.HS] + self.win[self.HS:]).max()       # overlap-add to unity
+        self.reset()
+
+    def wear(self, who: str) -> None:
+        """Shape the next samples as this one's designed voice; "" goes back to the chosen voice."""
+        if not hasattr(self, "_mine"):
+            self._mine = self._pin, self._maker
+        self._pin, self._maker = (voices.ALL[who], "own") if who else self._mine
         self.reset()
 
     def reset(self) -> None:

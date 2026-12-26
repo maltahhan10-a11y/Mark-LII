@@ -26,7 +26,10 @@ def my_gestures(parameters: dict, player=None) -> str:
             return "Error: the hand mouse needs Jarvis's window."
         if not player.hand_mouse({"mouse_on": True, "mouse_off": False}.get(do)):
             return "Error: the hand mouse needs hand gestures to be on, and a Windows PC. Gestures are switched on under Settings, Controls and shortcuts."
-        return {"mouse_on": "The hand mouse is on. Pinch to click.", "mouse_off": "The hand mouse is off."}.get(do, "Done.")
+        from core import crew
+        out = {"mouse_on": "The hand mouse is on. Pinch to click.", "mouse_off": "The hand mouse is off."}.get(do, "Done.")
+        words = crew.say({"mouse_on": "hand.on", "mouse_off": "hand.off"}.get(do, ""))
+        return crew.answered(words, out) if words else out
     if do == "add":
         if not command:
             return "Error: say what the gesture should do."

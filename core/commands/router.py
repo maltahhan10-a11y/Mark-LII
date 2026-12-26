@@ -218,6 +218,8 @@ class Router(Several):
             q = result[12:].split(" -- ")[0].strip()
             tool, a = prepare.ready(*s.call(args), said)
             return self._need_yes(q, lambda: self._result(s, args, said, by, str(self.execute(tool, {**a, "approved": True}) or "")))
+        if result.startswith("[SPOKEN]"):                           # one of the other voices has said it (core/crew.py)
+            return Outcome(skill=s.name, by=by, args=args)
         if result.startswith("[VISION_ACTIVE]"):
             return Outcome(skill=s.name, by=by, args=args)          # the session answers when the picture is read
         if answer.failed(result):

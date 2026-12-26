@@ -22,3 +22,7 @@
 *.bin binary
 *.onnx binary
 *.task binary
+*.pcm binary
+*.npz binary
+*.z binary
+*.gz binary

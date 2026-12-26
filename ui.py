@@ -1311,6 +1311,18 @@ class CustomizeOverlay(QWidget):
             lay.addWidget(r)
         self._refresh_voice_btns()
         lay.addSpacing(4)
+        from core import crew
+        from hub_cards import Switch
+        jobs = QHBoxLayout(); jobs.setSpacing(12)
+        words = QVBoxLayout(); words.setSpacing(1)
+        words.addWidget(label("A job for each voice", 9, C.TEXT))
+        words.addWidget(label("EDITH speaks up about your PC, ULTRON when agents or exact control are at work. "
+                              "The voice you chose does the rest.", 8.5, C.TEXT_MED, wrap=True))
+        jobs.addLayout(words, 1)
+        self._jobs = Switch(crew.CREW.on, "A job for each voice")
+        jobs.addWidget(self._jobs, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(jobs)
+        lay.addSpacing(6)
         self._build_speed(lay, label)
         lay.addStretch()
 
@@ -1450,6 +1462,10 @@ class CustomizeOverlay(QWidget):
         self._style0 = vs.save({"speed": self._speed.value() / 100})
         name = self._name_input.text().strip() or "JARVIS"
         user = self._user_input.text().strip()
+        from core import crew
+        if self._jobs.isChecked() != crew.CREW.on:
+            crew.CREW.on = self._jobs.isChecked()
+            _write_config_key("voice_jobs", crew.CREW.on)
         if self._parts != self._parts_initial:
             from memory.config_manager import save_reactor_colors
             save_reactor_colors(self._parts)

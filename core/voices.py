@@ -31,6 +31,7 @@ class Sound:
     """The chain, in order. Every default is "leave it alone"."""
     pitch: float = 1.0                         # 0.85 = deeper and larger; the timing does not move
     eq: tuple = ()                             # (Hz, dB) points of one smooth curve
+    press: float = 0.0                         # evens out loud and soft, 0..1: every word as close and clear as the next
     drive: float = 0.0                         # soft saturation, 0..1
     ring: tuple = (0.0, 0.0)                   # (Hz, mix): the edge of a machine
     comb: tuple = ()                           # (ms, feedback, mix): a metal body

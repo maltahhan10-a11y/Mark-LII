@@ -29,6 +29,7 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from datetime import datetime
 from pathlib import Path
 
+from core import crew
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient
 from PyQt6.QtWidgets import QApplication, QWidget
@@ -379,6 +380,7 @@ def _mission(ctx, goal: str) -> None:
         folder = S.OUT / "Missions" / f"{datetime.now():%Y-%m-%d %H-%M} {S.safe_name(M['title'], 40)}"
         folder.mkdir(parents=True, exist_ok=True)
         M["folder"], M["phase"] = folder, "working"
+        crew.say(f"team.{len(M['agents'])}")
         execute(folder, ctx=ctx)
         M["ended"], M["phase"] = time.time(), "done"
         ctx.gui(lambda: _push_mission(ctx))
@@ -393,10 +395,15 @@ def _mission(ctx, goal: str) -> None:
         plugin_host.emit("reactor", "MISSION COMPLETE")
         ok = sum(a["status"] == "done" for a in M["agents"])
         S.open_file(folder)
+        said = crew.say("team.stop" if M["cancel"].is_set() else "team.done" if ok == len(M["agents"]) else "team.partial" if ok else "team.failed")
+        if said:
+            ctx.log(f"Mission “{M['title']}”: {ok} of {len(M['agents'])} agents delivered. It is in Documents › JARVIS › Missions.")
+            return
         ctx.say(f"Tell the user briefly: the team finished “{M['title']}” -- {ok} of {len(M['agents'])} agents delivered; "
                 f"everything is in Documents › JARVIS › Missions, with a report ({rp.name}).")
     except Exception as exc:
         M["phase"], M["error"] = "failed", str(exc)
+        crew.say("team.failed")
         ctx.say(f"Tell the user briefly that the mission couldn't run: {str(exc)[:120]}")
     finally:
         M.setdefault("ended", time.time())
@@ -563,6 +570,9 @@ def run(parameters, player=None):
     ctx.gui(lambda: _hud(ctx, True))
     ctx.gui(lambda: _push_mission(ctx))
     threading.Thread(target=_mission, args=(ctx, goal), daemon=True, name="agent-team").start()
+    words = crew.say("team.start")
+    if words:
+        return crew.answered(words, "The team is planning now and mission control is on screen. The end will be announced too.")
     return ("The team is assembling: I'm planning the mission and briefing the agents now -- mission control is on screen. "
             "Tell the user that in one line; I'll announce when they're done.")
 

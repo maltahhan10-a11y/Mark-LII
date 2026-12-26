@@ -24,8 +24,8 @@ from types import SimpleNamespace as NS
 from rapidfuzz import fuzz
 
 from config import for_this_machine
-from core import about, native, voices
-from core.commands import answer, context, direct, log, picker, router, words
+from core import about, crew, native, voices
+from core.commands import answer, context, direct, log, picker, registry, router, words
 from core.commands.addressed import Window, for_jarvis, named, strip_name
 from core.voice import ears as ears_mod
 from core.voice import phrases
@@ -66,6 +66,7 @@ class Voice:
 
     def __init__(self, emit, voice: str, speed: float):
         self._emit, self.voice, self.speed = emit, voice, speed
+        self.who = ""                                # one of the other two, while the answer is theirs (core/crew.py)
         self.turn = 0                                # raised by stop(): anything older is thrown away
         self.recent = ""                             # what he said last, to know his own echo
 
@@ -78,21 +79,23 @@ class Voice:
         if not text or turn != self.turn:
             return turn == self.turn
         self.recent = (self.recent + " " + text)[-500:]
-        kept = phrases.kept(text, self.voice, self.speed)
+        name = self.who or self.voice
+        theirs = (lambda pcm: crew.said(pcm, self.who)) if self.who else (lambda pcm: pcm)
+        kept = phrases.kept(text, name, self.speed)
         words = _content(output_transcription=text)          # the words go up as the sound of them starts
         if kept:
-            self._emit(_reply(data=kept))
+            self._emit(_reply(data=theirs(kept)))
             self._emit(words)
         elif ARABIC.search(text):
             self._emit(_reply(data=_mac_voice(text)))
             self._emit(words)
         else:
-            for _head, pcm in (parts := native.part("voice").stream("say", text=text, voice=self.voice, speed=self.speed)):
+            for _head, pcm in (parts := native.part("voice").stream("say", text=text, voice=name, speed=self.speed)):
                 if turn != self.turn:
                     parts.close()
                     return False
                 if pcm:
-                    self._emit(_reply(data=pcm))
+                    self._emit(_reply(data=theirs(pcm)))
                     if words is not None:
                         self._emit(words)
                         words = None
@@ -374,7 +377,11 @@ class LocalSession:
         self._mark("understood")
         spoken = ""
         if out.say is not None:
-            spoken = self._speak(out.say, turn)
+            self.voice.who = self._whose(out)
+            try:
+                spoken = self._speak(out.say, turn)
+            finally:
+                self.voice.who = ""
         elif out.sound:
             self._sound(out.sound)
         if not isinstance(out.say, str):
@@ -388,6 +395,14 @@ class LocalSession:
         self._last_row = row
         log.write(row)
         print(f"[Local] {row['by']}/{row['skill']} " + " ".join(f"{k} {v}" for k, v in row["ms"].items()))
+
+    def _whose(self, out) -> str:
+        """EDITH answers about the machine and ULTRON about exact work, where their voices can be made."""
+        if self._maker != "own" or not crew.CREW.on or not out.skill:
+            return ""
+        s = registry.get(out.skill)
+        who = crew.TOOLS.get(s.tool, "") if s is not None else ""
+        return "" if who == self.voice.voice else who
 
     def _company(self, done: threading.Event, turn: int) -> None:
         if done.wait(ACK_AFTER_S) or turn != self.voice.turn:

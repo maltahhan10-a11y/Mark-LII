@@ -70,6 +70,8 @@ _reexec_into_venv()
 # one does can make it stutter. See core/boot.py. The network check goes with
 # it: it can take 1.5 s and has to be finished before the first connection.
 from core import boot as _boot
+from core import crew
+from core import voices as _voices
 if __name__ == "__main__":
     import threading as _threading
     _BACKGROUND = "--background" in _sys.argv   # started by the keeper: no start-up show, nothing on screen
@@ -459,7 +461,10 @@ TOOL_DECLARATIONS = [
         ),
         "parameters": {
             "type": "OBJECT",
-            "properties": {},
+            "properties": {
+                "report": {"type": "BOOLEAN", "description": "true when they ask how the whole computer is doing: it is then read out for you. "
+                                                             "Leave it out for one detail, such as the battery."},
+            },
         }
     },
     {
@@ -1799,6 +1804,7 @@ class JarvisLive:
         self.ui.get_plugins = self._plugin_registry.list_for_ui
         if getattr(self.ui, "plugins", None) is not None:
             self.ui.plugins.attach(self._plugin_registry, reconnect=self.request_reconnect)   # pages, Holo, services
+        crew.CREW.attach(self._crew_play, self._crew_may, bool(models.config().get("voice_jobs", True)))
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
         from core import pet_bridge
         pet_bridge.install(self)                # pet mode's typed panel runs tools through _execute_tool
@@ -2406,7 +2412,6 @@ class JarvisLive:
         # governs delivery, not content, and because it has to bend around
         # the language rule below: the accent applies to English, the
         # restraint applies in every language.
-        from core import voices as _voices
         voice = _voices.use(get_voice())
         delivery_ctx = _voices.delivery(voice)
 
@@ -2731,7 +2736,8 @@ class JarvisLive:
 
             elif name == "system_status":
                 r = await loop.run_in_executor(None, get_system_status)
-                result = str(r)
+                words = crew.say(*crew.board(r)) if args.get("report") in (True, "true") else ""
+                result = crew.answered(words, f"The exact readings: {r}") if words else str(r)
 
             elif name == "manage_monitor":
                 action = args.get("action", "").lower().strip()
@@ -3590,21 +3596,61 @@ class JarvisLive:
     # ── System monitor ──────────────────────────────────────────────────────────
 
     async def _run_system_monitor(self) -> None:
-        """Background task: voice alerts when metrics exceed thresholds."""
+        """EDITH's watch: a card and a line when the machine needs a word (actions/system_monitor.py, core/crew.py)."""
+        waiting, since = None, 0.0
         while True:
-            await asyncio.sleep(10)
-            alert = await asyncio.to_thread(self._sys_monitor.check)
-            if not alert or not self.session:
+            await asyncio.sleep(10 if waiting is None else 2)
+            if waiting is None:
+                got = await asyncio.to_thread(self._sys_monitor.look)
+                if not got:
+                    continue
+                for n in got:
+                    if n.title:
+                        self.ui.notify(f"E.D.I.T.H. · {n.title}", n.body, "warn", timeout=12, key=n.key)
+                        self.ui.write_log(f"SYS: {n.title}. {n.body}")
+                waiting, since = got[0], time.monotonic()
+            if time.monotonic() - since > 90:            # a long conversation: the card has said it
+                waiting = None
                 continue
-            # Don't interrupt an active conversation
             with self._speaking_lock:
                 speaking = self._is_speaking
-            if speaking or (time.monotonic() - self._last_user_speech) < 10:
+            if speaking or (time.monotonic() - self._last_user_speech) < 6 or not self.session:
+                continue
+            n, waiting = waiting, None
+            if self.ui.quiet or crew.say(n.key, n.who):
                 continue
             try:
-                await self._send_text(alert)
+                await self._send_text(n.for_model)
             except Exception as e:
                 print(f"[Monitor] Could not send alert: {e}")
+
+    # ── The other two voices ────────────────────────────────────────────────────
+
+    def _crew_may(self) -> bool:
+        """May EDITH or ULTRON say something aloud? Their lines are in English."""
+        if self.ui.quiet or self._loop is None or self._speech_out is None:
+            return False
+        try:
+            le = load_memory().get("identity", {}).get("language", {})
+            lang = str(le.get("value", "") if isinstance(le, dict) else le).strip().lower()
+        except Exception:
+            lang = ""
+        return not lang or lang.startswith("en")
+
+    def _crew_play(self, pcm, who: str, words: str) -> None:
+        """Any thread. The line goes through the same speaker, so the microphone knows about it and a word interrupts it."""
+        def go():
+            if self.audio_in_queue is None:
+                return
+            self.audio_in_queue.put_nowait(pcm)
+            self._voice_tail = True
+            if self._turn_done_event is not None:
+                self._turn_done_event.set()
+        voice = getattr(self.session, "voice", None)
+        if hasattr(voice, "recent"):                     # the local voice loop knows its own echo by its words
+            voice.recent = (voice.recent + " " + words)[-500:]
+        self.ui.write_log(f"{_voices.ALL[who].title}: {words}")
+        self._loop.call_soon_threadsafe(go)
 
     # ── Background monitor ──────────────────────────────────────────────────────
 

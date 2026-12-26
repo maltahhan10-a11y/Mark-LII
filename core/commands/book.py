@@ -78,6 +78,8 @@ S("lock_mac", "Lock the Mac", "guardian", {"action": "lock"}, (), ["lock my mac"
 S("unlock_mac", "Unlock the Mac after the guardian locked it", "guardian", {"action": "unlock"}, (), ["unlock my mac", "let me back in"], "answer")
 S("system_status", "Battery, processor, memory and temperature", "system_status", {}, (),
   ["how's my battery", "what's my cpu at", "how much ram am i using", "battery status"], "answer")
+S("system_report", "Report on how the whole computer is doing", "system_status", {"report": True}, (),
+  ["how's my pc doing", "system report", "status report", "run a system check", "how is the computer doing", "edith, status"], "answer")
 S("undo", "Take back the last thing JARVIS changed", "undo", {"action": "undo"}, (), ["undo that", "put it back the way it was", "revert that"], "answer")
 
 # ── keys and pages ─────────────────────────────────────────────────────────

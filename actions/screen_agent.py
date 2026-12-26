@@ -1303,6 +1303,7 @@ def screen_agent(parameters: dict, player=None) -> str:
         return solve(text, type_answer=bool(params.get("type_answer")))
     if action in ("do", "take_over", "control", "act", "continue"):
         goal = text or (_last_run.goal if _last_run else "")
-        return do(goal, max_steps=int(params.get("max_steps") or MAX_STEPS), player=player,
-                  allow_irreversible=bool(params.get("approved")))
+        from core import crew
+        return crew.precisely(lambda: do(goal, max_steps=int(params.get("max_steps") or MAX_STEPS), player=player,
+                                         allow_irreversible=bool(params.get("approved"))))
     return f"Unknown screen_agent action '{action}'."
