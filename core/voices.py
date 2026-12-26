@@ -32,6 +32,7 @@ class Sound:
     pitch: float = 1.0                         # 0.85 = deeper and larger; the timing does not move
     eq: tuple = ()                             # (Hz, dB) points of one smooth curve
     press: float = 0.0                         # evens out loud and soft, 0..1: every word as close and clear as the next
+    layers: tuple = ()                         # (pitch, mix, top Hz) copies under the voice: .5 is weight, 1.01 is sheen
     drive: float = 0.0                         # soft saturation, 0..1
     ring: tuple = (0.0, 0.0)                   # (Hz, mix): the edge of a machine
     comb: tuple = ()                           # (ms, feedback, mix): a metal body

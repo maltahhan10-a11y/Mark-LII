@@ -84,6 +84,35 @@ def _curve(points: tuple, sr: int) -> np.ndarray:
     return (h * np.hamming(taps)).astype(np.float32)
 
 
+class _Layer:
+    """The voice again, at another pitch and in step with it: two read heads sliding along the last moments, in turn."""
+
+    def __init__(self, pitch: float, mix: float, top: float, sr: int):
+        self.pitch, self.mix, self.size = pitch, mix, int(sr * .045)
+        self.fir = _curve(((20, 0), (top, 0), (top * 2, -24), (top * 4, -60)), sr) if top else None
+        self._f = np.zeros(self.fir.size - 1 if top else 0, np.float32)
+        self._past = np.zeros(self.size + 2, np.float32)
+        self._at = 0                                  # samples so far
+
+    def __call__(self, x: np.ndarray) -> np.ndarray:
+        n, whole = x.size, np.concatenate([self._past, x])
+        t = self._at + np.arange(n)
+        y = np.zeros(n, np.float32)
+        for head in (0.0, .5):
+            place = ((1 - self.pitch) * t / self.size + head) % 1.0
+            at = self._past.size + np.arange(n) - place * self.size
+            lo = np.floor(at).astype(np.int64)
+            part = (at - lo).astype(np.float32)
+            y += (np.sin(np.pi * place) ** 2).astype(np.float32) * (whole[lo] * (1 - part) + whole[np.minimum(lo + 1, whole.size - 1)] * part)
+        self._past = whole[-self._past.size:].copy()
+        self._at += n
+        if self.fir is not None:
+            whole = np.concatenate([self._f, y])
+            self._f = whole[-self._f.size:].copy()
+            y = np.convolve(whole, self.fir, "valid").astype(np.float32)
+        return self.mix * y
+
+
 class Character:
     """One voices.Sound applied to a stream of float samples."""
 
@@ -94,6 +123,7 @@ class Character:
         self._block = sr // 400                       # 2.5 ms
         self._held = np.zeros(0, np.float32)
         self._env, self._was = -60.0, 1.0
+        self._layers = [_Layer(*spec, sr) for spec in sound.layers]
         self._phase = 0.0
         self._comb = np.zeros(max(1, int(sound.comb[0] * sr / 1000)) if sound.comb else 0, np.float32)
         self._taps = [(max(1, int(ms * sr / 1000)), g) for ms, g in sound.echoes]
@@ -136,6 +166,8 @@ class Character:
             n = x.size
             if not n:
                 return x
+        if self._layers:
+            x = x + sum(layer(x) for layer in self._layers)
         if s.drive:
             k = 1 + 5 * s.drive
             x = (1 - s.drive) * x + s.drive * np.tanh(k * x) / math.sqrt(k)

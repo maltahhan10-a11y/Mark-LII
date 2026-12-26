@@ -165,3 +165,25 @@ def test_the_voice_chain_at_48k_keeps_its_length_and_is_never_silent_without_the
         assert want * .99 < len(out) < want * 1.35
     monkeypatch.setattr(vd, "_net", None)
     assert len(vs.apply(pcm, voices.JARVIS, 1.0, out=48_000)) >= len(pcm) * 2
+
+
+def test_a_layer_adds_the_pitch_it_says_and_leaves_no_seams():
+    p = voices.Persona("deep", "", "", "", "", 1.0, "", "", sound=voices.Sound(layers=((.5, .8, 900.0),)))
+    raw = _tone(300, 1.0, .3)
+    out = [np.frombuffer(_run(vs.VoiceFX(persona=p), raw, size), np.int16).astype(np.float32) for size in (960, 7000)]
+    n = min(map(len, out))
+    assert np.abs(out[0][:n] - out[1][:n]).max() < 40
+    x = out[0][4800:4800 + 16384]
+    spec, hz = np.abs(np.fft.rfft(x * np.hanning(x.size))), np.fft.rfftfreq(x.size, 1 / SR)
+    low, own = spec[(hz > 120) & (hz < 180)].max(), spec[(hz > 280) & (hz < 320)].max()
+    assert .3 < low / own < 1.2
+
+
+def test_levelling_brings_soft_words_up_and_leaves_no_seams():
+    p = voices.Persona("even", "", "", "", "", 1.0, "", "", sound=voices.Sound(press=.6))
+    raw = _tone(200, 1.0, .4) + _tone(200, 1.0, .06)
+    a, b = (np.frombuffer(_run(vs.VoiceFX(persona=p), raw, size), np.int16).astype(np.float32) for size in (960, 7000))
+    n = min(a.size, b.size)
+    assert np.abs(a[:n] - b[:n]).max() < 40
+    loud, soft = np.abs(a[6000:20000]).max(), np.abs(a[34000:46000]).max()
+    assert loud / soft < 4 < .4 / .06                  # nearer to each other than they were
