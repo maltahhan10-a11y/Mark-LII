@@ -330,6 +330,13 @@ class _Hand:
     reason: str = ""                # ...and why, for the log
     voter: object = None            # PoseVoter, created on first use
 
+    # For the hand mouse (core/hand_mouse.py): thumb to each fingertip over the
+    # hand's size, how far out each finger is, and the knuckles, which hardly
+    # move when the fingers pinch.
+    near: tuple[float, ...] = (1.0, 1.0, 1.0, 1.0)
+    arch: tuple[float, ...] = (1.0, 1.0, 1.0, 1.0)
+    knuckles: tuple[float, float] = (0.0, 0.0)
+
     palm_open: bool = False
     soft_open: bool = False
     last_soft_t: float = 0.0
@@ -460,6 +467,8 @@ class GestureEngine:
         on_hand: Callable[[tuple[float, float, float] | None], None] | None = None,
         on_reading: Callable[[object], None] | None = None,
         on_mine: Callable[[object], None] | None = None,
+        on_follow: Callable[[object, str, tuple | None], None] | None = None,
+        front: Callable[[], str] | None = None,
         camera_index: int | None = None,
         target_fps: int | None = None,
     ):
@@ -493,6 +502,11 @@ class GestureEngine:
         # one is made, `on_reading(reading)` when what is being read changes.
         self._on_reading = on_reading
         self._on_mine = on_mine
+        # ...and for one that follows the hand while it is held:
+        # `on_follow(gesture, "start" | "move" | "end", (x, y) or None)`.
+        self._on_follow = on_follow
+        self.mouse = None                   # core.hand_mouse.HandMouse, given by the app
+        self.steering: int | None = None    # the hand that is the mouse, this picture
         self.mine = None
         self._read_key: tuple = ()
         self._stage_sink: Callable | None = None
@@ -577,7 +591,8 @@ class GestureEngine:
         self.reading = None
         try:
             from core.my_gestures import Watcher
-            self.mine = Watcher(run=lambda g: self._call(self._on_mine, g))
+            self.mine = Watcher(run=lambda g: self._call(self._on_mine, g), front=front,
+                                follow=lambda g, what, at: self._call(self._on_follow, g, what, at))
         except Exception as exc:
             print(f"[Gestures] your own gestures are off: {exc}")
 
@@ -886,6 +901,7 @@ class GestureEngine:
             self.last_error = str(exc)
             print(f"[Gestures] Loop stopped: {exc}")
         finally:
+            self._let_go()
             self._stop_grabber()
             if cap is not None:
                 cap.release()
@@ -1004,6 +1020,22 @@ class GestureEngine:
             self._gate(hand, now, aspect)
             self._track_history(hand, now)
 
+        self.steering = self._steer(now)
+        for idx in sorted(seen):
+            hand = self._hands[idx]
+            if idx == self.steering:
+                # This hand is the mouse. It still turns the volume, mutes,
+                # claps and stops Jarvis; pinching and sliding are the mouse's.
+                self._detect_dial(hand, now, only="" if self.mouse.busy else "volume")
+                hand.pinch_t, hand.dragging = 0, False
+                hand.resized = hand.pinched and (hand.resized or self._both_pinched())
+                self._detect_thrust(hand, now)
+                continue
+            if self.mine is not None and self.mine.holding(idx):
+                continue                         # it is carrying something of the user's own
+            if self.steering is not None and self.mouse.busy:
+                hand.pinch_t, hand.dragging = 0, False
+                continue                         # it is helping the hand that is the mouse
             # The dial runs first: an armed dial suppresses the drag and the
             # tap for that hand, so turning the volume can never also move the
             # orb or wake the assistant.
@@ -1027,6 +1059,27 @@ class GestureEngine:
         self._emit_hand(aspect)
         self._emit_presence()
 
+    def _steer(self, now: float) -> int | None:
+        """Let the hand mouse have its hand, when it is on."""
+        m = self.mouse
+        if m is None or not m.on:
+            return None
+        from core.hand_mouse import View
+        views = {}
+        for i, h in self._hands.items():
+            two = h.ext == DIAL_FINGERS and not h.pinched and h.pinch_ratio >= DIAL_MIN_GAP
+            views[i] = View(h.knuckles[0], h.knuckles[1], h.near, h.arch, pinched=h.pinched and not h.ghost,
+                            usable=not h.suppressed, raised=h.hand_up > .35, fist=h.fist,
+                            scroll=two and not h.thumb_out and not h.dial_armed, dial=h.dial_armed == "volume",
+                            both=self._both_pinched() and m.busy is False)
+        try:
+            return m.update(now, views)
+        except Exception as exc:
+            # Windows refused, or a window went away under it: let go, and carry on with the next picture.
+            print(f"[Gestures] hand mouse: {type(exc).__name__}: {exc}")
+            m.drop()
+            return None
+
     _NOW = {"volume": "Volume", "brightness": "Brightness"}
 
     def _read_mine(self, now: float, landmarks: list, aspect: float, handed: list[str]) -> None:
@@ -1040,10 +1093,11 @@ class GestureEngine:
             if h.fist and hand_shapes.read(points)[0] in ("thumbs_up", "thumbs_down", "call"):
                 h.fist = False               # turned a little, a thumb can look folded in: this hand is not a fist
             two = h.resized and self._resize_frames >= RESIZE_ARM_FRAMES
-            busy = ("Two pinches" if two else "Pinch and drag" if h.dragging else "Pinch" if h.pinched and not h.ghost
+            steering = i == self.steering
+            busy = (self._mouse_word() if steering and self.mouse.busy else "Two pinches" if two else "Pinch and drag" if h.dragging else "Pinch" if h.pinched and not h.ghost
                     else self._NOW.get(h.dial_armed or "", "") or ("Fist" if h.fist else ""))
             hands.append({"points": points, "side": handed[i] if i < len(handed) else "", "busy": busy,
-                          "ignore": h.reason.startswith("idle:")})
+                          "ignore": h.reason.startswith("idle:"), "steering": steering, "at": h.knuckles})
         try:
             r = self.reading = self.mine.update(now, hands)
         except Exception as exc:             # never at the cost of the built-in ones
@@ -1055,6 +1109,10 @@ class GestureEngine:
         if key != self._read_key:
             self._read_key = key
             self._call(self._on_reading, r)
+
+    def _mouse_word(self) -> str:
+        return {"click": "Click", "right": "Right click", "window": "Holding a window", "middle": "Middle click",
+                "scroll": "Scrolling"}.get(self.mouse.state.what, "Hand mouse")
 
     def _show_stage(self, cv2, frame, landmarks, reading, started: float) -> None:
         done = time.monotonic()
@@ -1122,6 +1180,10 @@ class GestureEngine:
 
     def _let_go(self) -> None:
         """The camera has been taken away: nothing may stay held."""
+        if self.mouse is not None:
+            self.mouse.drop()
+        if self.mine is not None:
+            self.mine.let_go()
         for kind, on in self._grips.items():
             if on:
                 self._grips[kind] = False
@@ -1493,6 +1555,8 @@ class GestureEngine:
         ext_fingers = sum(ext)
         cur.ext = tuple(ext)
         cur.pinch_ratio = ratio
+        cur.near = (ratio, *(_dist(lms[4], lms[t]) / span if span > 0 else 1.0 for t in (12, 16, 20)))
+        cur.knuckles = ((lms[5].x + lms[9].x) / 2, (lms[5].y + lms[9].y) / 2 * to_wu)
 
         # Thumb abducted or folded? The tip of a thumb held out to the side is
         # further from the pinky knuckle than the joint below it; a thumb
@@ -1526,7 +1590,9 @@ class GestureEngine:
         # v3.8.2 THE CONTRAST LAW -- the index curls in to the thumb while
         # middle/ring/pinky stay arched out past the knuckle circle.
         f8 = arch(8, 5)
-        back_mean = (arch(12, 9) + arch(16, 13) + arch(20, 17)) / 3
+        back = (arch(12, 9), arch(16, 13), arch(20, 17))
+        back_mean = sum(back) / 3
+        cur.arch = (f8, *back)
 
         # v3.8.4 -- palm aspect picks the orientation regime; in profile the
         # thumb is the judge instead of the arch contrast.
@@ -1668,7 +1734,7 @@ class GestureEngine:
             except Exception as exc:
                 print(f"[Gestures] drag handler failed: {exc}")
 
-    def _detect_dial(self, cur: _Hand, now: float) -> None:
+    def _detect_dial(self, cur: _Hand, now: float, only: str | None = None) -> None:
         """Index and middle out; the thumb says which dial and how it moves.
 
         Thumb out  -> volume, turned like a knob (clockwise raises it).
@@ -1686,6 +1752,8 @@ class GestureEngine:
             pose = "volume" if cur.thumb_out else "brightness"
             if pose == "volume" and cur.knob_arm < DIAL_MIN_ARM:
                 pose = None      # too small a vector to read an angle from
+        if only is not None and pose != only:
+            pose = None
 
         if pose is None:
             cur.dial_pose = None
@@ -1897,7 +1965,7 @@ class GestureEngine:
 
         ids = list(self._hands)
         both = [self._hands[i] for i in ids] if len(ids) == 2 else []
-        pinching = self._both_pinched()
+        pinching = self._both_pinched() and not (self.steering is not None and self.mouse.busy)
         if not pinching:
             # The tracker drops a pinch for a frame now and then; a resize
             # that has already started survives a short gap instead of

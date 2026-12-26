@@ -2,8 +2,8 @@
 
 On the left the hand itself, drawn from the 21 points the tracker finds, with
 the readings that belong to it. On the right the list of gestures, and the form
-that adds one: pick a sign Jarvis knows or record a new one, then say in plain
-words what it should do. Every number shown is measured from the picture on
+that adds one: pick a sign Jarvis knows or record a new one, then pick what it
+does from core/gesture_actions.py or say it in plain words. Every number shown is measured from the picture on
 screen; with no hand in view there are none.
 """
 from __future__ import annotations
@@ -15,12 +15,13 @@ import time
 import numpy as np
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QCompleter, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QSlider, QStackedWidget,
+                             QVBoxLayout, QWidget)
 
 import hub_theme as T
 import hub_frame
 import theme
-from core import hand_moves, hand_shapes, my_gestures
+from core import gesture_actions, hand_moves, hand_shapes, my_gestures
 from hub_cards import FlowLayout, Segments, Switch, button, icon_button, label, line_edit, rule, scroll_qss
 from hub_fonts import F
 
@@ -28,8 +29,7 @@ BONES = ((0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (5, 9),
          (14, 15), (15, 16), (13, 17), (17, 18), (18, 19), (19, 20), (0, 17))
 PALM = (0, 1, 5, 9, 13, 17)
 TIPS = (4, 8, 12, 16, 20)
-IDEAS = ("Play or pause the music", "Next song", "Take a screenshot", "Show the desktop", "Mute the sound", "Open YouTube",
-         "What's on my calendar today", "Close this window")
+ICON = {k: i for k, _n, i in gesture_actions.GROUPS}
 SIDE = 372
 NARROW = 760
 
@@ -347,7 +347,7 @@ class Line(QWidget):
         v.setSpacing(1)
         v.addStretch()
         v.addWidget(_short(g.name, 9.5, "WHITE", QFont.Weight.Medium))
-        v.addWidget(_short(g.command, 8.5, "TEXT_MED"))
+        v.addWidget(_short(g.command + (f" (in {g.where})" if g.where else ""), 8.5, "TEXT_MED"))
         v.addStretch()
         h.addLayout(v, 1)
         sw = Switch(g.on)
@@ -419,6 +419,331 @@ class Tile(QWidget):
             self.picked.emit(self.key)
         else:
             super().keyPressEvent(e)
+
+
+class Choices(QWidget):
+    """A list to pick from, drawn as one widget: it is made anew with every letter typed. Rows are (icon, text, note, value)."""
+    picked = pyqtSignal(object)
+    TALL = 34
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.rows: list[tuple] = []
+        self._at = -1
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def show_rows(self, rows) -> None:
+        self.rows, self._at = list(rows), -1
+        self.setFixedHeight(max(1, len(self.rows)) * self.TALL)
+        self.setAccessibleName(", ".join(r[1] for r in self.rows[:12]))
+        self.update()
+
+    def _over(self, i: int) -> None:
+        if i != self._at:
+            self._at = i
+            self.update()
+
+    def mouseMoveEvent(self, e):
+        i = int(e.position().y() // self.TALL)
+        self._over(i if 0 <= i < len(self.rows) else -1)
+
+    def leaveEvent(self, _e):
+        self._over(-1)
+
+    def mouseReleaseEvent(self, e):
+        i = int(e.position().y() // self.TALL)
+        if 0 <= i < len(self.rows) and self.rect().contains(e.position().toPoint()):
+            self.picked.emit(self.rows[i][3])
+
+    def keyPressEvent(self, e):
+        k = e.key()
+        if k in (Qt.Key.Key_Down, Qt.Key.Key_Up) and self.rows:
+            self._over(max(0, min(len(self.rows) - 1, self._at + (1 if k == Qt.Key.Key_Down else -1))))
+            area = self.parent().parent() if self.parent() is not None else None
+            if isinstance(area, QScrollArea):
+                area.ensureVisible(0, self._at * self.TALL + self.TALL // 2, 0, self.TALL)
+        elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and 0 <= self._at < len(self.rows):
+            self.picked.emit(self.rows[self._at][3])
+        else:
+            super().keyPressEvent(e)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        first = max(0, e.rect().top() // self.TALL)
+        for i in range(first, min(len(self.rows), e.rect().bottom() // self.TALL + 1)):
+            icon, text, note, _v = self.rows[i]
+            box = QRectF(0, i * self.TALL, self.width(), self.TALL)
+            on = i == self._at
+            if on:
+                p.fillRect(box, _c(T.C.HOVER))
+            theme.paint_icon(p, QRectF(10, box.y() + 9, 16, 16), icon, T.C.PRI if on else T.C.TEXT_MED)
+            p.setFont(F(8.5))
+            wide = p.fontMetrics().horizontalAdvance(note) + 12 if note else 0
+            if note:
+                p.setPen(_c(T.C.TEXT_DIM))
+                p.drawText(box.adjusted(0, 0, -10, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, note)
+            p.setFont(F(9.5))
+            p.setPen(_c(T.C.WHITE if on else T.C.TEXT))
+            room = box.adjusted(36, 0, -wide - 10, 0)
+            p.drawText(room, Qt.AlignmentFlag.AlignVCenter, p.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, int(room.width())))
+        p.end()
+
+
+class Job(QWidget):
+    """What a gesture does: found by searching or by group, or written in words. `changed` whenever the answer does."""
+    changed = pyqtSignal()
+
+    def __init__(self, try_it, step: bool = False, parent=None):
+        super().__init__(parent)
+        self.setStyleSheet("background: transparent;")
+        self.key, self._group, self._step = "", "", step
+        self._chain: list[list[str]] = []
+        self._adding: Job | None = None
+        out = QVBoxLayout(self)
+        out.setContentsMargins(0, 0, 0, 0)
+        out.setSpacing(8)
+
+        # finding one
+        self._find = QWidget()
+        f = QVBoxLayout(self._find)
+        f.setContentsMargins(0, 0, 0, 0)
+        f.setSpacing(6)
+        self.words = line_edit("Search, or say it in words")
+        self.words.setAccessibleName("What it does: search, or say it in words")
+        self.words.textChanged.connect(self._typed)
+        self.words.returnPressed.connect(self._first)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self._back = icon_button("chevron-left", "All groups")
+        self._back.clicked.connect(lambda: self._open(""))
+        row.addWidget(self._back)
+        row.addWidget(self.words, 1)
+        self._say = button("Try it", icon="play", h=34)
+        self._say.clicked.connect(lambda: try_it("", self.words.text().strip()))
+        row.addWidget(self._say)
+        f.addLayout(row)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setFixedHeight(Choices.TALL * 7)
+        T.css(area, scroll_qss)
+        self.list = Choices()
+        self.list.picked.connect(self._picked)
+        area.setWidget(self.list)
+        area.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self._area = area
+        f.addWidget(area)
+        out.addWidget(self._find)
+
+        # the one that was picked
+        self._got = QWidget()
+        self._got.setObjectName("Got")
+        self._got.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        T.css(self._got, lambda: f"#Got {{ background: {T.C.PRI_GHO}; border: 1px solid {T.C.PRI_DIM}; border-radius: 2px; }}")
+        g = QVBoxLayout(self._got)
+        g.setContentsMargins(12, 8, 8, 10)
+        g.setSpacing(6)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self._title = label("", 10, "WHITE", wrap=True, weight=QFont.Weight.Medium)
+        row.addWidget(self._title, 1)
+        self._try = button("Try it", icon="play", h=30)
+        self._try.clicked.connect(lambda: try_it(self.key, self.value))
+        row.addWidget(self._try)
+        away = icon_button("x", "Pick something else")
+        away.clicked.connect(lambda: self.put("", ""))
+        row.addWidget(away)
+        g.addLayout(row)
+        self._note = label("", 8.5, "TEXT_MED", wrap=True)
+        g.addWidget(self._note)
+        self._value = line_edit("")
+        self._value.textChanged.connect(self._valued)
+        g.addWidget(self._value)
+        self._steps = QVBoxLayout()
+        self._steps.setSpacing(4)
+        g.addLayout(self._steps)
+        out.addWidget(self._got)
+        self.put("", "")
+
+    # what it is now
+    @property
+    def value(self) -> str:
+        return "\n".join("=".join(s) for s in self._chain) if self.key == "chain" else self._value.text().strip()
+
+    @property
+    def text(self) -> str:
+        """In words, for the list and the orb. "" while it is not finished."""
+        if not self.key:
+            return self.words.text().strip()
+        a = gesture_actions.get(self.key)
+        if a.needs and not self.value:
+            return ""
+        if self.key == "press_keys" and self._bad_keys():
+            return ""
+        return gesture_actions.title(self.key, self.value)
+
+    def _bad_keys(self) -> str:
+        try:
+            gesture_actions.shortcut(self.value)
+        except ValueError as exc:
+            return str(exc)
+        return ""
+
+    def put(self, key: str, value: str = "", said: str = "") -> None:
+        a = gesture_actions.get(key)
+        self.key = key if a is not None else ""
+        self._find.setVisible(a is None)
+        self._got.setVisible(a is not None)
+        if a is None:
+            self.words.setText(said)
+            self._open("")
+        else:
+            self._title.setText(a.name)
+            self._note.setText("Goes on for as long as you hold the sign, and follows your hand." if a.live else
+                               f"{a.asks} Jarvis asks you first." if a.asks else a.needs + ":" if a.needs and key != "chain" else "")
+            self._note.setVisible(bool(self._note.text()))
+            self._try.setVisible(not a.live)
+            self._chain = [list(s) for s in gesture_actions.steps(value)] if key == "chain" else []
+            self._value.setVisible(bool(a.needs) and key != "chain")
+            self._value.setPlaceholderText(a.hint)
+            self._value.setText("" if key == "chain" else value)
+            self._suggest(key)
+            self._show_steps()
+        self.changed.emit()
+
+    def _suggest(self, key: str) -> None:
+        """Program names complete themselves from what is installed."""
+        self._value.setCompleter(None)
+        if key not in ("open_app", "toggle_app", "close_app"):
+            return
+        try:
+            from core.win import apps
+            names = sorted({n for n, _t in apps.installed()}, key=str.lower)
+        except Exception:
+            return
+        done = QCompleter(names, self._value)
+        done.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        done.setFilterMode(Qt.MatchFlag.MatchContains)
+        self._value.setCompleter(done)
+
+    def _valued(self) -> None:
+        if self.key == "press_keys":
+            wrong = self._bad_keys() if self.value else ""
+            self._note.setText(wrong or "Which keys:")
+        self.changed.emit()
+
+    # searching
+    def _rows(self, actions) -> list[tuple]:
+        return [(ICON[a.group], a.name, "follows your hand" if a.live and self._group != "live" else "", a.key) for a in actions
+                if not (self._step and (a.live or a.key == "chain" or a.asks))]
+
+    def _open(self, group: str) -> None:
+        self._group = group
+        self._back.setVisible(bool(group))
+        if group:
+            self.words.blockSignals(True)
+            self.words.clear()
+            self.words.blockSignals(False)
+            self.list.show_rows(self._rows(a for a in gesture_actions.ACTIONS.values() if a.group == group))
+            self._area.verticalScrollBar().setValue(0)
+            self._say.setEnabled(False)
+            self.changed.emit()
+        else:
+            self._typed()
+
+    def _typed(self) -> None:
+        text = self.words.text().strip()
+        if self._group and text:
+            self._group = ""
+            self._back.setVisible(False)
+        self._say.setEnabled(bool(text))
+        if text:
+            rows = self._rows(gesture_actions.search(text, 40))
+            if not self._step:
+                rows.insert(min(3, len(rows)), ("message-square", f"Say to Jarvis: “{text}”", "", None))
+        else:
+            many = {}
+            for a in gesture_actions.ACTIONS.values():
+                many[a.group] = many.get(a.group, 0) + 1
+            rows = [(icon, name, str(many[k]), "/" + k) for k, name, icon in gesture_actions.GROUPS
+                    if not (self._step and k == "live")]
+        self.list.show_rows(rows)
+        self._area.verticalScrollBar().setValue(0)
+        self.changed.emit()
+
+    def _first(self) -> None:
+        if self.list.rows and self.words.text().strip():
+            self._picked(self.list.rows[0][3])
+
+    def _picked(self, what) -> None:
+        if what is None:                              # in words: it is said already
+            self.list.show_rows([("message-square", f"Jarvis is told: “{self.words.text().strip()}”", "", None)])
+            self.changed.emit()
+        elif what.startswith("/"):
+            self._open(what[1:])
+        else:
+            self.put(what)
+            if self._value.isVisible():
+                self._value.setFocus()
+
+    # several in a row
+    def _show_steps(self) -> None:
+        while self._steps.count():
+            w = self._steps.takeAt(0).widget()
+            if w is not None:
+                w.hide()
+                w.deleteLater()
+        self._adding = None
+        if self.key != "chain":
+            return
+        for i, (k, v) in enumerate(self._chain):
+            w = QWidget()
+            w.setStyleSheet("background: transparent;")
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(6)
+            h.addWidget(label(f"{i + 1}.", 9, "TEXT_DIM"))
+            h.addWidget(_short(gesture_actions.title(k, v), 9.5, "TEXT"), 1)
+            if i:
+                up = icon_button("arrow-up", "Move up", size=26)
+                up.clicked.connect(lambda _=False, n=i: self._shift(n))
+                h.addWidget(up)
+            off = icon_button("x", "Take it out", size=26)
+            off.clicked.connect(lambda _=False, n=i: (self._chain.pop(n), self._show_steps(), self.changed.emit()))
+            h.addWidget(off)
+            self._steps.addWidget(w)
+        self._adding = Job(lambda *_a: None, step=True)
+        self._adding._say.setText("Add")
+        self._adding._say.hide()
+        self._adding.changed.connect(self._step_ready)
+        self._steps.addWidget(self._adding)
+        self._add = button("Add this step", icon="plus", h=30)
+        self._add.clicked.connect(self._take_step)
+        self._add.hide()
+        self._steps.addWidget(self._add)
+
+    def _shift(self, n: int) -> None:
+        self._chain[n - 1], self._chain[n] = self._chain[n], self._chain[n - 1]
+        self._show_steps()
+        self.changed.emit()
+
+    def _step_ready(self) -> None:
+        a = self._adding
+        if a is None or not a.key:
+            return
+        if not gesture_actions.get(a.key).needs:
+            QTimer.singleShot(0, self._take_step)     # nothing more to ask: it is a step already
+        else:
+            self._add.setVisible(bool(a.text))
+
+    def _take_step(self) -> None:
+        a = self._adding
+        if a is not None and a.key and a.text:
+            self._chain.append([a.key, a.value])
+            self._show_steps()
+            self.changed.emit()
 
 
 def _column() -> tuple[QScrollArea, QVBoxLayout]:
@@ -500,28 +825,25 @@ class Form(QWidget):
 
         v.addSpacing(8)
         v.addWidget(label("2. What it does", 9.5, "WHITE", weight=QFont.Weight.Medium))
-        v.addWidget(label("Write it the way you would say it to Jarvis.", 8.5, "TEXT_DIM", wrap=True))
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self._command = line_edit("Open Spotify and play my liked songs")
-        self._command.textChanged.connect(self._check)
-        row.addWidget(self._command, 1)
-        self._try = button("Try it", icon="play", h=34)
-        self._try.clicked.connect(lambda: self.page.run_text(self._command.text().strip()))
-        row.addWidget(self._try)
-        v.addLayout(row)
-        ideas = QWidget()
-        ideas.setStyleSheet("background: transparent;")
-        flow = FlowLayout(ideas, 6)
-        for text in IDEAS:
-            b = button(text, "quiet", h=26)
-            b.clicked.connect(lambda _=False, t=text: self._command.setText(t))
-            flow.addWidget(b)
-        v.addWidget(ideas)
+        self._job = Job(self.page.try_it)
+        self._command = self._job.words
+        v.addWidget(self._job)
+        self._follows = label("This one follows your hand, so it needs a sign you can hold, not a movement.", 9, "ACC", wrap=True)
+        v.addWidget(self._follows)
+        self._repeat = Switch(bool(g and g.repeat))
+        self._repeat.setAccessibleName("Again and again while held")
+        self._repeat_row = self._option(v, "Again and again while held", self._repeat)
+        self._where = line_edit("Every program", h=30)
+        self._where.setFixedWidth(170)
+        self._where.setAccessibleName("Only in this program")
+        self._where.setToolTip("The same sign can do something else in each program. Empty: everywhere.")
+        self._where_row = self._option(v, "Only in", self._where)
 
         v.addSpacing(8)
         v.addWidget(label("3. Its name", 9.5, "WHITE", weight=QFont.Weight.Medium))
         self._name = line_edit("What to call it")
+        self._job.changed.connect(self._check)
+        self._where.textChanged.connect(self._paint)
         self._name.textEdited.connect(lambda _t: setattr(self, "_named", True))
         self._name.textChanged.connect(self._check)
         v.addWidget(self._name)
@@ -542,9 +864,20 @@ class Form(QWidget):
         self._poll = QTimer(self)
         self._poll.timeout.connect(self._watch)
         if g is not None:
-            self._command.setText(g.command)
             self._name.setText(g.name)
+            self._where.setText(g.where)
+            self._job.put(g.action, g.value, said=g.command)
         self._way(self._ways_now())
+
+    def _option(self, v, title: str, control: QWidget) -> QWidget:
+        box = QWidget()
+        box.setStyleSheet("background: transparent;")
+        h = QHBoxLayout(box)
+        h.setContentsMargins(0, 2, 0, 0)
+        h.addWidget(label(title, 9), 1)
+        h.addWidget(control)
+        v.addWidget(box)
+        return box
 
     def _slider(self, v, title, lo, hi, at, words) -> QSlider:
         from ui import _slider_qss
@@ -599,6 +932,7 @@ class Form(QWidget):
         self._hold.box.setVisible(g is None or g.kind == "shape")
         self._slack.box.setVisible(own)
         taken = next((x for x in self.page.things.items if not own and self._known and x.known == self._known
+                      and x.where.lower() == self._where.text().strip().lower()
                       and (self.old is None or x.id != self.old.id)), None)
         text = f"{taken.name} does this now: {taken.command}. Saving replaces it." if taken else ""
         if own and self._made is not None:
@@ -654,7 +988,7 @@ class Form(QWidget):
     def _draft(self):
         """The gesture as the form describes it, or None while it has none."""
         G = my_gestures.Gesture
-        name, command = self._name.text().strip(), self._command.text().strip()
+        name, command = self._name.text().strip(), self._job.text
         if self._ways_now() == "known":
             g = G(name, command, known=self._known) if self._known else None
         elif self._made is not None:
@@ -664,14 +998,19 @@ class Form(QWidget):
             g = G(name, command, kind=o.kind, takes=o.takes, drawing=o.drawing) if o is not None and not o.known else None
         if g is not None:
             g.hold_ms, g.slack = self._hold.value(), self._slack.value() / 100
+            g.action, g.value, g.where = self._job.key, self._job.value if self._job.key else "", self._where.text().strip()
+            g.repeat = self._repeat.isChecked() and g.kind == "shape" and not g.live
             if self.old is not None:
                 g.id, g.on = self.old.id, self.old.on
         return g
 
     def _check(self) -> None:
         g = self._draft()
-        self._try.setEnabled(bool(self._command.text().strip()))
-        self._save.setEnabled(g is not None and bool(g.name) and bool(g.command))
+        live = gesture_actions.is_live(self._job.key)
+        wrong = live and g is not None and g.kind == "move"
+        self._follows.setVisible(wrong)
+        self._repeat_row.setVisible(not live and (g is None or g.kind == "shape"))
+        self._save.setEnabled(g is not None and bool(g.name) and bool(g.command) and not wrong)
 
     def _keep(self) -> None:
         self.page.things.put(self._draft())
@@ -689,9 +1028,10 @@ class Form(QWidget):
 class GesturesPage(QWidget):
     """`engine()` gives the running gesture engine or None; `run(text)` does what the text says."""
 
-    def __init__(self, engine, run, parent=None, things=None):
+    def __init__(self, engine, run, parent=None, things=None, do=None, mouse=None, keep=None):
         super().__init__(parent)
         self._engine_of, self._run = engine, run
+        self._do, self._mouse, self._keep = do, mouse, keep or (lambda key, value: None)
         self.things = things or my_gestures.store()
         self._shown = -1
         self.setObjectName("Gestures")
@@ -727,7 +1067,11 @@ class GesturesPage(QWidget):
         add.clicked.connect(lambda: self.open_form())
         row.addWidget(add)
         v.addLayout(row)
-        area, self._rows = _column()
+        area, inner = _column()
+        inner.addWidget(self._mouse_card())
+        self._rows = QVBoxLayout()
+        self._rows.setSpacing(8)
+        inner.addLayout(self._rows, 1)
         v.addWidget(area, 1)
         body.addWidget(self._side)
         out.addLayout(body, 1)
@@ -767,6 +1111,119 @@ class GesturesPage(QWidget):
         self._practise(False)
         self.stage.detach()
 
+    # ── the hand mouse ───────────────────────────────────────────────────
+    MOUSE = (("Point", "An open hand. Slow is fine, fast goes far"), ("Click and drag", "Thumb and index finger. Twice to double-click"),
+             ("Right click", "Thumb and middle finger"), ("Hold the window", "Thumb and ring finger. Let go mid-swing to throw it"),
+             ("Stretch the window", "Hold it, and pinch and pull with the other hand"), ("Middle click", "Thumb and little finger"),
+             ("Scroll", "Two fingers up, thumb in. Flick to roll on"))
+
+    def _mouse_card(self) -> QWidget:
+        w = QWidget()
+        w.setObjectName("Mouse")
+        w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        T.css(w, lambda: f"#Mouse {{ background: {T.C.PANEL}; border: 1px solid {T.C.BORDER}; border-radius: 2px; }}")
+        v = QVBoxLayout(w)
+        v.setContentsMargins(12, 10, 12, 12)
+        v.setSpacing(8)
+        h = QHBoxLayout()
+        text = QVBoxLayout()
+        text.setSpacing(1)
+        text.addWidget(label("Hand mouse", 11, "WHITE", display=True))
+        self._mouse_note = label("", 8.5, "TEXT_MED", wrap=True)
+        text.addWidget(self._mouse_note)
+        h.addLayout(text, 1)
+        self._mouse_on = Switch(False)
+        self._mouse_on.setAccessibleName("Hand mouse on or off")
+        self._mouse_on.toggled.connect(self._set_mouse)
+        h.addWidget(self._mouse_on)
+        v.addLayout(h)
+        self._mouse_more = QWidget()
+        self._mouse_more.setStyleSheet("background: transparent;")
+        m = QVBoxLayout(self._mouse_more)
+        m.setContentsMargins(0, 0, 0, 0)
+        m.setSpacing(6)
+        for name, how in self.MOUSE:
+            line = QHBoxLayout()
+            line.setSpacing(10)
+            t = label(name, 9)
+            t.setFixedWidth(112)
+            t.setAlignment(Qt.AlignmentFlag.AlignTop)
+            line.addWidget(t)
+            line.addWidget(label(how, 8.5, "TEXT_MED", wrap=True), 1)
+            m.addLayout(line)
+        from ui import _slider_qss
+        line = QHBoxLayout()
+        line.setSpacing(10)
+        t = label("Speed", 9)
+        t.setFixedWidth(112)
+        line.addWidget(t)
+        self._pace = QSlider(Qt.Orientation.Horizontal)
+        self._pace.setFixedHeight(20)
+        self._pace.setRange(40, 250)
+        self._pace.setValue(100)
+        self._pace.setAccessibleName("Hand mouse speed")
+        T.css(self._pace, _slider_qss)
+        self._pace.valueChanged.connect(self._tune)
+        self._pace.sliderReleased.connect(lambda: self._keep("hand_mouse_speed", self._pace.value() / 100))
+        line.addWidget(self._pace, 1)
+        m.addLayout(line)
+        line = QHBoxLayout()
+        line.addWidget(label("The page goes with the hand", 9), 1)
+        self._natural = Switch(True)
+        self._natural.setAccessibleName("The page goes with the hand when scrolling")
+        self._natural.toggled.connect(lambda on: (self._tune(), self._keep("hand_mouse_natural", bool(on))))
+        line.addWidget(self._natural)
+        m.addLayout(line)
+        v.addWidget(self._mouse_more)
+        return w
+
+    @property
+    def _mouse_of(self):
+        return getattr(self.engine, "mouse", None)
+
+    def _tune(self, *_a) -> None:
+        m = self._mouse_of
+        if m is not None:
+            m.sensitivity, m.natural = self._pace.value() / 100, self._natural.isChecked()
+
+    def _set_mouse(self, on: bool) -> None:
+        m = self._mouse_of
+        if self._mouse is not None and m is not None and m.on != bool(on):
+            self._mouse(bool(on))
+        self.sync_mouse()
+
+    def sync_mouse(self) -> None:
+        """Show what is so: it can be switched by a gesture or by voice too."""
+        m = self._mouse_of
+        for w, at in ((self._mouse_on, m is not None and m.on), (self._natural, m is None or m.natural)):
+            if w.isChecked() != at:
+                w.blockSignals(True)
+                w.setChecked(at)
+                w.blockSignals(False)
+                w._land()
+        if m is not None and not self._pace.isSliderDown() and self._pace.value() != round(m.sensitivity * 100):
+            self._pace.blockSignals(True)
+            self._pace.setValue(round(m.sensitivity * 100))
+            self._pace.blockSignals(False)
+        self._mouse_on.setEnabled(m is not None)
+        self._mouse_note.setText("Works on a Windows PC, with the camera on." if m is None else
+                                 "Your hand moves the pointer now. Move the real mouse to take over." if m.on else
+                                 "Point, click, drag and scroll with your hand in the air.")
+
+    def add_starter(self) -> None:
+        """The ready-made set, on the signs that have no job yet."""
+        have = {g.known for g in self.things.items if g.known}
+        for sign, key, value in gesture_actions.STARTER:
+            if sign not in have:
+                self.things.put(my_gestures.Gesture(my_gestures.FREE[sign], gesture_actions.title(key, value), known=sign, action=key, value=value))
+        self._refresh()
+
+    def try_it(self, key: str, value: str) -> None:
+        if not key:
+            self.run_text(value)
+        elif self._do is not None:
+            self._do(key, value)
+
     def run_text(self, text: str) -> None:
         if text:
             threading.Thread(target=self._run, args=(text,), daemon=True).start()
@@ -801,6 +1258,7 @@ class GesturesPage(QWidget):
     def _refresh(self) -> None:
         if self.stage._engine is not self.engine and self.isVisible():
             self._attach()                               # gestures were switched on or off while this was open
+        self.sync_mouse()
         if self._shown == self.things.version:
             return
         self._shown = self.things.version
@@ -813,8 +1271,14 @@ class GesturesPage(QWidget):
             r.edit.connect(self.open_form)
             self._rows.addWidget(r)
         if not self.things.items:
-            self._rows.addWidget(label("None yet. Add one and give it any command you would say to Jarvis: a thumbs up that plays your "
-                                       "music, a circle in the air that takes a screenshot.", 9, "TEXT_MED", wrap=True))
+            self._rows.addWidget(label(f"None yet. Add one, or start with the ready-made set. There are {len(gesture_actions.ACTIONS)} things "
+                                       "to choose from, and anything you can say to Jarvis works too.", 9, "TEXT_MED", wrap=True))
+        have = {g.known for g in self.things.items}
+        if any(sign not in have for sign, _k, _v in gesture_actions.STARTER):
+            b = button("Add the ready-made set", h=32, icon="sparkles")
+            b.setToolTip("\n".join(f"{my_gestures.FREE[s]}: {gesture_actions.title(k, v)}" for s, k, v in gesture_actions.STARTER if s not in have))
+            b.clicked.connect(self.add_starter)
+            self._rows.addWidget(b)
         self._rows.addSpacing(10)
         self._rows.addWidget(label("Built in", 11, "WHITE", display=True))
         for i, (name, how, does) in enumerate(my_gestures.BUILT_IN):

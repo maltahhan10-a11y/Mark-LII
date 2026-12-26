@@ -1236,12 +1236,13 @@ TOOL_DECLARATIONS = [
             "add = bind a sign to a command ('when I give a thumbs up, play my music'). Signs known: point, three fingers, four fingers, "
             "call me, rock on, thumbs up, thumbs down, swipe up, swipe down, wave, circle clockwise, circle the other way, tick, Z, triangle. "
             "Any other sign: record opens the Gestures panel, where the user shows it. list, remove, on, off manage them. "
+            "mouse_on and mouse_off switch the hand mouse: the user's hand then moves the pointer, clicks, drags, scrolls and throws windows. "
             "To practise the built-in gestures use gesture_learn instead."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":  {"type": "STRING", "description": "add | list | remove | on | off | record"},
+                "action":  {"type": "STRING", "description": "add | list | remove | on | off | record | mouse_on | mouse_off"},
                 "gesture": {"type": "STRING", "description": "The sign, or the name the user gave it"},
                 "command": {"type": "STRING", "description": "For add: what to do, in the words the user would say to you"},
             },

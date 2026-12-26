@@ -4,6 +4,7 @@ The gestures live in core/my_gestures.py and the Gestures panel; the voices in c
 """
 from __future__ import annotations
 
+from core import gesture_actions
 from core import my_gestures as mg
 
 
@@ -20,17 +21,30 @@ def my_gestures(parameters: dict, player=None) -> str:
         if player is not None and hasattr(player, "show_hub"):
             player.show_hub("gestures")
         return "The Gestures panel is open. Press Add gesture, then Record my own."
+    if do in ("mouse_on", "mouse_off", "mouse"):
+        if player is None or not hasattr(player, "hand_mouse"):
+            return "Error: the hand mouse needs Jarvis's window."
+        if not player.hand_mouse({"mouse_on": True, "mouse_off": False}.get(do)):
+            return "Error: the hand mouse needs hand gestures to be on, and a Windows PC. Gestures are switched on under Settings, Controls and shortcuts."
+        return {"mouse_on": "The hand mouse is on. Pinch to click.", "mouse_off": "The hand mouse is off."}.get(do, "Done.")
     if do == "add":
         if not command:
             return "Error: say what the gesture should do."
         key = mg.known_as(sign)
+        act, value = gesture_actions.meant(command) or ("", "")        # a direct action is faster than words, where one is plainly meant
+        if act:
+            command = gesture_actions.title(act, value)
+        if gesture_actions.is_live(act) and key in mg.moves.NAMES:
+            return f"Error: {command.lower()} follows the hand, so it needs a sign that can be held, like three fingers. {mg.FREE[key]} is a movement."
         if key:
-            old = next((g for g in st.items if g.known == key), None)
-            st.put(mg.Gesture(mg.FREE[key], command, known=key))
+            old = next((g for g in st.items if g.known == key and not g.where), None)
+            st.put(mg.Gesture(mg.FREE[key], command, known=key, action=act, value=value))
             return f"{mg.FREE[key]} now does this: {command}." + (f" Before, it did: {old.command}." if old and old.command != command else "")
         mine = st.find(sign)
         if mine is not None:
-            mine.command = command
+            if gesture_actions.is_live(act) and mine.kind == "move":
+                return f"Error: {command.lower()} follows the hand, so it needs a sign that can be held. {mine.name} is a movement."
+            mine.command, mine.action, mine.value = command, act, value
             st.put(mine)
             return f"{mine.name} now does this: {command}."
         taken = next((f"{n} is built in: it {d[0].lower() + d[1:]}. " for n, _h, d in mg.BUILT_IN if sign and n.lower() == sign.lower()), "")

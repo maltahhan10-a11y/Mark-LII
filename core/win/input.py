@@ -211,6 +211,36 @@ def scroll(direction: str = "down", notches: int = 3) -> None:
     _send([_mouse(flag, data=amount if direction in ("up", "right") else -amount)])
 
 
+# ── held by hand (core/desk.py) ─────────────────────────────────────────────
+# These have no corner check: the hand puts the mouse in the corner itself, and
+# a real mouse that moves takes over at once (desk.Cursor).
+
+def pointer(x: int, y: int) -> None:
+    global _last_target
+    _last_target = (int(x), int(y))
+    _send([_goto(x, y)])
+
+
+def button(name: str, down: bool) -> None:
+    _send([_mouse(_BUTTONS[name][0 if down else 1])])
+
+
+def wheel(amount: int, sideways: bool = False) -> None:
+    """120 is one notch of a wheel; anything smaller is a touchpad's fine step. Up and right are positive."""
+    if amount:
+        _send([_mouse(_HWHEEL if sideways else _WHEEL, data=int(amount))])
+
+
+def keys(names, down: bool) -> None:
+    """Hold keys down, or let them go again (in the opposite order)."""
+    codes = [key_code(n) for n in names]
+    if None in codes:
+        raise ValueError(f"unknown key in {names!r}")
+    if down:
+        pressed_at.update(dict.fromkeys(codes, time.monotonic()))
+    _send([_key(c, up=not down) for c in (codes if down else reversed(codes))])
+
+
 def key_code(name: str) -> int | None:
     name = str(name or "").strip()
     low = name.lower()

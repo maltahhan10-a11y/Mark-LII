@@ -126,6 +126,16 @@ class _Api:
         el = self.auto.GetFocusedElement()
         return el.CurrentControlType in (50004, 50030) and bool(el.CurrentIsEnabled)
 
+    def open_tab(self, hwnd: int):
+        """The rectangle of the selected tab nearest the top of the window: a page can have tabs of its own, lower down."""
+        root = self.auto.ElementFromHandle(hwnd)
+        want = self.auto.CreateAndCondition(self.auto.CreatePropertyCondition(_TYPE, 50019),
+                                            self.auto.CreatePropertyCondition(30079, True))       # SelectionItem.IsSelected
+        found = root.FindAllBuildCache(self.U.TreeScope_Descendants, want, self.cache)
+        rects = [found.GetElement(i).CachedBoundingRectangle for i in range(min(found.Length, 40))]
+        rects = [r for r in rects if r.right - r.left > 20 and r.bottom - r.top > 8]
+        return min(((r.top, r.left, r.right, r.bottom) for r in rects), default=None)
+
     def named_value(self, hwnd: int, kind: int, tests) -> str:
         """The value of the first control of `kind` whose name passes `tests`."""
         root = self.auto.ElementFromHandle(hwnd)
@@ -230,6 +240,12 @@ def selected_text(timeout: float = 0.35) -> str:
 
 def in_text_field(timeout: float = 0.3) -> bool:
     return bool(_quiet(lambda api: api.focused_is_text(), timeout, False))
+
+
+def open_tab(hwnd: int, timeout: float = 0.7) -> tuple[int, int, int, int] | None:
+    """(left, top, width, height) of the tab that is open in this window, or None."""
+    r = _quiet(lambda api: api.open_tab(hwnd), timeout)
+    return (r[1], r[0], r[2] - r[1], r[3] - r[0]) if r else None
 
 
 def browser_url(hwnd: int, timeout: float = 0.8) -> str:

@@ -204,6 +204,9 @@ S("voice_everyone", "Listen to everyone", "voice_lock", {"action": "off"}, (), [
 S("add_gesture", "Make a hand gesture run a command", "my_gestures", {"action": "add"}, [T("gesture", "the hand sign"), T("command", "what it should do")],
   ["when i give a thumbs up play my music", "make the rock sign open spotify"], "answer")
 S("list_gestures", "Say which gestures the user has made", "my_gestures", {"action": "list"}, (), ["what gestures do i have", "list my gestures"], "answer")
+S("hand_mouse_on", "Let the user's hand move the mouse", "my_gestures", {"action": "mouse_on"}, (),
+  ["turn on the hand mouse", "hand mouse on", "let me use my hand as a mouse", "be my mouse"])
+S("hand_mouse_off", "Stop the hand moving the mouse", "my_gestures", {"action": "mouse_off"}, (), ["turn off the hand mouse", "hand mouse off", "stop the hand mouse"])
 S("remove_gesture", "Remove a gesture the user made", "my_gestures", {"action": "remove"}, [T("gesture", "which")], ["remove my thumbs up gesture"], "answer")
 S("record_gesture", "Open the Gestures panel to record a new one", "my_gestures", {"action": "record"}, (), ["add a gesture", "add a new gesture", "record a new gesture", "teach you a new gesture"], "answer")
 S("change_voice", "Switch between the Jarvis, Edith and Ultron voices", "change_voice", {}, [C("voice", "jarvis", "edith", "ultron", about="which voice")],

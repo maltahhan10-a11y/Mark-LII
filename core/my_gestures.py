@@ -46,6 +46,8 @@ FREE = {**{k: v for k, v in shapes.NAMES.items() if k not in TAKEN}, **moves.NAM
 HOLD_MS = 500               # a shape is held this long before it counts
 AGAIN_MS = 1200             # and the same gesture not again until this long after
 BETWEEN_MS = 400
+REPEAT_MS = 420             # a sign that repeats, while it is held
+GONE = 4                    # pictures a held sign may be unreadable for, before what it holds is let go
 STILL = 1.3                 # hand sizes a second: slower than this is holding still
 GO, STOP, STOP_MS = 2.4, 1.1, 230
 SETTLE_MS = 260             # a hand coming into view is not a gesture
@@ -63,11 +65,21 @@ class Gesture:
     hold_ms: int = HOLD_MS
     slack: float = 1.0                               # 0.7 strict .. 1.4 forgiving
     on: bool = True
+    action: str = ""                                 # a key of core/gesture_actions.py, or "" for a command in words
+    value: str = ""                                  # what goes with it: an app, a site, keys, the steps
+    where: str = ""                                  # only while this program is in front; "" is everywhere
+    repeat: bool = False                             # again and again while the sign is held
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
 
     def __post_init__(self):
         if self.known:
             self.kind = "move" if self.known in moves.NAMES else "shape"
+
+    @property
+    def live(self) -> bool:
+        """Does it go on while the sign is held, following the hand?"""
+        from core import gesture_actions
+        return self.kind == "shape" and gesture_actions.is_live(self.action)
 
     def reader(self):
         if self.known or not self.takes:
@@ -111,9 +123,9 @@ class Store:
         os.replace(tmp, self.path)
 
     def put(self, g: Gesture) -> Gesture:
-        """Add it, or replace the one with the same id. A built-in shape has one job: a new one replaces the old."""
+        """Add it, or replace the one with the same id. A built-in shape has one job in each program: a new one replaces the old."""
         with self._lock:
-            at = next((i for i, x in enumerate(self.items) if x.id == g.id or (g.known and x.known == g.known)), None)
+            at = next((i for i, x in enumerate(self.items) if x.id == g.id or (g.known and x.known == g.known and x.where.lower() == g.where.lower())), None)
             if at is None:
                 self.items = [*self.items, g]
             else:
@@ -194,6 +206,8 @@ class _Track:
     start: float | None = None   # when the movement under way began
     slow: float | None = None
     quiet_until: float = 0.0
+    live: Gesture | None = None  # what this hand is holding on to
+    gone: int = 0                # pictures its sign has not been seen for
 
 
 def one_finger(fingers) -> bool:
@@ -203,8 +217,9 @@ def one_finger(fingers) -> bool:
 class Watcher:
     """Fed every picture. Returns a Reading, and calls `run(gesture)` when one of the user's is made."""
 
-    def __init__(self, run=None, things: Store | None = None):
-        self.run, self.store = run, things or store()
+    def __init__(self, run=None, things: Store | None = None, follow=None, front=None):
+        self.run, self.store, self.follow = run, things or store(), follow
+        self.front = front or (lambda: "")   # the name of the program in front, asked only when a gesture depends on it
         self.practice = False                # read everything, run nothing
         self.last_move = ("", 0.0, 0.0)      # (name, sure, when): what the panel shows after a movement
         self._tracks: dict[int, _Track] = {}
@@ -230,7 +245,29 @@ class Watcher:
     def _of(self, key: str) -> Gesture | None:
         if key.startswith("mine:"):
             return next((g for g, _r in self._readers if g.id == key[5:]), None)
-        return next((g for g, _r in self._readers if g.known == key), None)
+        mine = [g for g, _r in self._readers if g.known == key]
+        if any(g.where for g in mine):               # the program in front has the first say
+            here = self.front().lower()
+            mine.sort(key=lambda g: 0 if g.where and g.where.lower() in here else 1 if not g.where else 2)
+            if mine[0].where and mine[0].where.lower() not in here:
+                return None
+        return mine[0] if mine else None
+
+    def holding(self, i: int) -> bool:
+        """Is this hand in the middle of something that follows it?"""
+        t = self._tracks.get(i)
+        return t is not None and t.live is not None
+
+    def let_go(self) -> None:
+        """The camera has gone, or is needed elsewhere: end whatever follows a hand."""
+        for t in self._tracks.values():
+            self._end(t, None)
+        self._tracks.clear()
+
+    def _end(self, t: _Track, at) -> None:
+        g, t.live = t.live, None
+        if g is not None and self.follow is not None:
+            self.follow(g, "end", at)
 
     def _go(self, g: Gesture, now: float) -> bool:
         if self.practice or now - self._last < BETWEEN_MS or now - self._fired.get(g.id, -1e9) < AGAIN_MS:
@@ -245,7 +282,11 @@ class Watcher:
         ignore (it is at rest)."""
         self._refresh()
         for i in [i for i in self._tracks if i >= len(hands)]:
-            del self._tracks[i]                  # a hand that left mid-movement was leaving, not signing
+            t = self._tracks[i]
+            t.gone += 1
+            if t.live is None or t.gone > GONE:  # what it holds survives a lost picture or two
+                self._end(t, None)
+                del self._tracks[i]              # a hand that left mid-movement was leaving, not signing
         best = Reading(hands=len(hands))
         for i, h in enumerate(hands):
             r = self._hand(now, i, h)
@@ -258,12 +299,25 @@ class Watcher:
         p = h["points"]
         t = self._tracks.get(i)
         if t is None or (t.trail and np.linalg.norm(t.trail[-1][2] - p[[0, 5, 17]].mean(0)) > 4 * shapes.size(p)):
+            if t is not None:
+                self._end(t, None)
             t = self._tracks[i] = _Track(now)            # new, or the tracker swapped the two hands round
         size, fingers = shapes.size(p), shapes.openness(p)
         tip, palm = p[8].copy(), p[[0, 5, 17]].mean(0)
         t.trail.append((now, tip, palm, one_finger(fingers)))
         speed = self._speed(t, now) / size
         r = Reading(fingers=tuple(fingers), speed=speed, size=size, side=h.get("side", ""), moving=t.start is not None)
+        at = h.get("at") or (float(palm[0]), float(palm[1]))
+        if t.live is not None and self._still(t, p, h, size):
+            g = t.live
+            if not t.gone:                           # opening fingers drag the hand along: not part of the movement
+                self.follow(g, "move", at)
+            r.key, r.sure, r.held, r.command = g.known or f"mine:{g.id}", 1.0, 1.0, g.command
+            r.label = g.name if not g.known else shapes.NAMES.get(g.known, g.name)
+            return r
+        if t.live is not None:
+            self._end(t, at)
+            t.quiet_until = now + 600
         if h.get("busy") or h.get("ignore") or size < SMALL:
             t.key, t.since, t.start, t.slow = "", now, None, None
             t.votes.clear()
@@ -280,10 +334,15 @@ class Watcher:
         if settled != t.key:
             t.key, t.since, t.spent, t.sure = settled, now, False, sure
         g = self._of(t.key) if t.key else None
+        if h.get("steering"):                            # this hand is the mouse: it points and travels all the time
+            t.start = None
+            if t.key == "point" or (g is not None and g.kind == "move"):
+                g = None
         if t.key:
             r.key, r.sure = t.key, t.sure
             r.label = g.name if g is not None and not g.known else shapes.NAMES.get(t.key, "")
-        self._move(t, now, speed, size)
+        if not h.get("steering"):
+            self._move(t, now, speed, size)
         r.moving = t.start is not None
         if r.moving:
             r.path = tuple(map(tuple, [x[1] if x[3] else x[2] for x in t.trail if x[0] >= t.start]))
@@ -296,10 +355,29 @@ class Watcher:
                 r.held = min(1.0, (now - t.since) / max(1, g.hold_ms))
                 if r.held >= 1:
                     t.spent = True
-                    self._go(g, now)
+                    if g.live and self.follow is not None:
+                        if not self.practice:
+                            t.live, t.gone = g, 0
+                            self.follow(g, "start", at)
+                    else:
+                        self._go(g, now)
             else:
                 r.held = 1.0
+                if g.repeat and not g.live and not self.practice and now - self._fired.get(g.id, now) >= REPEAT_MS:
+                    self._last = self._fired[g.id] = now
+                    if self.run is not None:
+                        self.run(g)
         return r
+
+    def _still(self, t: _Track, p, h: dict, size: float) -> bool:
+        """Is the hand still making the sign it holds on with? It may blur for a few pictures while it moves fast."""
+        g = t.live
+        if self.practice or not g.on or h.get("busy") or size < SMALL:
+            return False
+        key, sure = self._shape(p)
+        ok = key == (g.known or f"mine:{g.id}")
+        t.gone = 0 if ok else t.gone + (2 if key and sure > .8 else 1)       # plainly another shape: let go sooner
+        return t.gone <= GONE
 
     @staticmethod
     def _speed(t: _Track, now: float) -> float:

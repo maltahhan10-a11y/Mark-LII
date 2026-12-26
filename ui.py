@@ -2413,6 +2413,7 @@ class MainWindow(QMainWindow):
     _mine_sig       = pyqtSignal(object)     # one of the user's own gestures was made
     _hand_sig       = pyqtSignal(int, str)   # (hands seen, pose) — gesture readiness
     _marks_sig      = pyqtSignal(list)       # annotations to draw on screen — from a tool thread
+    _hand_ui_sig    = pyqtSignal(str, object)  # (what, value): a gesture's action that needs the window's thread
     _hold_sig       = pyqtSignal(str, bool)  # (held gesture, active) — e.g. fist-mute
     _resize_sig     = pyqtSignal(float)      # two-hand pinch: orb size ratio
     _sleep_sig      = pyqtSignal(bool)       # True = sleep, False = wake
@@ -2634,6 +2635,7 @@ class MainWindow(QMainWindow):
         self._hand_sig.connect(self._on_hand_state)
         self._reading_sig.connect(self._on_reading)
         self._mine_sig.connect(self._on_own_gesture)
+        self._hand_ui_sig.connect(self._on_hand_ui)
         self._hold_sig.connect(self._on_gesture_hold)
         self._resize_sig.connect(self._on_gesture_resize)
         self._sleep_sig.connect(self._apply_sleep)
@@ -2778,6 +2780,7 @@ class MainWindow(QMainWindow):
         self._awake_tmr.start(500)
 
         self._gesture_engine = None
+        self._doer = None                            # carries out gesture actions (core/gesture_actions.py)
         self._dial: _SettingsDial | None = None   # built on the first dial step
         if self._ready:                           # the camera stays off until Jarvis has been set up
             QTimer.singleShot(1200, self._start_gestures)
@@ -3714,10 +3717,13 @@ class MainWindow(QMainWindow):
             on_dial=lambda kind, direction: self._dial_sig.emit(kind, direction),
             on_presence=lambda n, pose: self._hand_sig.emit(n, pose),
             on_reading=self._reading_sig.emit,
-            on_mine=self._mine_sig.emit,
+            on_mine=self._own_gesture,
+            on_follow=self._follow_gesture,
+            front=self._front_program,
             on_hold=lambda name, active: self._hold_sig.emit(name, bool(active)),
             on_resize=lambda ratio: self._resize_sig.emit(float(ratio)),
         )
+        self._arm_hands(eng)
         if eng.start():
             self._gesture_engine = eng
             self._camera_view.set_engine(eng)
@@ -3730,6 +3736,154 @@ class MainWindow(QMainWindow):
             )
         elif eng.last_error:
             self._log.append_log(f"SYS: Gesture control off ({eng.last_error}).")
+
+    # --- The hand on the desktop: mouse, windows and the actions of gestures ---
+    def _arm_hands(self, eng) -> None:
+        """Give the engine its hand mouse, and gestures their actions. Windows only: the Mac has no driver for it."""
+        self._doer = None
+        try:
+            from core import desk
+            from core.gesture_actions import Doer
+            from core.hand_mouse import HandMouse
+            d = desk.get()
+            if d is None:
+                return
+            say = lambda what: (lambda value: self._hand_ui_sig.emit(what, value))
+            self._doer = Doer(d, ui=self._hand_ui_sig.emit, command=lambda text: self.on_text_command and self.on_text_command(text),
+                              allowed=self._hands_allowed)
+            d.preview, d.said = say("preview"), say("say")
+            m = HandMouse(d, on_state=say("mouse_state"), on_press=lambda k, x, y: self._hand_ui_sig.emit("pressed", (k, x, y)),
+                          allowed=self._hands_allowed)
+            cfg = _read_full_config()
+            m.sensitivity = max(.4, min(2.5, float(cfg.get("hand_mouse_speed", 1.0))))
+            m.natural = bool(cfg.get("hand_mouse_natural", True))
+            eng.mouse = m
+        except Exception as exc:
+            print(f"[Gestures] the hand cannot reach the desktop: {type(exc).__name__}: {exc}")
+
+    def _hands_allowed(self) -> bool:
+        """May a hand act on the desktop now? Asked from the camera's thread too."""
+        from core import guardian
+        return not self._holo_active() and not guardian.screen_is_locked()
+
+    _front_seen = ("", 0.0)
+
+    def _front_program(self) -> str:
+        """The program in front, looked up at most three times a second."""
+        name, at = self._front_seen
+        now = time.monotonic()
+        if now - at > .33:
+            from core.win import IS_WIN, windows
+            name = windows.app_name(windows.working()) if IS_WIN else ""
+            self._front_seen = (name, now)
+        return name
+
+    def _own_gesture(self, g) -> None:
+        """One of the user's own was made. Camera thread: an action starts here and now, without waiting for the window."""
+        doer = getattr(self, "_doer", None)
+        if g.action and (doer is None or not doer.run(g.action, g.value)):
+            return
+        self._mine_sig.emit(g)
+
+    def _follow_gesture(self, g, what: str, at) -> None:
+        doer = getattr(self, "_doer", None)
+        if doer is not None:
+            doer.follow(g, what, at)
+            if what == "start":
+                self._mine_sig.emit(g)
+
+    def set_hand_mouse(self, on: bool | None = None) -> bool:
+        """Turn the hand mouse on or off (None: the other way). GUI thread. Returns whether it is on."""
+        m = getattr(self._gesture_engine, "mouse", None)
+        if m is None:
+            self.orb.flash_gesture("hand mouse: turn gestures on first")
+            return False
+        m.set_on(not m.on if on is None else bool(on))
+        self.orb.flash_gesture("hand mouse on" if m.on else "hand mouse off")
+        self._log.append_log("SYS: Hand mouse is on. Point with an open hand. Thumb and index finger click, middle finger right-clicks, "
+                             "ring finger holds the window, two fingers scroll." if m.on else "SYS: Hand mouse is off.")
+        page = self._page("gestures")
+        if page is not None:
+            page.sync_mouse()
+        return m.on
+
+    def _overlay(self, which: str):
+        """The ring and the light, made when first needed."""
+        w = getattr(self, f"_hand_{which}", None)
+        if w is None:
+            from core import hand_overlay
+            from core.win import arrange
+            from core.win import input as winput
+
+            def front():
+                f = arrange.front()
+                return arrange.rect(f.hwnd) if f is not None else None
+            w = hand_overlay.Ring(winput.position) if which == "ring" else hand_overlay.Light(front)
+            setattr(self, f"_hand_{which}", w)
+        return w
+
+    def _on_hand_ui(self, what: str, v) -> None:
+        """What gestures ask of the window's thread. GUI thread."""
+        if what == "mouse_state":
+            self._overlay("ring").set_state(v)
+        elif what == "preview":
+            self._overlay("light").preview(v)
+        elif what == "effect":
+            self._overlay("light").effect(*v)
+        elif what == "say":
+            self.orb.flash_gesture(str(v))
+        elif what == "level":
+            self._on_dial_feedback(f"{v[0]} {v[1]}%")
+        elif what == "orb":
+            self._reactors(v)
+        elif what == "orb_grip":
+            self.orb.grip("one", v, time.monotonic())
+        elif what == "orb_move":
+            self.orb.nudge(*v)
+        elif what == "orb_turn":
+            self._reactors(f"twist({v:.4f})")
+        elif what == "orb_size":
+            self._on_gesture_resize(v)
+        elif what == "orb_action":
+            self._apply_orb({"panel": "minimize" if self.orb.expanded else "expand",
+                             "agents": "hide_agents" if self.orb.agents_mode else "agents"}.get(v, v))
+        elif what == "hand_mouse":
+            self.set_hand_mouse(v)
+        elif what == "hub":
+            here = self.isVisible() and self.isActiveWindow() and (not v or self.current_view() == v)
+            self._apply_hub("hide" if here else "show", v)
+        elif what == "wake":
+            self._do_wake()
+        elif what == "sleep":
+            self._apply_sleep(True)
+        elif what == "mic":
+            self._toggle_mute()
+        elif what == "halt":
+            self._do_interrupt()
+        elif what == "clear_marks":
+            self._overlay("light").wipe()
+            self._on_marks([])
+        elif what == "voice":
+            from core import voices
+            from memory.config_manager import get_voice, save_voice
+            order = list(voices.ALL)
+            now = get_voice()
+            new = v or order[(order.index(now) + 1) % len(order) if now in order else 0]
+            if new != now:
+                save_voice(new)
+                self.orb.flash_gesture(f"voice: {voices.ALL[new].title}")
+                if self.on_voice_change:
+                    threading.Thread(target=self.on_voice_change, daemon=True).start()
+        elif what == "pressed":
+            self._warn_admin(*v)
+
+    def _warn_admin(self, _finger: int, x: int, y: int) -> None:
+        """Windows drops clicks on a program that runs as administrator, and says nothing. So this does, once in a while."""
+        def look():
+            if self._doer.os.out_of_reach(x, y) and time.monotonic() - getattr(self, "_admin_said", -1e9) > 30:
+                self._admin_said = time.monotonic()
+                self._hand_ui_sig.emit("say", "that window runs as administrator: Windows keeps my hand off it")
+        threading.Thread(target=look, daemon=True).start()
 
     def _asleep(self) -> bool:
         """Is the assistant off duty rather than merely idle?"""
@@ -3964,11 +4118,18 @@ class MainWindow(QMainWindow):
         if guardian.screen_is_locked():
             return
         self.orb.flash_gesture(f"{g.name}: {g.command}")
+        if g.repeat and g.id == getattr(self, "_said_gesture", "") and time.monotonic() - self._said_at < 2:
+            self._said_at = time.monotonic()
+            return self._run_words(g)                # held down and going again: said once
+        self._said_gesture, self._said_at = g.id, time.monotonic()
         self._log.append_log(f"SYS: Gesture {g.name}: {g.command}")
         page = self._page("gestures")
         if page is not None:
             page.stage.did(g.name, g.command)
-        if self.on_text_command:
+        self._run_words(g)
+
+    def _run_words(self, g) -> None:
+        if not g.action and self.on_text_command:    # an action has started already: see _own_gesture
             threading.Thread(target=self.on_text_command, args=(g.command,), daemon=True).start()
 
     def _on_gesture_dial(self, kind: str, direction: int) -> None:
@@ -4017,7 +4178,9 @@ class MainWindow(QMainWindow):
             return hub_pages.LogsPage(self._log.lines)
         if name == "gestures":
             from hub_gestures import GesturesPage
-            return GesturesPage(lambda: self._gesture_engine, lambda text: self.on_text_command and self.on_text_command(text))
+            return GesturesPage(lambda: self._gesture_engine, lambda text: self.on_text_command and self.on_text_command(text),
+                                do=lambda key, value: self._doer is not None and self._doer.run(key, value), mouse=self.set_hand_mouse,
+                                keep=_write_config_key)
         return hub_pages.FilesPage(self._drop_zone, lambda: self._files, self._palette_ask)
 
     def _page(self, name: str) -> QWidget | None:
@@ -5534,6 +5697,11 @@ class JarvisUI:
     def show_hub(self, section: str = "") -> None:
         """Thread-safe: raise the hub, optionally landing on a subsection."""
         self._win._hub_sig.emit("show", section or "")
+
+    def hand_mouse(self, on: bool | None = None) -> bool:
+        """Thread-safe: switch the hand mouse. False when there is none (gestures are off, or this is a Mac)."""
+        self._win._hand_ui_sig.emit("hand_mouse", on)
+        return getattr(self._win._gesture_engine, "mouse", None) is not None
 
     def hide_hub(self) -> None:
         """Thread-safe: drop back to the floating orb."""
